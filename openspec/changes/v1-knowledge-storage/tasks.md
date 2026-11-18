@@ -8,13 +8,13 @@
 
 ## 2. Generation layout and name resolution
 
-- [ ] 2.1 Change the index template to pattern `rag-snap-gen-*` without the shared `rag-snap-context` alias, and make `knowledge init` replace the old template; verify with `GET _index_template` after init
-- [ ] 2.2 Add generation naming (`rag-snap-gen-<kb>-<unix-millis>`) and base creation that creates the first generation with its alias in one request; unit-test the name builder and verify `knowledge create` produces an alias and one generation
-- [ ] 2.3 Add the alias resolver (`kb → generation`, `generation → kb`) with unit tests over a recorded `GET _alias` response
-- [ ] 2.4 Switch listing (`knowledge list`, REST list, `analysis/catalogue.go`, `rfp.go`, chat `/use-knowledge`) to aliases with stats from the generations; verify a base appears once and an unaliased generation does not appear
-- [ ] 2.5 Map search hit `_index` to the base through the resolver in `chat/search.go`, `chat/turn.go`, `chat/history.go`, `internal/api/handlers_search.go` and `internal/api/chats.go`; verify hits report the base name in CLI search and `POST /1.0/search`
-- [ ] 2.6 Make delete resolve and delete the generation(s), and make label read/write use the resolved generation; verify `knowledge delete` and `knowledge label` on a v1 base
-- [ ] 2.7 Update `docs/usage.md` (knowledge storage overview, `create`/`list`/`delete`) and command `--help` text to match; verify the documented commands run as written
+- [x] 2.1 Change the index template to pattern `rag-snap-gen-*` without the shared `rag-snap-context` alias, and make `knowledge init` replace the old template; verify with `GET _index_template` after init
+- [x] 2.2 Add generation naming (`rag-snap-gen-<kb>-<unix-millis>`) and base creation that creates the first generation with its alias in one request; unit-test the name builder and verify `knowledge create` produces an alias and one generation
+- [x] 2.3 Add the alias resolver (`kb → generation`, `generation → kb`) with unit tests over a recorded `GET _alias` response
+- [x] 2.4 Switch listing (`knowledge list`, REST list, `analysis/catalogue.go`, `rfp.go`, chat `/use-knowledge`) to aliases with stats from the generations; verify a base appears once and an unaliased generation does not appear
+- [x] 2.5 Map search hit `_index` to the base through the resolver in `chat/search.go`, `chat/turn.go`, `chat/history.go`, `internal/api/handlers_search.go` and `internal/api/chats.go`; verify hits report the base name in CLI search and `POST /1.0/search`
+- [x] 2.6 Make delete resolve and delete the generation(s), and make label read/write use the resolved generation; verify `knowledge delete` and `knowledge label` on a v1 base
+- [x] 2.7 Update `docs/usage.md` (knowledge storage overview, `create`/`list`/`delete`) and command `--help` text to match; verify the documented commands run as written
 
 ## 3. Source records and origin
 

@@ -85,8 +85,15 @@ with a connection error. Treat `rag-cli.rag status` as the readiness gate.
 ## Knowledge base management
 
 The `knowledge` command (alias `k`) manages the OpenSearch-backed knowledge bases used for
-Retrieval-Augmented Generation. A **knowledge base** is an OpenSearch index that holds chunked,
-vector-embedded documents. You can maintain multiple independent bases and search across them.
+Retrieval-Augmented Generation. A **knowledge base** holds chunked, vector-embedded documents.
+You can maintain multiple independent bases and search across them.
+
+**How a base is stored.** Each base has a stable name in OpenSearch, the alias
+`rag-snap-context-<name>`, which points at one *generation* index,
+`rag-snap-gen-<name>-<timestamp>`, holding the content. Search, ingest and export use the name;
+the generation behind it can be rebuilt and swapped in one step without the base ever being empty.
+Bases created before v1 are concrete `rag-snap-context-<name>` indexes and are listed as
+**legacy**: delete them and re-create or re-import them.
 
 ### Prerequisites
 
@@ -237,6 +244,9 @@ docs                           green      open       142          4.3mb
 wiki-rag                       green      open       318          9.1mb
 ```
 
+A base created before v1 is shown as `<name> (legacy)`, followed by a reminder to delete and
+re-create it.
+
 **Example — list sources within a specific base**
 
 ```bash
@@ -270,8 +280,9 @@ rag-cli.rag knowledge create <knowledge_base_name> [--label <label>]
 |---|---|---|---|
 | `--label` | `-l` | _(convention)_ | Default knowledge label for sources ingested into this base |
 
-The name must be a short identifier (letters, numbers, hyphens). It is used as a suffix for the
-underlying OpenSearch index name.
+The name must be a short identifier (letters, numbers, hyphens). It becomes the base's alias,
+`rag-snap-context-<name>`, created together with the first generation index that holds its
+content. Creating a base that already exists is a no-op.
 
 Without `--label`, the base's default label follows the naming convention: `upstream` when the
 name contains "upstream", otherwise `canonical`.
@@ -913,8 +924,9 @@ rag-cli.rag knowledge import project-docs-staging \
 
 ### `knowledge delete`
 
-Delete an entire knowledge base index and all associated source metadata. This operation is
-**irreversible**. You will be prompted to type the knowledge base name to confirm.
+Delete an entire knowledge base: its generation index, its name, and all associated source
+metadata. Legacy (pre-v1) bases are deleted the same way. This operation is **irreversible**.
+You will be prompted to type the knowledge base name to confirm.
 
 ```
 rag-cli.rag knowledge delete <knowledge_base_name>
@@ -931,9 +943,9 @@ The following 2 source(s) will be permanently deleted:
   snap-docs                                          completed    89       2025-06-01T10:00:00Z
   contributing-guide                                 completed    12       2025-06-03T09:15:00Z
 
-This will permanently delete the index 'rag-kb-docs' and all its data.
+This will permanently delete the knowledge base 'docs' and all its data.
 Type the knowledge base name to confirm: docs
-Deleted index 'rag-kb-docs' and 2 source metadata record(s).
+Deleted knowledge base 'docs' and 2 source metadata record(s).
 ```
 
 ---

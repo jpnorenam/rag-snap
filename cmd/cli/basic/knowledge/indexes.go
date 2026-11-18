@@ -7,15 +7,27 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 
 	opensearchapi "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 )
 
 const (
-	indexTemplateName  = "rag-snap-index-template"
-	indexPatterns      = "rag-snap-context-*"
-	indexAlias         = "rag-snap-context"
+	indexTemplateName = "rag-snap-index-template"
+	// indexAlias prefixes every knowledge-base name: base "docs" is reachable as
+	// the alias "rag-snap-context-docs". The alias is the base's stable name;
+	// its content lives in a generation index (generationPrefix).
+	indexAlias = "rag-snap-context"
+	// aliasPattern matches every knowledge-base alias. Before v1 the same
+	// pattern matched concrete per-base indexes, which are now legacy.
+	aliasPattern = indexAlias + "-*"
+	// generationPrefix names the concrete indexes that hold a base's content:
+	// "rag-snap-gen-<kb>-<unix-millis>". The index template targets only these,
+	// so a generation still being built never matches the alias pattern.
+	generationPrefix   = "rag-snap-gen-"
+	generationPattern  = generationPrefix + "*"
 	indexDefaultSubfix = "default"
 	embeddingDimension = 768
 	efConstruction     = 256
@@ -174,11 +186,8 @@ func (c *OpenSearchClient) updateIndexTemplate(ctx context.Context) error {
 // buildIndexTemplateBody constructs the index template JSON body.
 func buildIndexTemplateBody() map[string]any {
 	return map[string]any{
-		"index_patterns": []string{indexPatterns},
+		"index_patterns": []string{generationPattern},
 		"template": map[string]any{
-			"aliases": map[string]any{
-				indexAlias: map[string]any{},
-			},
 			"settings": map[string]any{
 				"index": map[string]any{
 					"knn":                      true,
@@ -242,24 +251,140 @@ type indexTemplateResponse struct {
 	} `json:"index_templates"`
 }
 
-// IndexInfo contains information about an index.
+// IndexInfo describes one knowledge base for listings. Name is the base's
+// alias ("rag-snap-context-<kb>"), never a generation, so callers can keep
+// deriving the base name with KnowledgeBaseNameFromIndex. Stats come from the
+// generation the alias points at.
 type IndexInfo struct {
 	Name      string `json:"index"`
 	Health    string `json:"health"`
 	Status    string `json:"status"`
 	DocsCount string `json:"docs.count"`
 	StoreSize string `json:"store.size"`
+	// Generation is the concrete index currently behind the alias; empty for
+	// a legacy base.
+	Generation string `json:"generation,omitempty"`
+	// Legacy marks a base created before v1: a concrete index named like an
+	// alias. It can only be deleted (see the v1 upgrade note).
+	Legacy bool `json:"legacy,omitempty"`
 }
 
-// listIndexes retrieves all indexes matching the indexPatterns pattern.
+// GenerationName returns the concrete index name for a new generation of the
+// base kb, created at t. Names are never parsed back; the alias is the only
+// link from a generation to its base.
+func GenerationName(kb string, t time.Time) string {
+	return fmt.Sprintf("%s%s-%d", generationPrefix, strings.ToLower(kb), t.UnixMilli())
+}
+
+// parseAliasResponse turns a GET /_alias response
+// ({"<index>": {"aliases": {"<alias>": {}}}}) into alias → indexes, keeping
+// only knowledge-base aliases. The shared "rag-snap-context" alias that v0
+// attached to every base does not match the prefix and is ignored.
+func parseAliasResponse(body []byte) (map[string][]string, error) {
+	var raw map[string]struct {
+		Aliases map[string]json.RawMessage `json:"aliases"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("decoding alias response: %w", err)
+	}
+	out := make(map[string][]string)
+	for index, entry := range raw {
+		for alias := range entry.Aliases {
+			if strings.HasPrefix(alias, indexAlias+"-") {
+				out[alias] = append(out[alias], index)
+			}
+		}
+	}
+	for alias := range out {
+		sort.Strings(out[alias])
+	}
+	return out, nil
+}
+
+// resolveAliases returns every knowledge-base alias and the indexes it points
+// at. A base normally points at exactly one generation.
+func (c *OpenSearchClient) resolveAliases(ctx context.Context, pattern string) (map[string][]string, error) {
+	req, err := c.newAuthenticatedRequest(http.MethodGet, "/_alias/"+pattern, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating alias request: %w", err)
+	}
+	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("resolving knowledge base aliases: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading alias response: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return map[string][]string{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("resolving aliases failed with status %d: %s", resp.StatusCode, string(body))
+	}
+	return parseAliasResponse(body)
+}
+
+// ResolveGeneration returns the generation index behind a knowledge-base
+// alias, or "" when indexName is not an alias (a legacy concrete index, or a
+// base that does not exist).
+func (c *OpenSearchClient) ResolveGeneration(ctx context.Context, indexName string) (string, error) {
+	aliases, err := c.resolveAliases(ctx, indexName)
+	if err != nil {
+		return "", err
+	}
+	if gens := aliases[indexName]; len(gens) > 0 {
+		return gens[0], nil
+	}
+	return "", nil
+}
+
+// mergeListing joins _cat/indices rows with the alias map into one row per
+// knowledge base: generations are reported under their alias, concrete
+// indexes named like an alias are legacy bases, and generations no alias
+// points at (being built, or orphaned) are left out.
+func mergeListing(rows []IndexInfo, aliases map[string][]string) []IndexInfo {
+	byGeneration := make(map[string]string)
+	for alias, gens := range aliases {
+		for _, gen := range gens {
+			byGeneration[gen] = alias
+		}
+	}
+	seen := make(map[string]bool)
+	var out []IndexInfo
+	for _, row := range rows {
+		switch {
+		case strings.HasPrefix(row.Name, generationPrefix):
+			alias, ok := byGeneration[row.Name]
+			if !ok || seen[alias] {
+				continue
+			}
+			seen[alias] = true
+			row.Generation = row.Name
+			row.Name = alias
+			out = append(out, row)
+		case strings.HasPrefix(row.Name, indexAlias+"-"):
+			if seen[row.Name] {
+				continue
+			}
+			seen[row.Name] = true
+			row.Legacy = true
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// catIndexes lists every knowledge base: v1 bases through their alias and
+// legacy v0 bases as their concrete index.
 func (c *OpenSearchClient) catIndexes(ctx context.Context) ([]IndexInfo, error) {
 	resp, err := c.client.Client.Do(
 		ctx,
 		opensearchapi.CatIndicesReq{
-			Indices: []string{indexPatterns},
-			Params: opensearchapi.CatIndicesParams{
-				Pretty: true,
-			},
+			Indices: []string{generationPattern, aliasPattern},
+			Params:  opensearchapi.CatIndicesParams{},
 		},
 		nil,
 	)
@@ -269,30 +394,41 @@ func (c *OpenSearchClient) catIndexes(ctx context.Context) ([]IndexInfo, error) 
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		// No indexes match the pattern
 		return []IndexInfo{}, nil
 	}
-
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("list indexes request failed with status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 
-	var indexes []IndexInfo
-	if err := json.NewDecoder(resp.Body).Decode(&indexes); err != nil {
+	var rows []IndexInfo
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
 		return nil, fmt.Errorf("error decoding indexes response: %w", err)
 	}
 
-	return indexes, nil
+	aliases, err := c.resolveAliases(ctx, aliasPattern)
+	if err != nil {
+		return nil, err
+	}
+	return mergeListing(rows, aliases), nil
 }
 
-// DeleteIndex deletes the OpenSearch index with the given name.
+// DeleteIndex deletes a knowledge base. For a v1 base (an alias) it deletes
+// every generation the alias points at, which also removes the alias; for a
+// legacy base it deletes the concrete index.
 func (c *OpenSearchClient) DeleteIndex(ctx context.Context, indexName string) error {
+	aliases, err := c.resolveAliases(ctx, indexName)
+	if err != nil {
+		return err
+	}
+	targets := aliases[indexName]
+	if len(targets) == 0 {
+		targets = []string{indexName}
+	}
+
 	resp, err := c.client.Client.Do(
 		ctx,
-		opensearchapi.IndicesDeleteReq{
-			Indices: []string{indexName},
-		},
+		opensearchapi.IndicesDeleteReq{Indices: targets},
 		nil,
 	)
 	if err != nil {
@@ -304,36 +440,44 @@ func (c *OpenSearchClient) DeleteIndex(ctx context.Context, indexName string) er
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("delete index request failed with status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
-
 	return nil
 }
 
-// getOrCreateIndex ensures the index exists.
-// If the index already exists, this is a no-op.
+// getOrCreateIndex ensures the knowledge base named by the alias indexName
+// exists. If the alias (or a legacy index of that name) already exists this is
+// a no-op; otherwise it creates the first generation with the alias attached
+// in the same request, so a base never exists without content or vice versa.
 func (c *OpenSearchClient) getOrCreateIndex(ctx context.Context, indexName string) error {
-	// Check if the index exists
 	resp, err := c.client.Client.Do(
 		ctx,
-		opensearchapi.IndicesExistsReq{
-			Indices: []string{indexName},
-		},
+		opensearchapi.IndicesExistsReq{Indices: []string{indexName}},
 		nil,
 	)
 	if err != nil {
 		return fmt.Errorf("error checking if index exists: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode == http.StatusOK {
-		// Index already exists
 		return nil
 	}
 
-	// Create the index (it will inherit settings from the template)
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]any{
+		"aliases": map[string]any{indexName: map[string]any{}},
+	})
+	if err != nil {
+		return fmt.Errorf("marshaling create index body: %w", err)
+	}
+
+	// Settings and mappings come from the index template (generationPattern).
 	createResp, err := c.client.Client.Do(
 		ctx,
 		opensearchapi.IndicesCreateReq{
-			Index: indexName,
+			Index: GenerationName(kb, time.Now()),
+			Body:  bytes.NewReader(body),
 		},
 		nil,
 	)
@@ -346,6 +490,5 @@ func (c *OpenSearchClient) getOrCreateIndex(ctx context.Context, indexName strin
 		bodyBytes, _ := io.ReadAll(createResp.Body)
 		return fmt.Errorf("create index request failed with status %d: %s", createResp.StatusCode, string(bodyBytes))
 	}
-
 	return nil
 }

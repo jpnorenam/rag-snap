@@ -228,7 +228,7 @@ func (c *OpenSearchClient) Init(ctx context.Context, hooks InitHooks) error {
 
 	// Ensure the default index exists
 	if err := withProgress("Setting up default index", func() error {
-		return c.getOrCreateIndex(ctx, indexDefaultSubfix)
+		return c.getOrCreateIndex(ctx, DefaultIndexName())
 	}); err != nil {
 		return fmt.Errorf("error setting up default index: %w", err)
 	}

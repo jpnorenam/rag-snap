@@ -192,8 +192,8 @@ func (cmd *knowledgeCommand) listCommand() *cobra.Command {
 
 	cobraCmd := &cobra.Command{
 		Use:   "list [index_name]",
-		Short: "List knowledge base indexes or sources",
-		Long:  "List all OpenSearch indexes matching the knowledge base pattern.\nUse --sources to list ingested source documents instead.",
+		Short: "List knowledge bases or sources",
+		Long:  "List all knowledge bases. Bases created before v1 are marked legacy.\nUse --sources to list ingested source documents instead.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			ctx := context.Background()
@@ -227,8 +227,9 @@ func (cmd *knowledgeCommand) createCommand() *cobra.Command {
 
 	cobraCmd := &cobra.Command{
 		Use:   "create <knowledge_base_name>",
-		Short: "Create a knowledge base index",
-		Long: "Create an OpenSearch index for storing knowledge base documents.\n" +
+		Short: "Create a knowledge base",
+		Long: "Create a knowledge base for storing documents. The base is reachable by its\n" +
+			"name; its content lives in an OpenSearch generation index behind that name.\n" +
 			"Use --label to set the base's default knowledge label; sources ingested\n" +
 			"without an explicit label inherit it. Without --label, the default follows\n" +
 			"the naming convention ('upstream' for names containing \"upstream\", else\n" +
@@ -870,8 +871,8 @@ func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {
 func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <knowledge_base_name>",
-		Short: "Delete a knowledge base index and all its sources",
-		Long:  "Delete an OpenSearch index and all associated source metadata records.\nRequires typing the knowledge base name to confirm.",
+		Short: "Delete a knowledge base and all its sources",
+		Long:  "Delete a knowledge base, its OpenSearch generation index, and all associated source metadata records.\nRequires typing the knowledge base name to confirm.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			knowledgeBaseName := args[0]
@@ -939,7 +940,7 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 				return fmt.Errorf("deleting index: %w", err)
 			}
 
-			fmt.Printf("Deleted index '%s' and %d source metadata record(s).\n", indexName, deleted)
+			fmt.Printf("Deleted knowledge base '%s' and %d source metadata record(s).\n", knowledgeBaseName, deleted)
 			return nil
 		},
 	}
@@ -958,11 +959,18 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 	}
 
 	fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", "KNOWLEDGE BASE", "HEALTH", "STATUS", "DOCS", "SIZE")
+	legacy := 0
 	for _, idx := range indexes {
-
 		knowledgeBaseName, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
+		if idx.Legacy {
+			knowledgeBaseName += " (legacy)"
+			legacy++
+		}
 		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n",
 			knowledgeBaseName, idx.Health, idx.Status, idx.DocsCount, idx.StoreSize)
+	}
+	if legacy > 0 {
+		fmt.Printf("\n%d legacy base(s) were created before v1. Delete them with 'knowledge delete <name>' and re-create or re-import them.\n", legacy)
 	}
 
 	return nil

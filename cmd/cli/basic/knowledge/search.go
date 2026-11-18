@@ -197,14 +197,17 @@ func (c *OpenSearchClient) hybridSearch(
 		return nil, fmt.Errorf("decoding search response: %w", err)
 	}
 
+	// Hits report the knowledge base that was searched (indexName, an alias),
+	// not hit.Index: OpenSearch reports the generation behind the alias, which
+	// is not a base name and changes on every rebuild.
 	hits := make([]SearchHit, 0, len(searchResp.Hits.Hits))
 	for _, hit := range searchResp.Hits.Hits {
 		hits = append(hits, SearchHit{
-			Index:     hit.Index,
+			Index:     indexName,
 			Score:     hit.Score,
 			Content:   hit.Source.Content,
 			SourceID:  hit.Source.SourceID,
-			Label:     ResolveLabel(hit.Index, hit.Source.Label),
+			Label:     ResolveLabel(indexName, hit.Source.Label),
 			CreatedAt: hit.Source.CreatedAt,
 			Matched:   IsMatch(hit.Score),
 		})
