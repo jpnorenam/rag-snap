@@ -15,7 +15,6 @@ const FIELD_ORDER: { key: keyof SourceMetadata; label: string }[] = [
   { key: "source_id", label: "Source ID" },
   { key: "title", label: "Title" },
   { key: "file_name", label: "File name" },
-  { key: "file_path", label: "Path / URL" },
   { key: "content_type", label: "Content type" },
   { key: "author", label: "Author" },
   { key: "language", label: "Language" },

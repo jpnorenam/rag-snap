@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // ImportOptions configures a knowledge base import.
@@ -121,15 +120,26 @@ func extractTarGz(src, destDir string) error {
 	return nil
 }
 
-// importSources reads NDJSON source records produced by elasticdump, rewrites
-// index_name to targetIndex, and upserts each record via IndexSourceMetadata.
-// This allows transparent restore under a different knowledge base name.
+// importSources reads NDJSON records produced by elasticdump and writes each
+// one into the target base's current generation, keeping its recorded fields
+// (origin, freshness, verification, description). Records are re-scoped to
+// the target base, which allows restoring under a different name. It returns
+// the number of source records imported; repository groups are restored too.
 func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, targetIndex string) (int, error) {
 	f, err := os.Open(sourcesPath)
 	if err != nil {
 		return 0, fmt.Errorf("opening sources file: %w", err)
 	}
 	defer f.Close()
+
+	generation, err := client.currentGeneration(ctx, targetIndex)
+	if err != nil {
+		return 0, err
+	}
+	kb, err := KnowledgeBaseNameFromIndex(targetIndex)
+	if err != nil {
+		return 0, err
+	}
 
 	count := 0
 	scanner := bufio.NewScanner(f)
@@ -148,13 +158,30 @@ func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, t
 		if err := json.Unmarshal(line, &raw); err != nil {
 			return count, fmt.Errorf("parsing source line: %w", err)
 		}
+		var kind struct {
+			RecordType string `json:"record_type"`
+		}
+		if err := json.Unmarshal(raw.Source, &kind); err != nil {
+			return count, fmt.Errorf("decoding source record: %w", err)
+		}
+
+		if kind.RecordType == RecordTypeGroup {
+			var group RepoGroup
+			if err := json.Unmarshal(raw.Source, &group); err != nil {
+				return count, fmt.Errorf("decoding repository group: %w", err)
+			}
+			group.KB, group.Generation, group.IndexName = kb, generation, targetIndex
+			if err := client.IndexRepoGroup(ctx, group); err != nil {
+				return count, fmt.Errorf("indexing repository group %q: %w", group.GroupID, err)
+			}
+			continue
+		}
 
 		var meta SourceMetadata
 		if err := json.Unmarshal(raw.Source, &meta); err != nil {
 			return count, fmt.Errorf("decoding source metadata: %w", err)
 		}
-
-		meta.IndexName = targetIndex
+		meta.KB, meta.Generation, meta.IndexName = kb, generation, targetIndex
 		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
 			return count, fmt.Errorf("indexing source %q: %w", meta.SourceID, err)
 		}
@@ -220,15 +247,27 @@ func synthesizeSourcesFromIndex(ctx context.Context, client *OpenSearchClient, t
 		return 0, fmt.Errorf("decoding aggregation response: %w", err)
 	}
 
-	now := time.Now().UTC().Format(DateFormat)
+	generation, err := client.currentGeneration(ctx, targetIndex)
+	if err != nil {
+		return 0, err
+	}
+	kb, err := KnowledgeBaseNameFromIndex(targetIndex)
+	if err != nil {
+		return 0, err
+	}
+	ts := now()
 	for _, bucket := range result.Aggregations.Sources.Buckets {
 		meta := SourceMetadata{
-			SourceID:   bucket.Key,
-			IndexName:  targetIndex,
-			ChunkCount: bucket.DocCount,
-			Status:     StatusCompleted,
-			IngestedAt: now,
-			UpdatedAt:  now,
+			KB:            kb,
+			Generation:    generation,
+			SourceID:      bucket.Key,
+			IndexName:     targetIndex,
+			ChunkCount:    bucket.DocCount,
+			Status:        StatusCompleted,
+			IngestedAt:    ts,
+			UpdatedAt:     ts,
+			LastCheckedAt: ts,
+			LastChangedAt: ts,
 		}
 		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
 			return 0, fmt.Errorf("indexing synthesized source %q: %w", bucket.Key, err)

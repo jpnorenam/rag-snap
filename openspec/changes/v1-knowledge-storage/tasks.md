@@ -18,12 +18,12 @@
 
 ## 3. Source records and origin
 
-- [ ] 3.1 Create the `rag-snap-sources` index with the mapping from design.md Decision 4 (record type, kb, generation, origin object, timestamps, verification, `review_interval_days`, description fields) and create it in `knowledge init`; verify the mapping with `GET rag-snap-sources/_mapping`
-- [ ] 3.2 Rewrite source metadata CRUD to key by generation + source ID and to read only the base's current generation; unit-test ID derivation and verify the same source ID ingests into two bases and `forget` in one leaves the other
-- [ ] 3.3 Record origin for CLI `--file`/`--url`, REST upload/URL and batch jobs, and drop `file_path`; verify with `knowledge metadata` for each kind
-- [ ] 3.4 Add the blob hash to `RepoEntry` from the GitHub and Gitea tree listings, record it as the origin version, and record repository source groups (resolved branch, path filter, extensions); unit-test the tree parsing and verify a repo ingest creates one group referenced by every file
-- [ ] 3.5 On forced re-ingest, read the previous record first: preserve verification and description fields, always update `last_checked_at`, update `last_changed_at` only when the checksum changes; unit-test the merge logic
-- [ ] 3.6 Show origin, group and freshness fields in `knowledge metadata` and `knowledge list --sources`; update `docs/usage.md` (source IDs are now per base: remove the "Source IDs are global" and repository-ID upgrade notes, document the new metadata fields) and verify the examples match real output
+- [x] 3.1 Create the `rag-snap-sources` index with the mapping from design.md Decision 4 (record type, kb, generation, origin object, timestamps, verification, `review_interval_days`, description fields) and create it in `knowledge init`; verify the mapping with `GET rag-snap-sources/_mapping`
+- [x] 3.2 Rewrite source metadata CRUD to key by generation + source ID and to read only the base's current generation; unit-test ID derivation and verify the same source ID ingests into two bases and `forget` in one leaves the other
+- [x] 3.3 Record origin for CLI `--file`/`--url`, REST upload/URL and batch jobs, and drop `file_path`; verify with `knowledge metadata` for each kind
+- [x] 3.4 Add the blob hash to `RepoEntry` from the GitHub and Gitea tree listings, record it as the origin version, and record repository source groups (resolved branch, path filter, extensions); unit-test the tree parsing and verify a repo ingest creates one group referenced by every file
+- [x] 3.5 On forced re-ingest, read the previous record first: preserve verification and description fields, always update `last_checked_at`, update `last_changed_at` only when the checksum changes; unit-test the merge logic
+- [x] 3.6 Show origin, group and freshness fields in `knowledge metadata` and `knowledge list --sources`; update `docs/usage.md` (source IDs are now per base: remove the "Source IDs are global" and repository-ID upgrade notes, document the new metadata fields) and verify the examples match real output
 
 ## 4. Read-only knowledge bases
 

@@ -251,20 +251,22 @@ re-create it.
 
 ```bash
 $ rag-cli.rag knowledge list docs --sources
-
-SOURCE ID                                          KNOWLEDGE BASE                 STATUS       CHUNKS   INGESTED AT
-snap-docs                                          docs                           completed    142      2025-06-01T10:00:00Z
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03
 ```
 
 **Example — list sources across all bases**
 
 ```bash
 $ rag-cli.rag knowledge list --sources
-
-SOURCE ID                                          KNOWLEDGE BASE                 STATUS       CHUNKS   INGESTED AT
-snap-docs                                          docs                           completed    142      2025-06-01T10:00:00Z
-wiki-rag                                           wiki-rag                       completed    318      2025-06-02T14:22:10Z
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03
+rag-wiki                                           wiki-rag                       canonical        url      completed    318      2026-11-17 14:22:10  2026-11-17 14:22:10
 ```
+
+`ORIGIN` is where the content came from (`upload`, `url`, `github` or `gitea`). `LAST CHECKED` is
+when the source was last read from its origin; `LAST CHANGED` is when its content last changed. A
+forced re-ingest of unchanged content moves only `LAST CHECKED`. Times are UTC.
 
 ---
 
@@ -359,13 +361,17 @@ rag-cli.rag knowledge ingest <knowledge_base_name> <source_id> (--file <path> | 
 
 `<source_id>` is a human-readable identifier you choose (e.g. `snap-docs`, `rag-wiki`). It is used
 to reference the source in `metadata`, `forget`, and search results. It must be unique within the
-cluster.
+knowledge base; different bases can use the same ID independently. Ingesting an ID the base already
+holds is refused unless you pass `--force`.
+
+Each source records its origin: an uploaded file (`--file`) is recorded as `upload` with its file
+name, a page (`--url`) as `url` with the URL. See [`knowledge metadata`](#knowledge-metadata).
 
 **Example — ingest a local PDF**
 
 ```bash
 $ rag-cli.rag knowledge ingest docs snap-docs --file ~/Downloads/snapcraft-docs.pdf
-Ingested 89 chunks into index 'rag-kb-docs'
+Ingested source 'snap-docs' into knowledge base 'docs'
 ```
 
 **Example — ingest a web page**
@@ -373,7 +379,7 @@ Ingested 89 chunks into index 'rag-kb-docs'
 ```bash
 $ rag-cli.rag knowledge ingest wiki-rag rag-wiki \
     --url https://en.wikipedia.org/wiki/Retrieval-augmented_generation
-Ingested 37 chunks into index 'rag-kb-wiki-rag'
+Ingested source 'rag-wiki' into knowledge base 'wiki-rag'
 ```
 
 > **Note on JavaScript-heavy pages:** `--url` fetches and extracts static HTML. Pages that render
@@ -427,7 +433,7 @@ original question. No overlap is applied between chunks — `knowledge metadata`
 
 ```bash
 $ rag-cli.rag knowledge ingest sales master-rfp --file MasterRFP.csv --format rfp
-Ingested 1889/1889 chunks into index 'rag-kb-sales'
+Ingested source 'master-rfp' into knowledge base 'sales'
 ```
 
 `--format rfp` requires `--file` (CSV input); it cannot be combined with `--url` or `--batch`.
@@ -456,29 +462,22 @@ rag-cli.rag knowledge ingest --batch <config.yaml> [--force]
 | `--force` | `false` | Re-ingest sources that are already present in the knowledge base. By default, any source whose `source_id` is already recorded with status `completed` is skipped silently. Pass `--force` to override this and re-ingest regardless — the existing chunks are removed first, so the source is replaced rather than duplicated. |
 
 > **Default deduplication behaviour:** Each source is identified by its `source_id` (the file path,
-> URL, or repo-qualified path for repository jobs). On every run the system checks whether that ID is
-> already marked as `completed` in the metadata index. If it is, the source is skipped and a message
+> URL, or repo-qualified path for repository jobs) within its target knowledge base. On every run the
+> system checks whether that ID is already marked as `completed` in that base. If it is, the source is skipped and a message
 > is printed. This makes repeated runs of the same batch file safe — only new or previously-failed
 > sources are ingested. Use `--force` when you want to refresh content that has changed since the
 > last ingest.
 
-> **Source IDs are global.** The metadata index is keyed by `source_id` alone, not by
-> `(source_id, target_kb)`, so an ID collision across knowledge bases causes the second source to be
-> skipped — or, under `--force`, to overwrite the first one's metadata record. Repository jobs
-> therefore qualify each file with its repository (`owner/repo/<path>` for `github-repo`,
-> `host/owner/repo/<path>` for `gitea-repo`) so that, for example, `README.md` in two different repos
-> does not collapse onto one ID. When setting `name` explicitly, choose an ID unique across the whole
-> cluster.
+> **Source IDs are per knowledge base.** The same ID can exist in several bases, and `forget` or a
+> forced re-ingest in one base never touches another. Repository jobs qualify each file with its
+> repository (`owner/repo/<path>` for `github-repo`, `host/owner/repo/<path>` for `gitea-repo`), so
+> that `README.md` from two repositories ingested into one base does not collapse onto one ID.
 
-> **Upgrading: repository source IDs changed.** Earlier versions keyed each repository file by its
-> bare in-repo path (`README.md`), which collided across repositories. They are now keyed
-> `owner/repo/<path>` as described above. Nothing already in a knowledge base is rewritten, so a
-> repository ingested before the upgrade keeps its old IDs, and re-ingesting it adds a second copy of
-> every file under the new ID rather than replacing the first — `--force` does not help, because it
-> matches on the ID that changed. To move a repository onto the new scheme, remove the old entries
-> first (`rag-cli.rag k forget <base> <old-path-id>` per file, or `rag-cli.rag k delete <base>` and
-> re-create it if the base holds nothing else), then ingest again. A base you never re-ingest is
-> unaffected and keeps working.
+> **Repository groups.** A repository job also records a *repository group*: the repository, the
+> branch that was actually read (the default branch when `branch` is omitted), the path filter and
+> the extensions. Every file it ingests references the group, and records its git blob hash as its
+> version, so a later refresh can tell which files changed. Running the same job again updates the
+> same group.
 
 #### YAML schema
 
@@ -501,7 +500,7 @@ jobs:
 |---|---|---|---|
 | `type` | all | Yes | Job type: `file`, `url`, `github-repo`, or `gitea-repo` |
 | `source` | all | Yes | For `file`: absolute or relative path. For `url`: `https://` URL. For `github-repo`: `"owner/repo"` or `"https://github.com/owner/repo"`. For `gitea-repo`: full URL `"https://{host}/{owner}/{repo}"`. |
-| `name` | all | No | Source identifier used in `metadata`, `forget`, and search results. Defaults to the filename (for `file`/`url`) or the repo-qualified path — `owner/repo/<path>`, `host/owner/repo/<path>` for Gitea — for repository jobs. Must be unique across the cluster. |
+| `name` | all | No | Source identifier used in `metadata`, `forget`, and search results. Defaults to the filename (for `file`/`url`) or the repo-qualified path — `owner/repo/<path>`, `host/owner/repo/<path>` for Gitea — for repository jobs. Must be unique within the target knowledge base. |
 | `target_kb` | all | No | Knowledge base name. Defaults to `default`. The base must already exist (`knowledge create`). |
 | `branch` | repo types | No | Branch to read from. Defaults to the repository's default branch. |
 | `path` | repo types | No | Restrict ingestion to files under this subdirectory (e.g. `docs/`). Omit to process the entire repository. |
@@ -654,26 +653,45 @@ Show the stored metadata record for a specific ingested source.
 rag-cli.rag knowledge metadata <knowledge_base_name> <source_id>
 ```
 
-**Example**
+**Example — a file from a GitHub repository**
 
 ```bash
-$ rag-cli.rag knowledge metadata docs snap-docs
-
-Source ID:      snap-docs
+$ rag-cli.rag knowledge metadata docs canonical/lxd/doc/howto/instances_create.md
+Source ID:      canonical/lxd/doc/howto/instances_create.md
 Knowledge base: docs
 Status:         completed
-File name:      snapcraft-docs.pdf
-File path:      /home/user/Downloads/snapcraft-docs.pdf
-Content type:   application/pdf
-Content length: 1048576 bytes
-Checksum:       a3f1c2…
-Chunks:         89 (size=512, overlap=64)
-Ingested at:    2025-06-01T10:00:00Z
-Updated at:     2025-06-01T10:00:42Z
-Title:          Snapcraft Documentation
-Author:         Canonical
-Language:       en
+Origin:         github canonical/lxd:doc/howto/instances_create.md
+Version:        e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+Group:          5d41402abc4b2a76
+File name:      instances_create.md
+Content type:   text/markdown; charset=UTF-8
+Content length: 18432 bytes
+Label:          canonical
+Checksum:       3f2a…
+Chunks:         14 (size=1000, overlap=200)
+Ingested at:    2026-11-02 09:14:03
+Last checked:   2026-11-18 10:02:40
+Last changed:   2026-11-02 09:14:03
+Updated at:     2026-11-18 10:02:41
+Last verified:  never
+Review:         default
+Description:    -
 ```
+
+| Field | Meaning |
+|---|---|
+| `Origin` | Where the content came from: `upload` and the file name, `url` and the URL, or `github`/`gitea` and `<repository>:<path>` (the repository is `owner/repo`, or `host/owner/repo` for Gitea). |
+| `Version` | The origin's own version marker, when it has one: the git blob hash of a repository file. |
+| `Group` | The repository group the file was ingested with (see [batch ingestion](#knowledge-ingest---batch)). |
+| `Ingested at` | When the source first entered the base. A forced re-ingest keeps it. |
+| `Last checked` | When the source was last read from its origin. |
+| `Last changed` | When its content last changed. A forced re-ingest with identical content leaves it unchanged. |
+| `Last verified` | When someone last confirmed the source is still correct, and who. Always `never` for now. |
+| `Review` | How often the source should be reviewed. Always `default` for now. |
+| `Description` | A short description of the source and whether it was written by hand or generated. Always empty for now. |
+
+`Last verified`, `Review` and `Description` are recorded for upcoming features; they survive a forced
+re-ingest. For an uploaded file or a URL, `Version` and `Group` are not shown. Times are UTC.
 
 ---
 
@@ -691,7 +709,7 @@ rag-cli.rag knowledge forget <knowledge_base_name> <source_id>
 
 ```bash
 $ rag-cli.rag knowledge forget docs snap-docs
-Deleted 89 chunks and metadata for source 'snap-docs' from index 'rag-kb-docs'
+Deleted 89 chunks and metadata for source 'snap-docs' from knowledge base 'docs'
 ```
 
 **Refresh a source with updated content**

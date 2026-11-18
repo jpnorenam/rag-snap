@@ -30,11 +30,12 @@ interface Props {
   notify: (n: Notice) => void;
 }
 
-// sourceType infers a coarse type label for a source from its stored path.
+// sourceType names where a source came from: its recorded origin kind, with
+// uploads shown as "file".
 function sourceType(src: SourceMetadata): string {
-  const path = src.file_path ?? "";
-  if (/^https?:\/\//.test(path)) return "url";
-  return "file";
+  const kind = src.origin?.kind ?? "";
+  if (kind === "" || kind === "upload") return "file";
+  return kind;
 }
 
 // KbDetail shows one knowledge base's ingested sources with ingest, batch,

@@ -146,10 +146,20 @@ func (c *OpenSearchClient) BackfillLabel(ctx context.Context, indexName, label s
 		return 0, err
 	}
 
-	// Source metadata records are keyed globally; scope the backfill to this base.
-	indexFilter := map[string]any{"term": map[string]any{"index_name": indexName}}
-	if _, err := c.updateLabelByQuery(ctx, sourcesIndexName, label, indexFilter); err != nil {
-		return updated, fmt.Errorf("backfilling source metadata: %w", err)
+	// The sources index holds every base's records; scope the backfill to the
+	// source records of the generation this base serves.
+	gens, err := c.servedGenerations(ctx, indexName)
+	if err != nil {
+		return updated, fmt.Errorf("resolving generation: %w", err)
+	}
+	if len(gens) > 0 {
+		filter := map[string]any{"bool": map[string]any{"filter": []map[string]any{
+			termFilter("record_type", RecordTypeSource),
+			termsFilter("generation", gens),
+		}}}
+		if _, err := c.updateLabelByQuery(ctx, sourcesIndexName, label, filter); err != nil {
+			return updated, fmt.Errorf("backfilling source metadata: %w", err)
+		}
 	}
 
 	return updated, nil

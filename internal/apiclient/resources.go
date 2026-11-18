@@ -23,25 +23,41 @@ type KnowledgeBase struct {
 	DefaultLabel string `json:"default_label,omitempty"`
 }
 
+// SourceOrigin is where a source's content came from.
+type SourceOrigin struct {
+	Kind     string `json:"kind"`
+	Location string `json:"location"`
+	Version  string `json:"version,omitempty"`
+	GroupID  string `json:"group_id,omitempty"`
+}
+
 // Source is the client view of source metadata.
 type Source struct {
-	SourceID      string `json:"source_id"`
-	FileName      string `json:"file_name"`
-	FilePath      string `json:"file_path"`
-	ContentType   string `json:"content_type,omitempty"`
-	Checksum      string `json:"checksum"`
-	IndexName     string `json:"index_name"`
-	ChunkCount    int    `json:"chunk_count"`
-	ChunkSize     int    `json:"chunk_size"`
-	ChunkOverlap  int    `json:"chunk_overlap"`
-	ContentLength int64  `json:"content_length"`
-	Label         string `json:"label,omitempty"`
-	Status        string `json:"status"`
-	IngestedAt    string `json:"ingested_at"`
-	UpdatedAt     string `json:"updated_at"`
-	Title         string `json:"title,omitempty"`
-	Author        string `json:"author,omitempty"`
-	Language      string `json:"language,omitempty"`
+	SourceID           string       `json:"source_id"`
+	KB                 string       `json:"kb"`
+	FileName           string       `json:"file_name"`
+	ContentType        string       `json:"content_type,omitempty"`
+	Checksum           string       `json:"checksum"`
+	IndexName          string       `json:"index_name"`
+	ChunkCount         int          `json:"chunk_count"`
+	ChunkSize          int          `json:"chunk_size"`
+	ChunkOverlap       int          `json:"chunk_overlap"`
+	ContentLength      int64        `json:"content_length"`
+	Label              string       `json:"label,omitempty"`
+	Status             string       `json:"status"`
+	Title              string       `json:"title,omitempty"`
+	Author             string       `json:"author,omitempty"`
+	Language           string       `json:"language,omitempty"`
+	Origin             SourceOrigin `json:"origin"`
+	IngestedAt         string       `json:"ingested_at"`
+	UpdatedAt          string       `json:"updated_at"`
+	LastCheckedAt      string       `json:"last_checked_at,omitempty"`
+	LastChangedAt      string       `json:"last_changed_at,omitempty"`
+	LastVerifiedAt     *string      `json:"last_verified_at"`
+	VerifiedBy         string       `json:"verified_by"`
+	ReviewIntervalDays *int         `json:"review_interval_days"`
+	Description        string       `json:"description"`
+	DescriptionSource  string       `json:"description_source"`
 }
 
 // LoopbackInfo is the client view of the loopback listener's state from the

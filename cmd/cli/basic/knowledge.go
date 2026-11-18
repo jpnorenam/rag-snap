@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
@@ -460,133 +459,46 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 				return fmt.Errorf("--format rfp requires --file, not --url")
 			}
 
-			// Resolve the file path
-			var filePath string
-			var metadataPath string // stored in SourceMetadata.FilePath
-			var webMeta *processing.WebMetadata
+			indexName := knowledge.FullIndexName(knowledgeBaseName)
+			opts := knowledge.IngestOptions{
+				SourceID:    sourceID,
+				TargetIndex: indexName,
+				Label:       labelFlag,
+				RFP:         formatFlag == "rfp",
+			}
 			if urlFlag != "" {
-				crawled, wm, cleanup, err := processing.CrawlURL(urlFlag)
+				crawled, webMeta, cleanup, err := processing.CrawlURL(urlFlag)
 				if err != nil {
 					return fmt.Errorf("Crawling URL: %w", err)
 				}
 				defer cleanup()
-				filePath = crawled
-				metadataPath = urlFlag
-				webMeta = wm
+				opts.FilePath = crawled
+				opts.WebMeta = webMeta
+				opts.Origin = knowledge.Origin{Kind: knowledge.OriginURL, Location: urlFlag}
 			} else {
-				filePath = fileFlag
-				metadataPath = fileFlag
+				opts.FilePath = fileFlag
+				opts.Origin = knowledge.Origin{Kind: knowledge.OriginUpload, Location: filepath.Base(fileFlag)}
 			}
-
-			indexName := knowledge.FullIndexName(knowledgeBaseName)
 
 			apiUrls, err := serverApiUrls(cmd.Context)
 			if err != nil {
 				return fmt.Errorf("getting server API URLs: %w", err)
 			}
-
-			var result *processing.IngestResult
-			if formatFlag == "rfp" {
-				result, err = processing.IngestRFP(filePath, sourceID)
-			} else {
-				result, err = processing.Ingest(apiUrls[tika], filePath, sourceID)
-			}
-			if err != nil {
-				return fmt.Errorf("ingesting document: %w", err)
-			}
-
 			client, err := knowledge.NewClient(apiUrls[opensearch])
 			if err != nil {
 				return err
 			}
 
 			ctx := context.Background()
-
-			// Resolve the source's label: explicit > base default > convention.
-			label := labelFlag
-			if label == "" {
-				if label, _, err = client.GetDefaultLabel(ctx, indexName); err != nil {
-					return fmt.Errorf("resolving base default label: %w", err)
-				}
-			}
-			// Older indexes lack the label keyword mapping; ensure it before the
-			// first labeled write so dynamic mapping cannot type the field wrong.
-			if err := client.EnsureLabelMapping(ctx, indexName); err != nil {
-				return fmt.Errorf("ensuring label mapping: %w", err)
+			if !forceFlag && client.SourceCompleted(ctx, indexName, sourceID) {
+				return fmt.Errorf("source '%s' is already in knowledge base '%s'; use --force to replace it", sourceID, knowledgeBaseName)
 			}
 
-			// Build source metadata with status=processing
-			now := time.Now().UTC().Format(knowledge.DateFormat)
-			chunkOverlap := processing.DefaultChunkOverlap
-			if formatFlag == "rfp" {
-				chunkOverlap = 0
-			}
-			meta := knowledge.SourceMetadata{
-				SourceID:      sourceID,
-				FileName:      filepath.Base(filePath),
-				FilePath:      metadataPath,
-				Checksum:      result.Checksum,
-				IndexName:     indexName,
-				ChunkCount:    len(result.Chunks),
-				ChunkSize:     processing.DefaultChunkSize,
-				ChunkOverlap:  chunkOverlap,
-				ContentLength: result.ContentLength,
-				Label:         label,
-				Status:        knowledge.StatusProcessing,
-				IngestedAt:    now,
-				UpdatedAt:     now,
-			}
-			if formatFlag == "rfp" {
-				meta.ContentType = "text/csv"
-			}
-			if result.TikaMetadata != nil {
-				meta.ContentType = result.TikaMetadata.ContentType
-				meta.Title = result.TikaMetadata.Title
-				meta.Author = result.TikaMetadata.Author
-				meta.Language = result.TikaMetadata.Language
-			}
-			if webMeta != nil {
-				if meta.Title == "" {
-					meta.Title = webMeta.Title
-				}
-				if meta.Author == "" {
-					meta.Author = webMeta.Author
-				}
+			if _, err := client.IngestSource(ctx, apiUrls[tika], opts); err != nil {
+				return fmt.Errorf("ingesting document: %w", err)
 			}
 
-			// Write metadata BEFORE bulk indexing
-			if err := client.IndexSourceMetadata(ctx, meta); err != nil {
-				return fmt.Errorf("writing source metadata: %w", err)
-			}
-
-			// Convert chunks to documents and bulk index
-			docs := make([]knowledge.Document, len(result.Chunks))
-			for i, c := range result.Chunks {
-				docs[i] = knowledge.Document{
-					Content:   c.Content,
-					SourceID:  c.SourceID,
-					Label:     label,
-					CreatedAt: c.CreatedAt,
-				}
-			}
-
-			bulkResult, err := client.BulkIndex(ctx, indexName, docs)
-			if err != nil {
-				_ = client.UpdateSourceStatus(ctx, sourceID, knowledge.StatusFailed)
-				return fmt.Errorf("indexing chunks: %w", err)
-			}
-
-			// Update metadata status to completed
-			if err := client.UpdateSourceStatus(ctx, sourceID, knowledge.StatusCompleted); err != nil {
-				return fmt.Errorf("updating source status: %w", err)
-			}
-
-			fmt.Printf("Ingested %d/%d chunks into index '%s'\n",
-				bulkResult.Indexed, bulkResult.Total, indexName)
-			if bulkResult.Errors > 0 {
-				fmt.Printf("  Errors: %d (%s)\n", bulkResult.Errors, bulkResult.FirstError)
-			}
-
+			fmt.Printf("Ingested source '%s' into knowledge base '%s'\n", sourceID, knowledgeBaseName)
 			return nil
 		},
 	}
@@ -786,9 +698,10 @@ func (cmd *knowledgeCommand) forgetCommand() *cobra.Command {
 
 			ctx := context.Background()
 
-			// Verify source exists
-			if _, err := client.GetSourceMetadata(ctx, sourceID); err != nil {
-				return fmt.Errorf("source not found: %w", err)
+			// Verify the source exists in this base (other bases may hold the
+			// same source ID; they are untouched).
+			if _, err := client.GetSourceMetadata(ctx, indexName, sourceID); err != nil {
+				return err
 			}
 
 			// Delete chunks from the KNN index
@@ -798,12 +711,12 @@ func (cmd *knowledgeCommand) forgetCommand() *cobra.Command {
 			}
 
 			// Delete the metadata record
-			if err := client.DeleteSourceMetadata(ctx, sourceID); err != nil {
+			if err := client.DeleteSourceMetadata(ctx, indexName, sourceID); err != nil {
 				return fmt.Errorf("deleting source metadata: %w", err)
 			}
 
-			fmt.Printf("Deleted %d chunks and metadata for source '%s' from index '%s'\n",
-				deleted, sourceID, indexName)
+			fmt.Printf("Deleted %d chunks and metadata for source '%s' from knowledge base '%s'\n",
+				deleted, sourceID, knowledgeBaseName)
 
 			return nil
 		},
@@ -834,35 +747,38 @@ func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {
 				return err
 			}
 
-			meta, err := client.GetSourceMetadata(context.Background(), sourceID)
+			meta, err := client.GetSourceMetadata(context.Background(), knowledge.FullIndexName(knowledgeBaseName), sourceID)
 			if err != nil {
-				return fmt.Errorf("source not found: %w", err)
+				return err
 			}
-
-			knowledgeBaseName, _ = knowledge.KnowledgeBaseNameFromIndex(meta.IndexName)
-
-			fmt.Printf("Source ID:      %s\n", meta.SourceID)
-			fmt.Printf("Knowledge base: %s\n", knowledgeBaseName)
-			fmt.Printf("Status:         %s\n", meta.Status)
-			fmt.Printf("File name:      %s\n", meta.FileName)
-			fmt.Printf("File path:      %s\n", meta.FilePath)
-			fmt.Printf("Content type:   %s\n", meta.ContentType)
-			fmt.Printf("Content length: %d bytes\n", meta.ContentLength)
-			fmt.Printf("Label:          %s\n", knowledge.ResolveLabel(meta.IndexName, meta.Label))
-			fmt.Printf("Checksum:       %s\n", meta.Checksum)
-			fmt.Printf("Chunks:         %d (size=%d, overlap=%d)\n", meta.ChunkCount, meta.ChunkSize, meta.ChunkOverlap)
-			fmt.Printf("Ingested at:    %s\n", meta.IngestedAt)
-			fmt.Printf("Updated at:     %s\n", meta.UpdatedAt)
-			if meta.Title != "" {
-				fmt.Printf("Title:          %s\n", meta.Title)
-			}
-			if meta.Author != "" {
-				fmt.Printf("Author:         %s\n", meta.Author)
-			}
-			if meta.Language != "" {
-				fmt.Printf("Language:       %s\n", meta.Language)
-			}
-
+			printSourceRecord(knowledgeBaseName, sourceRecordView{
+				SourceID:           meta.SourceID,
+				Status:             meta.Status,
+				FileName:           meta.FileName,
+				ContentType:        meta.ContentType,
+				ContentLength:      meta.ContentLength,
+				Label:              knowledge.ResolveLabel(meta.IndexName, meta.Label),
+				Checksum:           meta.Checksum,
+				ChunkCount:         meta.ChunkCount,
+				ChunkSize:          meta.ChunkSize,
+				ChunkOverlap:       meta.ChunkOverlap,
+				Title:              meta.Title,
+				Author:             meta.Author,
+				Language:           meta.Language,
+				OriginKind:         meta.Origin.Kind,
+				OriginLocation:     meta.Origin.Location,
+				OriginVersion:      meta.Origin.Version,
+				GroupID:            meta.Origin.GroupID,
+				IngestedAt:         meta.IngestedAt,
+				UpdatedAt:          meta.UpdatedAt,
+				LastCheckedAt:      meta.LastCheckedAt,
+				LastChangedAt:      meta.LastChangedAt,
+				LastVerifiedAt:     meta.LastVerifiedAt,
+				VerifiedBy:         meta.VerifiedBy,
+				ReviewIntervalDays: meta.ReviewIntervalDays,
+				Description:        meta.Description,
+				DescriptionSource:  meta.DescriptionSource,
+			})
 			return nil
 		},
 	}
@@ -929,15 +845,10 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 				return err
 			}
 
-			// Delete all source metadata records for this index.
-			deleted, err := client.DeleteSourceMetadataByIndex(ctx, indexName)
+			// Delete the base's records, generation and alias.
+			deleted, err := client.DeleteKnowledgeBase(ctx, indexName)
 			if err != nil {
-				return fmt.Errorf("deleting source metadata: %w", err)
-			}
-
-			// Delete the index itself.
-			if err := client.DeleteIndex(ctx, indexName); err != nil {
-				return fmt.Errorf("deleting index: %w", err)
+				return err
 			}
 
 			fmt.Printf("Deleted knowledge base '%s' and %d source metadata record(s).\n", knowledgeBaseName, deleted)
@@ -997,11 +908,11 @@ func (cmd *knowledgeCommand) listSources(ctx context.Context, client *knowledge.
 		return nil
 	}
 
-	fmt.Printf("%-50s %-30s %-16s %-12s %-8s %-20s\n", "SOURCE ID", "KNOWLEDGE BASE", "LABEL", "STATUS", "CHUNKS", "INGESTED AT")
+	sourceListHeader()
 	for _, s := range sources {
 		knowledgeBaseName, _ := knowledge.KnowledgeBaseNameFromIndex(s.IndexName)
-		fmt.Printf("%-50s %-30s %-16s %-12s %-8d %-20s\n",
-			s.SourceID, knowledgeBaseName, knowledge.ResolveLabel(s.IndexName, s.Label), s.Status, s.ChunkCount, s.IngestedAt)
+		sourceListRow(s.SourceID, knowledgeBaseName, knowledge.ResolveLabel(s.IndexName, s.Label), s.Origin.Kind,
+			s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt)
 	}
 
 	return nil

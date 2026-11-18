@@ -32,12 +32,22 @@ export interface KnowledgeBaseDetail {
   default_label_stored?: boolean;
 }
 
+// SourceOrigin is where a source's content came from: an uploaded file, a web
+// page, or a file in a GitHub or Gitea repository (with its blob hash and the
+// repository group it was ingested with).
+export interface SourceOrigin {
+  kind: "upload" | "url" | "github" | "gitea" | string;
+  location: string;
+  version?: string;
+  group_id?: string;
+}
+
 // SourceMetadata mirrors the daemon's stored source record. Fields beyond the
 // core few are optional because older/partial records may omit them.
 export interface SourceMetadata {
   source_id: string;
   file_name?: string;
-  file_path?: string;
+  origin?: SourceOrigin;
   content_type?: string;
   title?: string;
   author?: string;
@@ -49,6 +59,13 @@ export interface SourceMetadata {
   status?: string;
   ingested_at?: string;
   updated_at?: string;
+  last_checked_at?: string;
+  last_changed_at?: string;
+  last_verified_at?: string | null;
+  verified_by?: string;
+  review_interval_days?: number | null;
+  description?: string;
+  description_source?: string;
   [key: string]: unknown;
 }
 

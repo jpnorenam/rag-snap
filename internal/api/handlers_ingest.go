@@ -27,6 +27,7 @@ type ingestItem struct {
 	Extensions []string `json:"extensions,omitempty"` // repo file extensions (github/gitea)
 	Label      string   `json:"label,omitempty"`      // knowledge label; empty means the base default
 	filePath   string   // server-side path to the staged upload; not from JSON
+	fileName   string   // the uploaded file's original name; not from JSON
 	cleanup    func()   // optional cleanup for crawled/uploaded temp files
 }
 
@@ -99,7 +100,7 @@ func (s *Server) handleSourcesIngest(w http.ResponseWriter, r *http.Request) {
 	// Synchronous duplicate pre-check for a single non-repo ingest, so the client
 	// gets a conflict it can surface inline instead of a failed async operation.
 	if len(items) == 1 && !force && isSingleFileOrURL(items[0]) {
-		if id := effectiveSourceID(items[0]); id != "" && client.SourceCompleted(r.Context(), id) {
+		if id := effectiveSourceID(items[0]); id != "" && client.SourceCompleted(r.Context(), index, id) {
 			cleanupItems(items)
 			respondError(w, http.StatusConflict, fmt.Sprintf("source %q already exists; re-ingest with force to replace it", id))
 			return
@@ -215,6 +216,7 @@ func (s *Server) collectUploadedItems(r *http.Request) ([]ingestItem, bool, erro
 		Type:     "file",
 		Label:    r.FormValue("label"),
 		filePath: path,
+		fileName: filepath.Base(header.Filename),
 		cleanup:  func() { _ = os.Remove(path) },
 	}}, force, nil
 }
@@ -247,7 +249,7 @@ func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tika
 	case "gitea":
 		return ingestGiteaRepo(ctx, client, tikaURL, index, item, force)
 	case "url":
-		path, _, cleanup, err := processing.CrawlURL(item.URL)
+		path, webMeta, cleanup, err := processing.CrawlURL(item.URL)
 		if err != nil {
 			return fmt.Errorf("crawling URL: %w", err)
 		}
@@ -256,7 +258,14 @@ func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tika
 		if sourceID == "" {
 			sourceID = item.URL
 		}
-		return ingestResolvedFile(ctx, client, tikaURL, index, path, sourceID, item.URL, item.Label, force)
+		return ingestResolvedFile(ctx, client, tikaURL, force, knowledge.IngestOptions{
+			FilePath:    path,
+			SourceID:    sourceID,
+			TargetIndex: index,
+			Label:       item.Label,
+			Origin:      knowledge.Origin{Kind: knowledge.OriginURL, Location: item.URL},
+			WebMeta:     webMeta,
+		})
 	default: // staged file upload
 		if item.filePath == "" {
 			if item.Type == "file" {
@@ -264,28 +273,33 @@ func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tika
 			}
 			return fmt.Errorf("no file or URL provided")
 		}
+		fileName := item.fileName
+		if fileName == "" {
+			fileName = filepath.Base(item.filePath)
+		}
 		sourceID := item.SourceID
 		if sourceID == "" {
-			sourceID = filepath.Base(item.filePath)
+			sourceID = fileName
 		}
-		return ingestResolvedFile(ctx, client, tikaURL, index, item.filePath, sourceID, item.filePath, item.Label, force)
+		return ingestResolvedFile(ctx, client, tikaURL, force, knowledge.IngestOptions{
+			FilePath:    item.filePath,
+			FileName:    fileName,
+			SourceID:    sourceID,
+			TargetIndex: index,
+			Label:       item.Label,
+			Origin:      knowledge.Origin{Kind: knowledge.OriginUpload, Location: fileName},
+		})
 	}
 }
 
 // ingestResolvedFile skips an already-completed source unless force is set, then
 // runs the shared ingest core.
-func ingestResolvedFile(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index, filePath, sourceID, metadataPath, label string, force bool) error {
-	if !force && client.SourceCompleted(ctx, sourceID) {
+func ingestResolvedFile(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL string, force bool, opts knowledge.IngestOptions) error {
+	if !force && client.SourceCompleted(ctx, opts.TargetIndex, opts.SourceID) {
 		return nil
 	}
-	return client.IngestSource(ctx, tikaURL, knowledge.IngestOptions{
-		FilePath:     filePath,
-		SourceID:     sourceID,
-		MetadataPath: metadataPath,
-		TargetIndex:  index,
-		Label:        label,
-		Force:        force,
-	})
+	_, err := client.IngestSource(ctx, tikaURL, opts)
+	return err
 }
 
 // ingestGitHubRepo lists a GitHub repo's matching files and ingests each. A
@@ -299,11 +313,12 @@ func ingestGitHubRepo(ctx context.Context, client *knowledge.OpenSearchClient, t
 	if token == "" {
 		return fmt.Errorf("GitHub ingestion requires the GITHUB_TOKEN environment variable")
 	}
-	entries, _, err := processing.ListGitHubRepoFiles(owner, repo, item.Branch, item.Path, item.Extensions, token)
+	listing, err := processing.ListGitHubRepoFiles(owner, repo, item.Branch, item.Path, item.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
-	return ingestRepoEntries(ctx, client, tikaURL, index, entries, token, item.Label, force)
+	group := knowledge.NewRepoGroup(knowledge.OriginGitHub, owner+"/"+repo, listing.Branch, item.Path, item.Extensions)
+	return ingestRepoEntries(ctx, client, tikaURL, index, group, listing.Entries, token, item.Label, force)
 }
 
 // ingestGiteaRepo mirrors ingestGitHubRepo for Gitea.
@@ -316,15 +331,23 @@ func ingestGiteaRepo(ctx context.Context, client *knowledge.OpenSearchClient, ti
 	if token == "" {
 		return fmt.Errorf("Gitea ingestion requires the GITEA_TOKEN environment variable")
 	}
-	entries, _, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, item.Branch, item.Path, item.Extensions, token)
+	listing, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, item.Branch, item.Path, item.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
-	return ingestRepoEntries(ctx, client, tikaURL, index, entries, token, item.Label, force)
+	group := knowledge.NewRepoGroup(knowledge.OriginGitea, processing.GiteaRepoNamespace(baseURL, owner, repo),
+		listing.Branch, item.Path, item.Extensions)
+	return ingestRepoEntries(ctx, client, tikaURL, index, group, listing.Entries, token, item.Label, force)
 }
 
-// ingestRepoEntries fetches and ingests each repo file, honouring cancellation.
-func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, entries []processing.RepoEntry, token, label string, force bool) error {
+// ingestRepoEntries records the repository group, then fetches and ingests
+// each file with an origin referencing it, honouring cancellation.
+func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string,
+	group knowledge.RepoGroup, entries []processing.RepoEntry, token, label string, force bool) error {
+	group, err := client.RecordRepoGroup(ctx, index, group)
+	if err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -333,7 +356,14 @@ func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, 
 		if err != nil {
 			return fmt.Errorf("fetching %q: %w", entry.Path, err)
 		}
-		err = ingestResolvedFile(ctx, client, tikaURL, index, tempPath, entry.SourceID, entry.Path, label, force)
+		err = ingestResolvedFile(ctx, client, tikaURL, force, knowledge.IngestOptions{
+			FilePath:    tempPath,
+			FileName:    filepath.Base(entry.Path),
+			SourceID:    entry.SourceID,
+			TargetIndex: index,
+			Label:       label,
+			Origin:      knowledge.RepoFileOrigin(group, entry),
+		})
 		cleanup()
 		if err != nil {
 			return fmt.Errorf("ingesting %q: %w", entry.Path, err)

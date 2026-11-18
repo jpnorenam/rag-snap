@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 )
 
@@ -36,67 +35,42 @@ func GiteaRepoNamespace(baseURL, owner, repo string) string {
 	return fmt.Sprintf("%s/%s/%s", host, owner, repo)
 }
 
-// ListGiteaRepoFiles returns all files in a Gitea repository matching the given
-// extensions and optional path prefix, plus whether the upstream tree listing
-// was truncated. It resolves the branch to a commit SHA then fetches the full
-// recursive tree in a single API call.
-func ListGiteaRepoFiles(baseURL, owner, repo, branch, pathFilter string, extensions []string, token string) ([]RepoEntry, bool, error) {
+// ListGiteaRepoFiles lists the files in a Gitea repository matching the given
+// extensions and optional path prefix. It resolves the branch to a commit SHA
+// then fetches the full recursive tree in a single API call.
+func ListGiteaRepoFiles(baseURL, owner, repo, branch, pathFilter string, extensions []string, token string) (RepoListing, error) {
 	if branch == "" {
 		var err error
 		branch, err = giteaDefaultBranch(baseURL, owner, repo, token)
 		if err != nil {
-			return nil, false, fmt.Errorf("fetching default branch: %w", err)
+			return RepoListing{}, fmt.Errorf("fetching default branch: %w", err)
 		}
 	}
 
 	commitSHA, err := giteaBranchCommit(baseURL, owner, repo, branch, token)
 	if err != nil {
-		return nil, false, fmt.Errorf("resolving branch to commit: %w", err)
+		return RepoListing{}, fmt.Errorf("resolving branch to commit: %w", err)
 	}
 
 	treeURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/git/trees/%s?recursive=true", baseURL, owner, repo, commitSHA)
 	body, err := giteaGET(treeURL, token)
 	if err != nil {
-		return nil, false, fmt.Errorf("fetching repository tree: %w", err)
+		return RepoListing{}, fmt.Errorf("fetching repository tree: %w", err)
 	}
 	defer body.Close()
 
-	var treeResp struct {
-		Tree []struct {
-			Path string `json:"path"`
-			Type string `json:"type"`
-		} `json:"tree"`
-		Truncated bool `json:"truncated"`
-	}
-	if err := json.NewDecoder(body).Decode(&treeResp); err != nil {
-		return nil, false, fmt.Errorf("parsing tree response: %w", err)
-	}
-
-	extSet := make(map[string]struct{}, len(extensions))
-	for _, ext := range extensions {
-		extSet[ext] = struct{}{}
-	}
-
-	var entries []RepoEntry
-	for _, item := range treeResp.Tree {
-		if item.Type != "blob" {
-			continue
+	namespace := GiteaRepoNamespace(baseURL, owner, repo)
+	entries, truncated, err := parseRepoTree(body, pathFilter, extensions, func(path string) RepoEntry {
+		return RepoEntry{
+			RawURL: fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s?ref=%s",
+				baseURL, owner, repo, path, url.QueryEscape(branch)),
+			SourceID: RepoSourceID(namespace, path),
 		}
-		if pathFilter != "" && !strings.HasPrefix(item.Path, pathFilter) {
-			continue
-		}
-		if _, ok := extSet[filepath.Ext(item.Path)]; !ok {
-			continue
-		}
-		rawURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s?ref=%s",
-			baseURL, owner, repo, item.Path, url.QueryEscape(branch))
-		entries = append(entries, RepoEntry{
-			Path:     item.Path,
-			RawURL:   rawURL,
-			SourceID: RepoSourceID(GiteaRepoNamespace(baseURL, owner, repo), item.Path),
-		})
+	})
+	if err != nil {
+		return RepoListing{}, err
 	}
-	return entries, treeResp.Truncated, nil
+	return RepoListing{Entries: entries, Branch: branch, Truncated: truncated}, nil
 }
 
 // giteaDefaultBranch returns the default branch of a Gitea repository.

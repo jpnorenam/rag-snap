@@ -42,7 +42,7 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 		}
 	}
 
-	fmt.Printf("%-50s %-30s %-16s %-12s %-8s %-20s\n", "SOURCE ID", "KNOWLEDGE BASE", "LABEL", "STATUS", "CHUNKS", "INGESTED AT")
+	sourceListHeader()
 	found := false
 	for _, b := range bases {
 		sources, err := dc.ListSources(ctx, b.Name)
@@ -51,7 +51,7 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 		}
 		for _, s := range sources {
 			found = true
-			fmt.Printf("%-50s %-30s %-16s %-12s %-8d %-20s\n", s.SourceID, b.Name, s.Label, s.Status, s.ChunkCount, s.IngestedAt)
+			sourceListRow(s.SourceID, b.Name, s.Label, s.Origin.Kind, s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt)
 		}
 	}
 	if !found {
@@ -60,30 +60,133 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 	return nil
 }
 
-// printSourceMetadata renders a single source's metadata, matching the
+// printSourceMetadata renders a source fetched from the daemon, matching the
 // direct-mode metadata command output.
 func printSourceMetadata(knowledgeBaseName string, meta *apiclient.Source) {
-	fmt.Printf("Source ID:      %s\n", meta.SourceID)
+	printSourceRecord(knowledgeBaseName, sourceRecordView{
+		SourceID:           meta.SourceID,
+		Status:             meta.Status,
+		FileName:           meta.FileName,
+		ContentType:        meta.ContentType,
+		ContentLength:      meta.ContentLength,
+		Label:              meta.Label,
+		Checksum:           meta.Checksum,
+		ChunkCount:         meta.ChunkCount,
+		ChunkSize:          meta.ChunkSize,
+		ChunkOverlap:       meta.ChunkOverlap,
+		Title:              meta.Title,
+		Author:             meta.Author,
+		Language:           meta.Language,
+		OriginKind:         meta.Origin.Kind,
+		OriginLocation:     meta.Origin.Location,
+		OriginVersion:      meta.Origin.Version,
+		GroupID:            meta.Origin.GroupID,
+		IngestedAt:         meta.IngestedAt,
+		UpdatedAt:          meta.UpdatedAt,
+		LastCheckedAt:      meta.LastCheckedAt,
+		LastChangedAt:      meta.LastChangedAt,
+		LastVerifiedAt:     meta.LastVerifiedAt,
+		VerifiedBy:         meta.VerifiedBy,
+		ReviewIntervalDays: meta.ReviewIntervalDays,
+		Description:        meta.Description,
+		DescriptionSource:  meta.DescriptionSource,
+	})
+}
+
+// sourceRecordView is the shape both the direct and the daemon metadata
+// commands print, so their output cannot drift apart.
+type sourceRecordView struct {
+	SourceID, Status, FileName, ContentType string
+	ContentLength                           int64
+	Label, Checksum                         string
+	ChunkCount, ChunkSize, ChunkOverlap     int
+	Title, Author, Language                 string
+	OriginKind, OriginLocation              string
+	OriginVersion, GroupID                  string
+	IngestedAt, UpdatedAt                   string
+	LastCheckedAt, LastChangedAt            string
+	LastVerifiedAt                          *string
+	VerifiedBy                              string
+	ReviewIntervalDays                      *int
+	Description, DescriptionSource          string
+}
+
+// printSourceRecord renders one source's metadata for the metadata command.
+func printSourceRecord(knowledgeBaseName string, v sourceRecordView) {
+	orDash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	fmt.Printf("Source ID:      %s\n", v.SourceID)
 	fmt.Printf("Knowledge base: %s\n", knowledgeBaseName)
-	fmt.Printf("Status:         %s\n", meta.Status)
-	fmt.Printf("File name:      %s\n", meta.FileName)
-	fmt.Printf("File path:      %s\n", meta.FilePath)
-	fmt.Printf("Content type:   %s\n", meta.ContentType)
-	fmt.Printf("Content length: %d bytes\n", meta.ContentLength)
-	fmt.Printf("Label:          %s\n", meta.Label)
-	fmt.Printf("Checksum:       %s\n", meta.Checksum)
-	fmt.Printf("Chunks:         %d (size=%d, overlap=%d)\n", meta.ChunkCount, meta.ChunkSize, meta.ChunkOverlap)
-	fmt.Printf("Ingested at:    %s\n", meta.IngestedAt)
-	fmt.Printf("Updated at:     %s\n", meta.UpdatedAt)
-	if meta.Title != "" {
-		fmt.Printf("Title:          %s\n", meta.Title)
+	fmt.Printf("Status:         %s\n", v.Status)
+	fmt.Printf("Origin:         %s %s\n", orDash(v.OriginKind), v.OriginLocation)
+	if v.OriginVersion != "" {
+		fmt.Printf("Version:        %s\n", v.OriginVersion)
 	}
-	if meta.Author != "" {
-		fmt.Printf("Author:         %s\n", meta.Author)
+	if v.GroupID != "" {
+		fmt.Printf("Group:          %s\n", v.GroupID)
 	}
-	if meta.Language != "" {
-		fmt.Printf("Language:       %s\n", meta.Language)
+	fmt.Printf("File name:      %s\n", v.FileName)
+	fmt.Printf("Content type:   %s\n", v.ContentType)
+	fmt.Printf("Content length: %d bytes\n", v.ContentLength)
+	fmt.Printf("Label:          %s\n", v.Label)
+	fmt.Printf("Checksum:       %s\n", v.Checksum)
+	fmt.Printf("Chunks:         %d (size=%d, overlap=%d)\n", v.ChunkCount, v.ChunkSize, v.ChunkOverlap)
+	fmt.Printf("Ingested at:    %s\n", v.IngestedAt)
+	fmt.Printf("Last checked:   %s\n", orDash(v.LastCheckedAt))
+	fmt.Printf("Last changed:   %s\n", orDash(v.LastChangedAt))
+	fmt.Printf("Updated at:     %s\n", v.UpdatedAt)
+	verified := "never"
+	if v.LastVerifiedAt != nil && *v.LastVerifiedAt != "" {
+		verified = *v.LastVerifiedAt
+		if v.VerifiedBy != "" {
+			verified += " by " + v.VerifiedBy
+		}
 	}
+	fmt.Printf("Last verified:  %s\n", verified)
+	review := "default"
+	if v.ReviewIntervalDays != nil {
+		review = fmt.Sprintf("every %d days", *v.ReviewIntervalDays)
+	}
+	fmt.Printf("Review:         %s\n", review)
+	description := "-"
+	if v.Description != "" {
+		description = v.Description
+		if v.DescriptionSource != "" {
+			description += " (" + v.DescriptionSource + ")"
+		}
+	}
+	fmt.Printf("Description:    %s\n", description)
+	if v.Title != "" {
+		fmt.Printf("Title:          %s\n", v.Title)
+	}
+	if v.Author != "" {
+		fmt.Printf("Author:         %s\n", v.Author)
+	}
+	if v.Language != "" {
+		fmt.Printf("Language:       %s\n", v.Language)
+	}
+}
+
+// sourceListHeader and sourceListRow format `knowledge list --sources` in
+// both modes.
+func sourceListHeader() {
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8s %-20s %-20s\n",
+		"SOURCE ID", "KNOWLEDGE BASE", "LABEL", "ORIGIN", "STATUS", "CHUNKS", "LAST CHECKED", "LAST CHANGED")
+}
+
+func sourceListRow(sourceID, kb, label, origin, status string, chunks int, lastChecked, lastChanged string) {
+	dash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8d %-20s %-20s\n",
+		sourceID, kb, label, dash(origin), status, chunks, dash(lastChecked), dash(lastChanged))
 }
 
 // printDeletePreview prints the header shown before a knowledge base deletion.

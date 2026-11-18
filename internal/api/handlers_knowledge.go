@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -290,11 +291,7 @@ func (s *Server) handleKnowledgeDelete(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "knowledge base not found: "+name)
 		return
 	}
-	if err := client.DeleteIndex(r.Context(), index); err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	deleted, err := client.DeleteSourceMetadataByIndex(r.Context(), index)
+	deleted, err := client.DeleteKnowledgeBase(r.Context(), index)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -354,15 +351,16 @@ func (s *Server) handleSourcesList(w http.ResponseWriter, r *http.Request) {
 //	  404: errorResponse
 //	  500: errorResponse
 func (s *Server) handleSourceGet(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
 	id := r.PathValue("id")
 	client, err := s.clients.openSearchClient()
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	meta, err := client.GetSourceMetadata(r.Context(), id)
+	meta, err := client.GetSourceMetadata(r.Context(), knowledge.FullIndexName(name), id)
 	if err != nil {
-		respondError(w, http.StatusNotFound, err.Error())
+		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}
 	meta.Label = knowledge.ResolveLabel(meta.IndexName, meta.Label)
@@ -388,17 +386,17 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := client.GetSourceMetadata(r.Context(), id); err != nil {
-		respondError(w, http.StatusNotFound, err.Error())
+	index := knowledge.FullIndexName(name)
+	if _, err := client.GetSourceMetadata(r.Context(), index, id); err != nil {
+		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}
-	index := knowledge.FullIndexName(name)
 	deleted, err := client.DeleteChunksBySourceID(r.Context(), index, id)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := client.DeleteSourceMetadata(r.Context(), id); err != nil {
+	if err := client.DeleteSourceMetadata(r.Context(), index, id); err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -406,4 +404,17 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 		"source_id":      id,
 		"chunks_removed": deleted,
 	})
+}
+
+// sourceErrorStatus maps a source lookup error to an HTTP status: a missing
+// base or source is 404, a legacy (pre-v1) base is 409, anything else 500.
+func sourceErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, knowledge.ErrKnowledgeBaseNotFound), errors.Is(err, knowledge.ErrSourceNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase):
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
 }

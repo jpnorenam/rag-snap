@@ -13,6 +13,7 @@ package knowledge
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -155,5 +156,233 @@ func TestIntegrationGenerationLayout(t *testing.T) {
 	}
 	if code := rawRequest(t, c, http.MethodHead, "/_alias/"+alias, ""); code != http.StatusNotFound {
 		t.Fatalf("alias still exists after delete: HTTP %d", code)
+	}
+}
+
+func tikaURL(t *testing.T) string {
+	t.Helper()
+	u := os.Getenv("TIKA_URL")
+	if u == "" {
+		u = "http://127.0.0.1:9998"
+	}
+	resp, err := http.Get(u + "/version")
+	if err != nil {
+		t.Skipf("Tika not reachable at %s: %v", u, err)
+	}
+	resp.Body.Close()
+	return u
+}
+
+func refreshSources(t *testing.T, c *OpenSearchClient) {
+	t.Helper()
+	if code := rawRequest(t, c, http.MethodPost, "/"+sourcesIndexName+"/_refresh", ""); code != http.StatusOK {
+		t.Fatalf("refreshing sources index: HTTP %d", code)
+	}
+}
+
+func TestIntegrationSourceRecords(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	a := FullIndexName(fmt.Sprintf("itest-a-%d", stamp))
+	b := FullIndexName(fmt.Sprintf("itest-b-%d", stamp))
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, a)
+		_, _ = c.DeleteKnowledgeBase(ctx, b)
+	})
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{a, b} {
+		if err := c.getOrCreateIndex(ctx, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	file := t.TempDir() + "/pricing.md"
+	write := func(content string) {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ingest := func(base string) *SourceMetadata {
+		t.Helper()
+		meta, err := c.IngestSource(ctx, tika, IngestOptions{
+			FilePath:    file,
+			SourceID:    "pricing",
+			TargetIndex: base,
+			Origin:      Origin{Kind: OriginUpload, Location: "pricing.md"},
+		})
+		if err != nil {
+			t.Fatalf("ingesting into %s: %v", base, err)
+		}
+		return meta
+	}
+
+	// The same source id ingests into two bases, each with its own record.
+	write("# Pricing\n\nThe basic plan costs ten units per month.\n")
+	first := ingest(a)
+	ingest(b)
+	refreshSources(t, c)
+
+	got, err := c.GetSourceMetadata(ctx, a, "pricing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Origin != (Origin{Kind: OriginUpload, Location: "pricing.md"}) || got.Status != StatusCompleted {
+		t.Fatalf("record = %+v", got)
+	}
+	if got.IngestedAt != got.LastCheckedAt || got.LastCheckedAt != got.LastChangedAt {
+		t.Fatalf("first ingest times differ: ingested %s checked %s changed %s", got.IngestedAt, got.LastCheckedAt, got.LastChangedAt)
+	}
+	if got.LastVerifiedAt != nil || got.ReviewIntervalDays != nil || got.Description != "" {
+		t.Fatalf("review fields not empty after ingest: %+v", got)
+	}
+	if gb, err := c.GetSourceMetadata(ctx, b, "pricing"); err != nil || gb.KB == got.KB || gb.Generation == got.Generation {
+		t.Fatalf("base b record = %+v, %v; want its own record", gb, err)
+	}
+
+	// Give the record a description, as a later feature would.
+	got.Description, got.DescriptionSource = "Plan prices", DescriptionManual
+	if err := c.IndexSourceMetadata(ctx, *got); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unchanged re-ingest: last-checked moves, last-changed and ingested stay.
+	time.Sleep(1100 * time.Millisecond) // timestamps have one-second precision
+	again := ingest(a)
+	if again.LastCheckedAt == first.LastCheckedAt {
+		t.Error("last checked did not move on re-ingest")
+	}
+	if again.LastChangedAt != first.LastChangedAt || again.IngestedAt != first.IngestedAt {
+		t.Errorf("unchanged re-ingest moved changed/ingested: %s/%s, was %s/%s",
+			again.LastChangedAt, again.IngestedAt, first.LastChangedAt, first.IngestedAt)
+	}
+	if again.Description != "Plan prices" {
+		t.Errorf("description lost on re-ingest: %q", again.Description)
+	}
+
+	// Changed re-ingest: last-changed moves too; no duplicate chunks.
+	time.Sleep(1100 * time.Millisecond)
+	write("# Pricing\n\nThe basic plan now costs twelve units per month.\n")
+	changed := ingest(a)
+	if changed.LastChangedAt == first.LastChangedAt || changed.Checksum == first.Checksum {
+		t.Error("changed content did not move last changed")
+	}
+	if changed.Description != "Plan prices" {
+		t.Errorf("description lost on changed re-ingest: %q", changed.Description)
+	}
+	rawRequest(t, c, http.MethodPost, "/"+a+"/_refresh", "")
+	if n, err := c.CountDocuments(ctx, a); err != nil || n != changed.ChunkCount {
+		t.Errorf("base a holds %d chunks, %v; want %d (no duplicates)", n, err, changed.ChunkCount)
+	}
+
+	// A repository group is recorded once per selection and keeps its first time.
+	group := NewRepoGroup(OriginGitHub, "owner/repo", "main", "docs/", []string{".md"})
+	g1, err := c.RecordRepoGroup(ctx, a, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := c.RecordRepoGroup(ctx, a, group); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+	groups, err := c.ListRepoGroups(ctx, a)
+	if err != nil || len(groups) != 1 || groups[0].IngestedAt != g1.IngestedAt || groups[0].Branch != "main" {
+		t.Fatalf("groups = %+v, %v; want one group keeping its first ingest time", groups, err)
+	}
+	if listed, err := c.ListSourceMetadata(ctx, a); err != nil || len(listed) != 1 {
+		t.Fatalf("listing base a = %d sources, %v; groups must not be listed as sources", len(listed), err)
+	}
+
+	// Counts are per base.
+	counts, err := c.SourceCountsByIndex(ctx)
+	if err != nil || counts[a] != 1 || counts[b] != 1 {
+		t.Fatalf("counts = %v, %v; want 1 for each base", counts, err)
+	}
+
+	// Forget in base a leaves base b untouched.
+	if _, err := c.DeleteChunksBySourceID(ctx, a, "pricing"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteSourceMetadata(ctx, a, "pricing"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetSourceMetadata(ctx, a, "pricing"); !errors.Is(err, ErrSourceNotFound) {
+		t.Fatalf("after forget, base a lookup = %v; want ErrSourceNotFound", err)
+	}
+	if _, err := c.GetSourceMetadata(ctx, b, "pricing"); err != nil {
+		t.Fatalf("forget in base a removed base b's source: %v", err)
+	}
+
+	// Deleting a base removes its records (sources and groups).
+	genB, _ := c.ResolveGeneration(ctx, b)
+	removed, err := c.DeleteKnowledgeBase(ctx, b)
+	if err != nil || removed != 1 {
+		t.Fatalf("delete base b removed %d sources, %v; want 1", removed, err)
+	}
+	if left, _ := c.searchRecords(ctx, []map[string]any{termFilter("generation", genB)}); len(left) != 0 {
+		t.Fatalf("%d records of the deleted base remain", len(left))
+	}
+	if _, err := c.GetSourceMetadata(ctx, b, "pricing"); !errors.Is(err, ErrKnowledgeBaseNotFound) {
+		t.Fatalf("lookup in deleted base = %v; want ErrKnowledgeBaseNotFound", err)
+	}
+}
+
+// TestIntegrationRepoGroup ingests a small public GitHub repository through a
+// batch job and checks the group and the files' origins. It needs network
+// access to GitHub (GITHUB_TOKEN is optional for a public repository).
+func TestIntegrationRepoGroup(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	if resp, err := http.Get("https://api.github.com"); err != nil {
+		t.Skipf("GitHub not reachable: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-repo-%d", time.Now().UnixNano())
+	index := FullIndexName(kb)
+	t.Cleanup(func() { _, _ = c.DeleteKnowledgeBase(ctx, index) })
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.getOrCreateIndex(ctx, index); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := t.TempDir() + "/batch.yaml"
+	yaml := "version: \"1.0\"\njobs:\n  - type: github-repo\n    source: octocat/Spoon-Knife\n    target_kb: " + kb +
+		"\n    extensions: [.md, .css]\n"
+	if err := os.WriteFile(manifest, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProcessBatch(ctx, c, tika, manifest, false); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+
+	groups, err := c.ListRepoGroups(ctx, index)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("groups = %+v, %v; want one", groups, err)
+	}
+	g := groups[0]
+	if g.Origin.Kind != OriginGitHub || g.Origin.Location != "octocat/Spoon-Knife" || g.Branch == "" {
+		t.Fatalf("group = %+v; want the repository with its resolved branch", g)
+	}
+	sources, err := c.ListSourceMetadata(ctx, index)
+	if err != nil || len(sources) < 2 {
+		t.Fatalf("sources = %d, %v; want README.md and styles.css", len(sources), err)
+	}
+	for _, s := range sources {
+		if s.Origin.GroupID != g.GroupID || s.Origin.Kind != OriginGitHub || len(s.Origin.Version) != 40 ||
+			!strings.HasPrefix(s.Origin.Location, "octocat/Spoon-Knife:") {
+			t.Errorf("source %s origin = %+v; want a github file of group %s with its blob hash", s.SourceID, s.Origin, g.GroupID)
+		}
 	}
 }

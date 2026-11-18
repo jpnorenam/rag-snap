@@ -135,11 +135,20 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		return fmt.Errorf("ensuring sources metadata index: %w", err)
 	}
 
-	// Export source metadata filtered to this index.
+	// Export the source and repository-group records of the generation this
+	// base serves.
+	generation, err := client.currentGeneration(ctx, indexName)
+	if err != nil {
+		return err
+	}
 	sourcesPath := filepath.Join(outputDir, "sources.json")
 	fmt.Printf("Exporting source metadata to %s...\n", sourcesPath)
 	metaInputURL := client.AuthenticatedURL("/" + sourcesIndexName)
-	searchBody := fmt.Sprintf(`{"query":{"term":{"index_name":"%s"}}}`, indexName)
+	searchBodyBytes, err := json.Marshal(map[string]any{"query": termFilter("generation", generation)})
+	if err != nil {
+		return fmt.Errorf("building source metadata query: %w", err)
+	}
+	searchBody := string(searchBodyBytes)
 	if err := runElasticdump(ctx, bin, nodeDir, []string{
 		"--input=" + metaInputURL,
 		"--output=" + sourcesPath,

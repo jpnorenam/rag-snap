@@ -23,8 +23,8 @@ func TestRepoSourceID(t *testing.T) {
 }
 
 // The same filename in different repos must not collapse onto one source id:
-// source metadata is keyed globally, so a collision suppresses the second
-// ingest (or overwrites the first one's metadata under --force).
+// one base can hold several repositories, and a collision would suppress the
+// second ingest (or overwrite the first one's metadata under --force).
 func TestRepoSourceIDDistinguishesRepos(t *testing.T) {
 	a := RepoSourceID("canonical/k8s-snap", "README.md")
 	b := RepoSourceID("canonical/microk8s", "README.md")

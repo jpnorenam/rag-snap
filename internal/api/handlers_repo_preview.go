@@ -56,8 +56,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var entries []processing.RepoEntry
-	var truncated bool
+	var listing processing.RepoListing
 	switch req.Type {
 	case "github":
 		owner, repo, err := processing.ParseGitHubSource(req.Source)
@@ -70,7 +69,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "GitHub ingestion requires the GITHUB_TOKEN environment variable")
 			return
 		}
-		entries, truncated, err = processing.ListGitHubRepoFiles(owner, repo, req.Branch, req.Path, req.Extensions, token)
+		listing, err = processing.ListGitHubRepoFiles(owner, repo, req.Branch, req.Path, req.Extensions, token)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
 			return
@@ -86,7 +85,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "Gitea ingestion requires the GITEA_TOKEN environment variable")
 			return
 		}
-		entries, truncated, err = processing.ListGiteaRepoFiles(baseURL, owner, repo, req.Branch, req.Path, req.Extensions, token)
+		listing, err = processing.ListGiteaRepoFiles(baseURL, owner, repo, req.Branch, req.Path, req.Extensions, token)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
 			return
@@ -96,6 +95,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	entries, truncated := listing.Entries, listing.Truncated
 	files := make([]string, 0, min(len(entries), maxPreviewFiles))
 	for _, entry := range entries {
 		if len(files) == maxPreviewFiles {
