@@ -34,9 +34,9 @@
 
 ## 5. Rebuild-and-swap primitive
 
-- [ ] 5.1 Implement the per-base lock in `rag-snap-sources` (`op_type=create`, owner, start time, one-hour expiry); unit-test acquire, conflict and stale-lock takeover
-- [ ] 5.2 Implement rebuild-and-swap (create generation, load, refresh, count check, carry read-only, atomic alias switch, 5 s grace, delete old records and generation; full cleanup on failure or cancellation); verify with an integration test that a failed load leaves the base serving its old content
-- [ ] 5.3 Add the `knowledge init` sweep of unaliased, unlocked generations and their records; verify an orphaned generation created by hand is removed and a locked one is kept
+- [x] 5.1 Implement the per-base lock in `rag-snap-sources` (`op_type=create`, owner, start time, one-hour expiry); unit-test acquire, conflict and stale-lock takeover
+- [x] 5.2 Implement rebuild-and-swap (create generation, load, refresh, count check, carry read-only, atomic alias switch, 5 s grace, delete old records and generation; full cleanup on failure or cancellation); verify with an integration test that a failed load leaves the base serving its old content
+- [x] 5.3 Add the `knowledge init` sweep of unaliased, unlocked generations and their records; verify an orphaned generation created by hand is removed and a locked one is kept
 
 ## 6. Archive format v2 and import
 

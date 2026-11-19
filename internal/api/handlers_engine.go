@@ -84,6 +84,9 @@ func (s *Server) handleEngineInit(w http.ResponseWriter, _ *http.Request) {
 				OnRerankModel: func(id string) {
 					s.recordModelID(op, knowledge.ConfRerankModelID, metaRerankModelID, id)
 				},
+				OnSweptGenerations: func(gens []string) {
+					log.Printf("knowledge engine init: removed %d unused generation(s): %s", len(gens), strings.Join(gens, ", "))
+				},
 			}
 			initErr := client.InitPipelines(ctx, hooks)
 

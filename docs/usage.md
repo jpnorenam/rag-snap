@@ -199,6 +199,18 @@ Rerank model ID: el3sX58Bao98vwZuduqL
 Without the daemon (or if the daemon could not write the configuration), it prints the command to
 run instead: `sudo rag-cli.rag set --package knowledge.model.embedding="<id>"`.
 
+Init also removes generation indexes that no knowledge base uses, with their source records.
+These are left behind when a rebuild of a base (for example a forced import) is interrupted
+before it finishes cleaning up. A generation that a rebuild is still working on is locked and
+kept; a lock older than one hour is treated as abandoned. When run directly, init lists what it
+removed:
+
+```
+Removed 1 unused generation index(es) left by an interrupted rebuild: rag-snap-gen-docs-1763496000000
+```
+
+When `ragd` runs the init, the same list goes to the daemon log (`sudo snap logs rag-cli.ragd`).
+
 ---
 
 ### `knowledge models`

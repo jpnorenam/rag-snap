@@ -65,6 +65,9 @@ type headerTransport struct {
 type InitHooks struct {
 	OnEmbeddingModel func(id string)
 	OnRerankModel    func(id string)
+	// OnSweptGenerations receives the unused generations init removed (left
+	// behind by an interrupted rebuild); it is not called when none were.
+	OnSweptGenerations func(generations []string)
 }
 
 // InitPipelines initializes OpenSearch pipelines, models, indexes, and templates.
@@ -238,6 +241,19 @@ func (c *OpenSearchClient) Init(ctx context.Context, hooks InitHooks) error {
 		return c.getOrCreateSourcesIndex(ctx)
 	}); err != nil {
 		return fmt.Errorf("error setting up sources metadata index: %w", err)
+	}
+
+	// Remove generations an interrupted rebuild left behind.
+	var swept []string
+	if err := withProgress("Removing unused generations", func() error {
+		var err error
+		swept, err = c.SweepGenerations(ctx)
+		return err
+	}); err != nil {
+		return fmt.Errorf("error removing unused generations: %w", err)
+	}
+	if len(swept) > 0 && hooks.OnSweptGenerations != nil {
+		hooks.OnSweptGenerations(swept)
 	}
 
 	return nil

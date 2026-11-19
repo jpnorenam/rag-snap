@@ -734,6 +734,12 @@ func (c *OpenSearchClient) deleteGenerationRecords(ctx context.Context, generati
 	if len(generations) == 0 {
 		return 0, nil
 	}
+	// Delete-by-query only matches refreshed documents; without this, records
+	// written moments ago (a rebuild that failed mid-load, a base deleted right
+	// after an ingest) would survive their generation.
+	if err := c.refresh(ctx, sourcesIndexName); err != nil {
+		return 0, err
+	}
 	sources, err := c.deleteRecordsByQuery(ctx, []map[string]any{
 		termFilter("record_type", RecordTypeSource),
 		termsFilter("generation", generations),

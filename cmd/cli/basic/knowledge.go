@@ -118,6 +118,10 @@ func (cmd *knowledgeCommand) initCommand() *cobra.Command {
 				OnRerankModel: func(id string) {
 					printModelID("Rerank", knowledge.ConfRerankModelID, id, false)
 				},
+				OnSweptGenerations: func(gens []string) {
+					fmt.Printf("Removed %d unused generation index(es) left by an interrupted rebuild: %s\n",
+						len(gens), strings.Join(gens, ", "))
+				},
 			}
 
 			return client.InitPipelines(context.Background(), hooks)

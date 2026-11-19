@@ -502,3 +502,244 @@ func TestIntegrationReadOnly(t *testing.T) {
 		t.Error("read-only generation still exists after delete")
 	}
 }
+
+// loadDocs returns a rebuild loader writing n chunks of source sourceID, and
+// its record, into the new generation.
+func loadDocs(t *testing.T, c *OpenSearchClient, kb, sourceID string, n int) func(context.Context, string) error {
+	return func(ctx context.Context, gen string) error {
+		for i := 0; i < n; i++ {
+			doc := fmt.Sprintf(`{"content":"%s chunk %d","source_id":%q,"created_at":"2026-11-18 12:00:00"}`, sourceID, i, sourceID)
+			if code := rawRequest(t, c, http.MethodPut, fmt.Sprintf("/%s/_doc/%s-%d", gen, sourceID, i), doc); code != http.StatusCreated {
+				return fmt.Errorf("writing chunk: HTTP %d", code)
+			}
+		}
+		return c.IndexSourceMetadata(ctx, SourceMetadata{
+			KB: kb, Generation: gen, IndexName: FullIndexName(kb), SourceID: sourceID,
+			ChunkCount: n, Status: StatusCompleted, Origin: Origin{Kind: OriginUpload, Location: sourceID},
+			IngestedAt: now(), UpdatedAt: now(), LastCheckedAt: now(), LastChangedAt: now(),
+		})
+	}
+}
+
+func intPtrI(i int) *int { return &i }
+
+// baseState is what a reader of the base sees.
+func baseState(t *testing.T, c *OpenSearchClient, alias string) (gen string, chunks int, sources []string) {
+	t.Helper()
+	ctx := context.Background()
+	gen, err := c.ResolveGeneration(ctx, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+	rawRequest(t, c, http.MethodPost, "/"+alias+"/_refresh", "")
+	if chunks, err = c.CountDocuments(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	metas, err := c.ListSourceMetadata(ctx, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range metas {
+		sources = append(sources, m.SourceID)
+	}
+	return gen, chunks, sources
+}
+
+func TestIntegrationRebuild(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+	swapGrace = 200 * time.Millisecond
+	t.Cleanup(func() { swapGrace = 5 * time.Second })
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	kb := fmt.Sprintf("itest-rb-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	t.Cleanup(func() {
+		_ = c.SetReadOnly(ctx, alias, false)
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_, _ = c.SweepGenerations(ctx)
+	})
+
+	// A new base is built as its first generation, then named.
+	res, err := c.Rebuild(ctx, alias, RebuildOptions{Load: loadDocs(t, c, kb, "v1", 2), ExpectedChunks: intPtrI(2), ExpectedSources: intPtrI(1)})
+	if err != nil {
+		t.Fatalf("building a new base: %v", err)
+	}
+	g1, chunks, sources := baseState(t, c, alias)
+	if g1 != res.Generation || res.Previous != "" || chunks != 2 || strings.Join(sources, ",") != "v1" {
+		t.Fatalf("new base: gen %s (result %+v), %d chunks, sources %v", g1, res, chunks, sources)
+	}
+
+	unchanged := func(step string) {
+		t.Helper()
+		gen, chunks, sources := baseState(t, c, alias)
+		if gen != g1 || chunks != 2 || strings.Join(sources, ",") != "v1" {
+			t.Errorf("%s changed the base: gen %s, %d chunks, sources %v", step, gen, chunks, sources)
+		}
+		gens, _ := c.listGenerations(ctx)
+		for _, g := range gens {
+			if g != g1 && strings.HasPrefix(g, generationPrefix+kb+"-") {
+				t.Errorf("%s left generation %s behind", step, g)
+			}
+		}
+		if n, _ := c.countRecords(ctx, []map[string]any{termFilter("kb", kb)}); n != 1 {
+			t.Errorf("%s: %d records for the base, want 1", step, n)
+		}
+		if live, _ := c.liveLock(ctx, kb, time.Now()); live {
+			t.Errorf("%s left the lock held", step)
+		}
+	}
+
+	// A failed load leaves the base serving its old content.
+	_, err = c.Rebuild(ctx, alias, RebuildOptions{Load: func(ctx context.Context, gen string) error {
+		if err := loadDocs(t, c, kb, "v2", 3)(ctx, gen); err != nil {
+			return err
+		}
+		return errors.New("source went away")
+	}})
+	if err == nil || !strings.Contains(err.Error(), "source went away") {
+		t.Fatalf("failed load: err = %v", err)
+	}
+	unchanged("a failed load")
+
+	// So does a count mismatch.
+	_, err = c.Rebuild(ctx, alias, RebuildOptions{Load: loadDocs(t, c, kb, "v2", 3), ExpectedChunks: intPtrI(4)})
+	if err == nil || !strings.Contains(err.Error(), "loaded 3 chunks, expected 4") {
+		t.Fatalf("count mismatch: err = %v", err)
+	}
+	unchanged("a count mismatch")
+
+	// And a cancellation during the load.
+	cctx, cancel := context.WithCancel(ctx)
+	_, err = c.Rebuild(cctx, alias, RebuildOptions{Load: func(ctx context.Context, gen string) error {
+		err := loadDocs(t, c, kb, "v2", 1)(ctx, gen)
+		cancel()
+		return err
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled rebuild: err = %v, want context.Canceled", err)
+	}
+	unchanged("a cancelled rebuild")
+
+	// A rebuild in progress elsewhere is refused before anything is built.
+	held, err := c.acquireLock(ctx, kb, "another process", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := false
+	_, err = c.Rebuild(ctx, alias, RebuildOptions{Load: func(context.Context, string) error { loaded = true; return nil }})
+	if !errors.Is(err, ErrRebuildInProgress) || loaded {
+		t.Fatalf("locked base: err = %v, loaded = %v", err, loaded)
+	}
+	if err := c.releaseLock(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("a locked rebuild")
+
+	// A successful rebuild of a read-only base switches the name, keeps the
+	// base read-only and removes the previous generation and its records.
+	if err := c.SetReadOnly(ctx, alias, true); err != nil {
+		t.Fatal(err)
+	}
+	res, err = c.Rebuild(ctx, alias, RebuildOptions{Load: loadDocs(t, c, kb, "v2", 3), ExpectedChunks: intPtrI(3), ExpectedSources: intPtrI(1)})
+	if err != nil || res.CleanupErr != nil {
+		t.Fatalf("rebuild: %v (cleanup %v)", err, res.CleanupErr)
+	}
+	g2, chunks, sources := baseState(t, c, alias)
+	if g2 != res.Generation || res.Previous != g1 || chunks != 3 || strings.Join(sources, ",") != "v2" {
+		t.Fatalf("after rebuild: gen %s (result %+v), %d chunks, sources %v", g2, res, chunks, sources)
+	}
+	if exists, _ := c.IndexExists(ctx, g1); exists {
+		t.Error("previous generation still exists")
+	}
+	if n, _ := c.countRecords(ctx, []map[string]any{termFilter("generation", g1)}); n != 0 {
+		t.Errorf("%d records of the previous generation remain", n)
+	}
+	if ro, _ := c.IsReadOnly(ctx, alias); !ro {
+		t.Error("the rebuilt base is no longer read-only")
+	}
+	if code := rawRequest(t, c, http.MethodPut, "/"+g2+"/_doc/x", `{"content":"x","source_id":"x","created_at":"2026-11-18 12:00:00"}`); code != http.StatusForbidden {
+		t.Errorf("write to the rebuilt read-only generation: HTTP %d, want 403", code)
+	}
+}
+
+func TestIntegrationSweep(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UnixNano()
+	served := FullIndexName(fmt.Sprintf("itest-sw-served-%d", stamp))
+	orphanKB := fmt.Sprintf("itest-sw-orphan-%d", stamp)
+	lockedKB := fmt.Sprintf("itest-sw-locked-%d", stamp)
+	orphan := GenerationName(orphanKB, time.Now())
+	locked := GenerationName(lockedKB, time.Now())
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, served)
+		_, _ = c.deleteGenerationRecords(ctx, []string{orphan, locked})
+		_ = c.deleteConcreteIndex(ctx, orphan)
+		_ = c.deleteConcreteIndex(ctx, locked)
+	})
+
+	if err := c.getOrCreateIndex(ctx, served); err != nil {
+		t.Fatal(err)
+	}
+	servedGen, _ := c.ResolveGeneration(ctx, served)
+	for _, gen := range []string{orphan, locked} {
+		// Created by hand, as an interrupted rebuild leaves them.
+		if code := rawRequest(t, c, http.MethodPut, "/"+gen, ""); code != http.StatusOK {
+			t.Fatalf("creating %s: HTTP %d", gen, code)
+		}
+	}
+	if err := loadDocs(t, c, orphanKB, "s", 1)(ctx, orphan); err != nil {
+		t.Fatal(err)
+	}
+	held, err := c.acquireLock(ctx, lockedKB, "a rebuild in progress", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.releaseLock(ctx, held) })
+	refreshSources(t, c)
+
+	removed, err := c.SweepGenerations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(removed, orphan) {
+		t.Errorf("orphan %s not removed (removed %v)", orphan, removed)
+	}
+	if contains(removed, locked) || contains(removed, servedGen) {
+		t.Errorf("removed a locked or served generation: %v", removed)
+	}
+	if exists, _ := c.IndexExists(ctx, orphan); exists {
+		t.Error("orphan generation still exists")
+	}
+	refreshSources(t, c)
+	if n, _ := c.countRecords(ctx, []map[string]any{termFilter("generation", orphan)}); n != 0 {
+		t.Errorf("%d records of the orphan remain", n)
+	}
+	for _, gen := range []string{locked, servedGen} {
+		if exists, _ := c.IndexExists(ctx, gen); !exists {
+			t.Errorf("%s was removed", gen)
+		}
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
