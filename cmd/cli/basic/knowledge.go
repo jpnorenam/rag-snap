@@ -496,7 +496,7 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 			if urlFlag != "" {
 				crawled, webMeta, cleanup, err := processing.CrawlURL(urlFlag)
 				if err != nil {
-					return fmt.Errorf("Crawling URL: %w", err)
+					return fmt.Errorf("crawling URL: %w", err)
 				}
 				defer cleanup()
 				opts.FilePath = crawled
@@ -885,25 +885,44 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 		return nil
 	}
 
+	rows := make([]baseListRow, 0, len(indexes))
+	for _, idx := range indexes {
+		name, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
+		rows = append(rows, baseListRow{
+			Name: name, Health: idx.Health, Status: idx.Status, Docs: idx.DocsCount, Size: idx.StoreSize,
+			Legacy: idx.Legacy, ReadOnly: idx.ReadOnly,
+		})
+	}
+	printBaseList(rows)
+	return nil
+}
+
+// baseListRow is one row of the knowledge base table, in either mode.
+type baseListRow struct {
+	Name, Health, Status, Docs, Size string
+	Legacy, ReadOnly                 bool
+}
+
+// printBaseList prints the knowledge base table shared by direct and daemon
+// mode: legacy and read-only bases are marked after their name, and a closing
+// note says what to do with legacy bases.
+func printBaseList(rows []baseListRow) {
 	fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", "KNOWLEDGE BASE", "HEALTH", "STATUS", "DOCS", "SIZE")
 	legacy := 0
-	for _, idx := range indexes {
-		knowledgeBaseName, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
+	for _, r := range rows {
+		name := r.Name
 		switch {
-		case idx.Legacy:
-			knowledgeBaseName += " (legacy)"
+		case r.Legacy:
+			name += " (legacy)"
 			legacy++
-		case idx.ReadOnly:
-			knowledgeBaseName += " (read-only)"
+		case r.ReadOnly:
+			name += " (read-only)"
 		}
-		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n",
-			knowledgeBaseName, idx.Health, idx.Status, idx.DocsCount, idx.StoreSize)
+		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", name, r.Health, r.Status, r.Docs, r.Size)
 	}
 	if legacy > 0 {
 		fmt.Printf("\n%d legacy base(s) were created before v1. Delete them with 'knowledge delete <name>' and re-create or re-import them.\n", legacy)
 	}
-
-	return nil
 }
 
 // listSources lists all ingested source documents, optionally filtered by index name.

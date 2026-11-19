@@ -315,8 +315,11 @@ bases and archives have to be rebuilt.
    previous release can still list it:
 
    ```bash
-   rag-cli.rag knowledge list <name> --sources > <name>-sources.txt
+   rag-cli.rag knowledge list <name> --sources | tee <name>-sources.txt
    ```
+
+   Pipe through `tee` rather than redirecting with `>`: the confined CLI cannot write to a file
+   the shell opened for it, so a plain redirect leaves the file empty.
 
    Keep any batch YAML files you ingested from; they work unchanged.
 

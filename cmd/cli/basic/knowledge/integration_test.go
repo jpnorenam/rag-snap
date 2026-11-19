@@ -990,9 +990,12 @@ func TestIntegrationLegacyBase(t *testing.T) {
 		"export": func() error {
 			return ExportKnowledgeBase(ctx, c, kb, ExportOptions{OutputDir: filepath.Join(t.TempDir(), "x")})
 		},
-		"import":  func() error { return ImportKnowledgeBase(ctx, c, kb, ImportOptions{InputDir: archive, Force: true}) },
-		"create":  func() error { return c.CreateIndex(ctx, index) },
-		"rebuild": func() error { _, err := c.Rebuild(ctx, index, RebuildOptions{Load: func(context.Context, string) error { return nil }}); return err },
+		"import": func() error { return ImportKnowledgeBase(ctx, c, kb, ImportOptions{InputDir: archive, Force: true}) },
+		"create": func() error { return c.CreateIndex(ctx, index) },
+		"rebuild": func() error {
+			_, err := c.Rebuild(ctx, index, RebuildOptions{Load: func(context.Context, string) error { return nil }})
+			return err
+		},
 	}
 	want := fmt.Sprintf("knowledge base was created before v1: delete '%s' with 'knowledge delete %s' and re-create it", kb, kb)
 	for name, run := range refusals {

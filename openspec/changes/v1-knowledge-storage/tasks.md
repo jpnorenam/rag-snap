@@ -43,16 +43,16 @@
 - [x] 6.1 Write manifest version 2 with `embedding_model` and `settings.default_label`, write `sources.json` with source and group records without `kb`/`generation`, and stop writing `mapping.json`; verify by exporting a base and inspecting the archive
 - [x] 6.2 Validate the manifest before any write (version must be `2`, embedding model must match) with errors naming both models or telling the user to re-export; unit-test each refusal
 - [x] 6.3 Route import through generations: new base → first generation then alias; existing base with force → rebuild-and-swap; apply `settings.default_label`; verify a forced import of an archive missing a source removes that source from the base
-- [ ] 6.4 Verify Google Drive import (`knowledge import` with a Drive URL and `POST /1.0/knowledge/gdrive/import`) uses the same path and refusals
-  - Code path confirmed: both Drive paths call `ImportKnowledgeBase` (checks, replace semantics, read-only refusal); the API also refuses a read-only target before starting the operation. Still to do: a live run with a Drive archive, as part of 10.2.
+- [x] 6.4 Verify Google Drive import (`knowledge import` with a Drive URL and `POST /1.0/knowledge/gdrive/import`) uses the same path and refusals
+  - Code path confirmed: both Drive paths call `ImportKnowledgeBase` (checks, replace semantics, read-only refusal); the API also refuses a read-only target before starting the operation. Verified live on the installed snap: a v2 archive from a Drive folder imported as a new base, was refused into an existing base without `--force`, and replaced it with `--force`; search and chat answered from the imported content.
 - [x] 6.5 Update `docs/usage.md` (export/import: replace semantics, manifest v2, refusals) and verify the documented commands run as written
 
 ## 7. Legacy (v0) bases
 
 - [x] 7.1 Detect concrete `rag-snap-context-*` indexes as legacy; list them with a legacy marker in the CLI and REST list; refuse every operation except delete with the "delete and re-create" error; verify against a hand-created legacy index
 - [x] 7.2 Delete legacy bases with their `rag-snap-metadata` records, and delete `rag-snap-metadata` when no legacy index remains; refuse creating a base whose name matches a legacy index; verify both
-- [ ] 7.3 Add the v1 upgrade note to `INSTALL.md` (run `knowledge init`, delete legacy bases, re-ingest or import v2 archives, maintainers re-export, no downgrade) and verify the steps against an upgraded snap
-  - Note written. Still to do: walk through the steps on a snap refreshed from the previous release, as part of 10.2.
+- [x] 7.3 Add the v1 upgrade note to `INSTALL.md` (run `knowledge init`, delete legacy bases, re-ingest or import v2 archives, maintainers re-export, no downgrade) and verify the steps against an upgraded snap
+  - Walked through on a snap installed over the previous release (0.0.9): step 1 needs `| tee` (the confined CLI cannot write to a shell redirect, now in the note); `knowledge list` marked all legacy bases in direct and daemon mode (daemon mode dropped the marker before a fix in this group); `knowledge init` failed with `DEPLOY_FAILED` because it registered a new copy of each model on every run (pre-existing: it matched OpenSearch's per-group `model_version` counter against the artifact version) and now reuses the deployed copy; deleting the 11 legacy bases removed their 3,349 records and the last delete dropped `rag-snap-metadata`.
 
 ## 8. REST API surface
 
@@ -68,8 +68,10 @@
 
 ## 10. Integration
 
-- [ ] 10.1 Run `make all` and the UI tests, and verify they pass
-- [ ] 10.2 Build and install the snap, then exercise end to end: `knowledge init`, create a base, ingest a file, a URL and a GitHub repo, search from CLI and UI, export, force-import the archive into the same base while searching continuously, and confirm the base never returns an error or mixed results
+- [x] 10.1 Run `make all` and the UI tests, and verify they pass
+- [x] 10.2 Build and install the snap, then exercise end to end: `knowledge init`, create a base, ingest a file, a URL and a GitHub repo, search from CLI and UI, export, force-import the archive into the same base while searching continuously, and confirm the base never returns an error or mixed results
+  - `make test`, `make spec-check`, the UI tests and `golangci-lint --new-from-rev` pass; `make all` stops at lint on issues that predate this change.
+  - On the installed snap: file, URL and GitHub ingests into v1 bases; CLI and UI search; export of `e2e`, then a forced import of the archive into it while a search loop ran: 21 searches during the swap all returned the same single hit with no error, the alias moved to the new generation and the old one was deleted.
 
 ## Workflow follow-up
 

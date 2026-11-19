@@ -21,10 +21,14 @@ func (cmd *knowledgeCommand) listIndexesAPI(ctx context.Context, dc *apiclient.C
 		fmt.Println("No knowledge base indexes found.")
 		return nil
 	}
-	fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", "KNOWLEDGE BASE", "HEALTH", "STATUS", "DOCS", "SIZE")
+	rows := make([]baseListRow, 0, len(bases))
 	for _, b := range bases {
-		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", b.Name, b.Health, b.Status, b.DocsCount, b.StoreSize)
+		rows = append(rows, baseListRow{
+			Name: b.Name, Health: b.Health, Status: b.Status, Docs: b.DocsCount, Size: b.StoreSize,
+			Legacy: b.Legacy, ReadOnly: b.ReadOnly,
+		})
 	}
+	printBaseList(rows)
 	return nil
 }
 
