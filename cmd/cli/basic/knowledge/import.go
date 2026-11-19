@@ -318,6 +318,11 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 
 	targetIndex := FullIndexName(kbName)
 
+	// A read-only base is replaced only by the feature that owns it.
+	if err := client.CheckWritable(ctx, targetIndex); err != nil {
+		return err
+	}
+
 	// Block import into a non-empty index unless --force is set.
 	count, err := client.CountDocuments(ctx, targetIndex)
 	if err == nil && count > 0 && !opts.Force {

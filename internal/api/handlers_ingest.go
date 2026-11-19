@@ -76,6 +76,10 @@ func (s *Server) handleSourcesIngest(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "knowledge base not found: "+name)
 		return
 	}
+	if err := client.CheckWritable(r.Context(), index); err != nil {
+		respondError(w, sourceErrorStatus(err), err.Error())
+		return
+	}
 
 	items, force, err := s.collectIngestItems(r)
 	if err != nil {

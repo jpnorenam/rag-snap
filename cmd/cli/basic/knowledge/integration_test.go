@@ -386,3 +386,119 @@ func TestIntegrationRepoGroup(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegrationReadOnly checks a read-only base on a real cluster: the
+// package refuses changes, OpenSearch rejects direct writes to the generation,
+// searches still work, and the alias can still move off the generation and the
+// generation be deleted without lifting the block (design.md Decision 7).
+func TestIntegrationReadOnly(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-ro-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.getOrCreateIndex(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	g1, err := c.ResolveGeneration(ctx, alias)
+	if err != nil || g1 == "" {
+		t.Fatalf("resolving generation: %q, %v", g1, err)
+	}
+	g2 := GenerationName(kb, time.Now().Add(time.Second))
+	t.Cleanup(func() {
+		_, _ = c.deleteGenerationRecords(ctx, []string{g1, g2})
+		rawRequest(t, c, http.MethodDelete, "/"+g1, "")
+		rawRequest(t, c, http.MethodDelete, "/"+g2, "")
+	})
+
+	file := t.TempDir() + "/guide.md"
+	if err := os.WriteFile(file, []byte("# Guide\n\nRead-only bases can still be searched."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: file, SourceID: "guide", TargetIndex: alias})
+	if err != nil {
+		t.Fatalf("ingest into writable base: %v", err)
+	}
+	if err := c.SetDefaultLabel(ctx, alias, LabelUpstream); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+	if code := rawRequest(t, c, http.MethodPost, "/"+g1+"/_refresh", ""); code != http.StatusOK {
+		t.Fatalf("refreshing the generation: HTTP %d", code)
+	}
+
+	if err := c.SetReadOnly(ctx, alias, true); err != nil {
+		t.Fatalf("marking read-only: %v", err)
+	}
+	if ro, err := c.IsReadOnly(ctx, alias); err != nil || !ro {
+		t.Fatalf("IsReadOnly = %v, %v", ro, err)
+	}
+	if label, stored, err := c.GetDefaultLabel(ctx, alias); err != nil || !stored || label != LabelUpstream {
+		t.Errorf("default label after marking read-only = %q (stored %v), %v; want it kept", label, stored, err)
+	}
+
+	// The package refuses changes.
+	if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: file, SourceID: "other", TargetIndex: alias}); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("ingest: %v, want ErrReadOnly", err)
+	}
+	if _, err := c.ForgetSource(ctx, alias, "guide"); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("forget: %v, want ErrReadOnly", err)
+	}
+	if _, err := c.DeleteKnowledgeBase(ctx, alias); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("delete: %v, want ErrReadOnly", err)
+	}
+
+	// OpenSearch rejects direct document writes, through the alias or not.
+	doc := `{"content":"injected","source_id":"x","created_at":"2026-11-18 12:00:00"}`
+	if code := rawRequest(t, c, http.MethodPut, "/"+g1+"/_doc/injected", doc); code != http.StatusForbidden {
+		t.Errorf("direct write to the generation: HTTP %d, want 403", code)
+	}
+	if code := rawRequest(t, c, http.MethodPost, "/"+alias+"/_delete_by_query", `{"query":{"match_all":{}}}`); code != http.StatusForbidden {
+		t.Errorf("delete-by-query through the alias: HTTP %d, want 403", code)
+	}
+
+	// Reads still work and the content is intact.
+	if n, err := c.CountDocuments(ctx, alias); err != nil || n != src.ChunkCount {
+		t.Errorf("chunks after refusals = %d, %v; want %d", n, err, src.ChunkCount)
+	}
+	if _, err := c.GetSourceMetadata(ctx, alias, "guide"); err != nil {
+		t.Errorf("source record after refusals: %v", err)
+	}
+
+	// Clearing the flag lifts the block.
+	if err := c.SetReadOnly(ctx, alias, false); err != nil {
+		t.Fatal(err)
+	}
+	if code := rawRequest(t, c, http.MethodPut, "/"+g1+"/_doc/probe?refresh=true", doc); code != http.StatusCreated {
+		t.Errorf("write after clearing read-only: HTTP %d, want 201", code)
+	}
+	rawRequest(t, c, http.MethodDelete, "/"+g1+"/_doc/probe?refresh=true", "")
+	if err := c.SetReadOnly(ctx, alias, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// The alias moves off the blocked generation, and the blocked generation
+	// is deleted, without lifting the block.
+	if code := rawRequest(t, c, http.MethodPut, "/"+g2, ""); code != http.StatusOK {
+		t.Fatalf("creating the next generation: HTTP %d", code)
+	}
+	swap := fmt.Sprintf(`{"actions":[{"remove":{"index":%q,"alias":%q}},{"add":{"index":%q,"alias":%q}}]}`, g1, alias, g2, alias)
+	if code := rawRequest(t, c, http.MethodPost, "/_aliases", swap); code != http.StatusOK {
+		t.Fatalf("switching the alias off a read-only generation: HTTP %d", code)
+	}
+	if gen, err := c.ResolveGeneration(ctx, alias); err != nil || gen != g2 {
+		t.Fatalf("alias points at %q, %v; want %s", gen, err, g2)
+	}
+	if code := rawRequest(t, c, http.MethodDelete, "/"+g1, ""); code != http.StatusOK {
+		t.Fatalf("deleting the read-only generation: HTTP %d", code)
+	}
+	if exists, _ := c.IndexExists(ctx, g1); exists {
+		t.Error("read-only generation still exists after delete")
+	}
+}

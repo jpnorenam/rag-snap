@@ -71,9 +71,9 @@ func ProcessBatch(ctx context.Context, client *OpenSearchClient, tikaURL string,
 	return nil
 }
 
-// checkBatchTargets verifies every job's target knowledge base exists before any
-// job runs. Without this, a missing base surfaces as a per-file 404 from the
-// first mapping read inside the ingest core, once for every file in the batch.
+// checkBatchTargets verifies every job's target knowledge base exists and is
+// not read-only before any job runs. Without this, a missing or read-only base
+// surfaces as one error per file in the batch.
 func checkBatchTargets(ctx context.Context, client *OpenSearchClient, jobs []BatchJob) error {
 	checked := make(map[string]bool, len(jobs))
 	var missing []string
@@ -94,6 +94,10 @@ func checkBatchTargets(ctx context.Context, client *OpenSearchClient, jobs []Bat
 				name = index
 			}
 			missing = append(missing, name)
+			continue
+		}
+		if err := client.CheckWritable(ctx, index); err != nil {
+			return err
 		}
 	}
 	if len(missing) == 0 {

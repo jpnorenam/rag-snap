@@ -460,6 +460,23 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 			}
 
 			indexName := knowledge.FullIndexName(knowledgeBaseName)
+			apiUrls, err := serverApiUrls(cmd.Context)
+			if err != nil {
+				return fmt.Errorf("getting server API URLs: %w", err)
+			}
+			client, err := knowledge.NewClient(apiUrls[opensearch])
+			if err != nil {
+				return err
+			}
+			ctx := context.Background()
+			// Refuse a read-only base before crawling or reporting a duplicate.
+			if err := client.CheckWritable(ctx, indexName); err != nil {
+				return err
+			}
+			if !forceFlag && client.SourceCompleted(ctx, indexName, sourceID) {
+				return fmt.Errorf("source '%s' is already in knowledge base '%s'; use --force to replace it", sourceID, knowledgeBaseName)
+			}
+
 			opts := knowledge.IngestOptions{
 				SourceID:    sourceID,
 				TargetIndex: indexName,
@@ -478,20 +495,6 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 			} else {
 				opts.FilePath = fileFlag
 				opts.Origin = knowledge.Origin{Kind: knowledge.OriginUpload, Location: filepath.Base(fileFlag)}
-			}
-
-			apiUrls, err := serverApiUrls(cmd.Context)
-			if err != nil {
-				return fmt.Errorf("getting server API URLs: %w", err)
-			}
-			client, err := knowledge.NewClient(apiUrls[opensearch])
-			if err != nil {
-				return err
-			}
-
-			ctx := context.Background()
-			if !forceFlag && client.SourceCompleted(ctx, indexName, sourceID) {
-				return fmt.Errorf("source '%s' is already in knowledge base '%s'; use --force to replace it", sourceID, knowledgeBaseName)
 			}
 
 			if _, err := client.IngestSource(ctx, apiUrls[tika], opts); err != nil {
@@ -698,21 +701,10 @@ func (cmd *knowledgeCommand) forgetCommand() *cobra.Command {
 
 			ctx := context.Background()
 
-			// Verify the source exists in this base (other bases may hold the
-			// same source ID; they are untouched).
-			if _, err := client.GetSourceMetadata(ctx, indexName, sourceID); err != nil {
-				return err
-			}
-
-			// Delete chunks from the KNN index
-			deleted, err := client.DeleteChunksBySourceID(ctx, indexName, sourceID)
+			// Other bases holding the same source ID are untouched.
+			deleted, err := client.ForgetSource(ctx, indexName, sourceID)
 			if err != nil {
-				return fmt.Errorf("deleting chunks: %w", err)
-			}
-
-			// Delete the metadata record
-			if err := client.DeleteSourceMetadata(ctx, indexName, sourceID); err != nil {
-				return fmt.Errorf("deleting source metadata: %w", err)
+				return err
 			}
 
 			fmt.Printf("Deleted %d chunks and metadata for source '%s' from knowledge base '%s'\n",
@@ -822,6 +814,11 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 			}
 
 			ctx := context.Background()
+
+			// Refuse a read-only base before asking for confirmation.
+			if err := client.CheckWritable(ctx, indexName); err != nil {
+				return err
+			}
 
 			// Show the sources that will be deleted.
 			sources, err := client.ListSourceMetadata(ctx, indexName)

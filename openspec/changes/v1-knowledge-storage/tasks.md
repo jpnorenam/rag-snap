@@ -27,10 +27,10 @@
 
 ## 4. Read-only knowledge bases
 
-- [ ] 4.1 Store `read_only` in the generation `_meta` and add `ErrReadOnly` checks to ingest, batch ingest, forget, set label, delete and user-initiated import in the shared `knowledge` package; unit-test that each function refuses a read-only base
-- [ ] 4.2 Apply `index.blocks.write` to read-only generations as described in design.md Decision 7; verify a direct `curl` document write to a read-only generation is rejected and that swapping and deleting it still work
-- [ ] 4.3 Map `ErrReadOnly` to a `409` with a clear message in the REST handlers and to a clear CLI error; verify with a base marked read-only in a test (set `_meta` directly)
-- [ ] 4.4 Document read-only bases in `docs/usage.md` (what is refused and what still works); verify the wording matches the CLI error text
+- [x] 4.1 Store `read_only` in the generation `_meta` and add `ErrReadOnly` checks to ingest, batch ingest, forget, set label, delete and user-initiated import in the shared `knowledge` package; unit-test that each function refuses a read-only base
+- [x] 4.2 Apply `index.blocks.write` to read-only generations as described in design.md Decision 7; verify a direct `curl` document write to a read-only generation is rejected and that swapping and deleting it still work
+- [x] 4.3 Map `ErrReadOnly` to a `409` with a clear message in the REST handlers and to a clear CLI error; verify with a base marked read-only in a test (set `_meta` directly)
+- [x] 4.4 Document read-only bases in `docs/usage.md` (what is refused and what still works); verify the wording matches the CLI error text
 
 ## 5. Rebuild-and-swap primitive
 
@@ -54,7 +54,7 @@
 
 ## 8. REST API surface
 
-- [ ] 8.1 Add `read_only` and `legacy` to knowledge list and detail responses, and the new source fields to source responses; verify with `curl` against ragd
+- [ ] 8.1 Add `read_only` and `legacy` to knowledge list and detail responses, and the new source fields to source responses; make daemon-mode `knowledge delete` refuse a read-only base before its confirmation prompt (it can only learn the flag from these responses); verify with `curl` against ragd
 - [ ] 8.2 Update `rest-api.yaml` and `docs/rest-api.md` for the new fields, the `409` read-only and legacy-conflict errors, import replace semantics and archive refusals; verify the OpenAPI file still validates
 
 ## 9. Web UI

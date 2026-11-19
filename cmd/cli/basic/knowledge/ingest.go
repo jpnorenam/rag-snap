@@ -55,7 +55,7 @@ func (c *OpenSearchClient) SourceCompleted(ctx context.Context, indexName, sourc
 // bulk-indexes the result into the base's current generation. A source that
 // already exists is replaced: its old chunks are removed once the new content
 // has been extracted, and the fields a re-ingest must keep are carried over
-// (see carryForward). It does NOT itself skip already-completed sources —
+// (see carryForward). A read-only base is refused. It does NOT itself skip already-completed sources —
 // that policy belongs to the caller (see ErrSourceAlreadyIngested).
 func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opts IngestOptions) (*SourceMetadata, error) {
 	if opts.FilePath == "" {
@@ -72,6 +72,9 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 
 	generation, err := c.currentGeneration(ctx, opts.TargetIndex)
 	if err != nil {
+		return nil, err
+	}
+	if err := c.CheckWritable(ctx, opts.TargetIndex); err != nil {
 		return nil, err
 	}
 	kb, err := KnowledgeBaseNameFromIndex(opts.TargetIndex)

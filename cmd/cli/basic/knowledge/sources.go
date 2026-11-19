@@ -749,7 +749,11 @@ func (c *OpenSearchClient) deleteGenerationRecords(ctx context.Context, generati
 
 // DeleteKnowledgeBase deletes a base: its generation(s), the records of those
 // generations, and the alias. It returns the number of source records removed.
+// A read-only base is refused.
 func (c *OpenSearchClient) DeleteKnowledgeBase(ctx context.Context, indexName string) (int, error) {
+	if err := c.CheckWritable(ctx, indexName); err != nil {
+		return 0, err
+	}
 	gens, err := c.servedGenerations(ctx, indexName)
 	if err != nil {
 		return 0, err

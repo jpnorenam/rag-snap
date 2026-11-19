@@ -348,6 +348,18 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse a read-only target before starting an operation. Without a name
+	// the target comes from the archive's manifest and the import checks it.
+	if name != "" {
+		if err := client.CheckWritable(r.Context(), knowledge.FullIndexName(name)); err != nil {
+			if uploadClean != nil {
+				uploadClean()
+			}
+			respondError(w, sourceErrorStatus(err), err.Error())
+			return
+		}
+	}
+
 	opts := knowledge.ImportOptions{InputDir: inputPath, Force: force}
 	op, err := s.ops.runTask(
 		"Importing knowledge base",

@@ -95,6 +95,29 @@ the generation behind it can be rebuilt and swapped in one step without the base
 Bases created before v1 are concrete `rag-snap-context-<name>` indexes and are listed as
 **legacy**: delete them and re-create or re-import them.
 
+<a id="read-only-bases"></a>
+**Read-only bases.** A base can be read-only. A read-only base is maintained by the feature
+that owns it, which replaces its content as a whole. You cannot mark a base read-only yourself;
+no command sets it. For a read-only base:
+
+| Still works | Refused |
+|---|---|
+| `knowledge search`, `chat`, `answer` | `knowledge ingest` (single and `--batch`), including `--force` re-ingest |
+| `knowledge list`, `knowledge metadata` | `knowledge forget` |
+| `knowledge label <name>` (show) | `knowledge label <name> <label>` (set) |
+| `knowledge export` | `knowledge delete` |
+| | `knowledge import` into the base, with or without `--force` |
+
+A refused command changes nothing and fails with:
+
+```
+Error: knowledge base 'docs' is read-only: it can be searched, used in chat and exported, but its sources, labels and the base itself cannot be changed or deleted
+```
+
+When the CLI talks to `ragd`, the same message is prefixed with `ragd: `, and the REST API
+answers `409 Conflict` with that message. OpenSearch also rejects document writes sent directly to a
+read-only base's index, so the content cannot be changed by going around `rag-cli`.
+
 ### Prerequisites
 
 The OpenSearch snap must be running and reachable. Run `rag-cli.rag status` to verify connectivity before
@@ -699,7 +722,7 @@ re-ingest. For an uploaded file or a URL, `Version` and `Group` are not shown. T
 
 Remove a single source document and all its chunks from a knowledge base. The source metadata
 record is also deleted. Use this to replace outdated content: forget the old source, then ingest
-the updated file under the same `source_id`.
+the updated file under the same `source_id`. Refused for a [read-only base](#read-only-bases).
 
 ```
 rag-cli.rag knowledge forget <knowledge_base_name> <source_id>
@@ -790,7 +813,8 @@ rag-cli.rag knowledge export project-docs --output /mnt/backups/project-docs --c
 
 Restore a knowledge base from an export produced by `knowledge export`. Pre-computed embeddings
 are imported as-is — no re-embedding step is needed and no ML models need to be running during
-import.
+import. Importing into an existing [read-only base](#read-only-bases) is refused, with or without
+`--force`.
 
 Two source types are supported:
 
@@ -944,7 +968,8 @@ rag-cli.rag knowledge import project-docs-staging \
 
 Delete an entire knowledge base: its generation index, its name, and all associated source
 metadata. Legacy (pre-v1) bases are deleted the same way. This operation is **irreversible**.
-You will be prompted to type the knowledge base name to confirm.
+You will be prompted to type the knowledge base name to confirm. A
+[read-only base](#read-only-bases) cannot be deleted.
 
 ```
 rag-cli.rag knowledge delete <knowledge_base_name>

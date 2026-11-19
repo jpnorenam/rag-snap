@@ -330,6 +330,10 @@ func (s *Server) handleGdriveImport(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = knowledge.ArchiveStem(req.Name)
 	}
+	if err := client.CheckWritable(r.Context(), knowledge.FullIndexName(target)); err != nil {
+		respondError(w, sourceErrorStatus(err), err.Error())
+		return
+	}
 	archive := knowledge.DriveArchive{ID: req.ID, Name: req.Name}
 	force := req.Force
 

@@ -78,53 +78,30 @@ func (c *OpenSearchClient) EnsureLabelMapping(ctx context.Context, indexName str
 }
 
 // SetDefaultLabel stores label as the base's default in the index mapping
-// _meta, so it travels with the mapping on export/import.
+// _meta, so it travels with the mapping on export/import. A read-only base is
+// refused.
 func (c *OpenSearchClient) SetDefaultLabel(ctx context.Context, indexName, label string) error {
 	if err := ValidateLabel(label); err != nil {
 		return err
 	}
-	body := map[string]any{
-		"_meta": map[string]any{"default_label": label},
+	if err := c.CheckWritable(ctx, indexName); err != nil {
+		return err
 	}
-	return c.putMapping(ctx, indexName, body)
+	return c.updateMeta(ctx, indexName, map[string]any{metaDefaultLabel: label})
 }
 
 // GetDefaultLabel returns the base's effective default label and whether it is
 // stored in the index _meta (true) or derived from the naming convention (false).
 func (c *OpenSearchClient) GetDefaultLabel(ctx context.Context, indexName string) (string, bool, error) {
-	path := fmt.Sprintf("/%s/_mapping", indexName)
-	req, err := c.newAuthenticatedRequest(http.MethodGet, path, nil)
+	meta, exists, err := c.mappingMeta(ctx, indexName)
 	if err != nil {
-		return "", false, fmt.Errorf("creating mapping request: %w", err)
+		return "", false, err
 	}
-
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
-	if err != nil {
-		return "", false, fmt.Errorf("getting index mapping: %w", err)
+	if !exists {
+		return "", false, fmt.Errorf("get mapping failed: %w: %s", ErrKnowledgeBaseNotFound, indexName)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", false, fmt.Errorf("get mapping failed with status %d: %s", resp.StatusCode, string(body))
-	}
-
-	// Response shape: {"<index>": {"mappings": {"_meta": {"default_label": ...}, ...}}}
-	var mappingResp map[string]struct {
-		Mappings struct {
-			Meta struct {
-				DefaultLabel string `json:"default_label"`
-			} `json:"_meta"`
-		} `json:"mappings"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&mappingResp); err != nil {
-		return "", false, fmt.Errorf("decoding mapping response: %w", err)
-	}
-
-	for _, m := range mappingResp {
-		if m.Mappings.Meta.DefaultLabel != "" {
-			return m.Mappings.Meta.DefaultLabel, true, nil
-		}
+	if label, _ := meta[metaDefaultLabel].(string); label != "" {
+		return label, true, nil
 	}
 	return InferLabelFromIndex(indexName), false, nil
 }
@@ -132,9 +109,13 @@ func (c *OpenSearchClient) GetDefaultLabel(ctx context.Context, indexName string
 // BackfillLabel sets label on every chunk in the index that lacks one, and on
 // the base's source metadata records that lack one. Chunks and sources that
 // already carry a label are never overwritten, so explicit per-source labels
-// survive a base-level backfill. Returns the number of updated chunks.
+// survive a base-level backfill. Returns the number of updated chunks. A
+// read-only base is refused.
 func (c *OpenSearchClient) BackfillLabel(ctx context.Context, indexName, label string) (int, error) {
 	if err := ValidateLabel(label); err != nil {
+		return 0, err
+	}
+	if err := c.CheckWritable(ctx, indexName); err != nil {
 		return 0, err
 	}
 	if err := c.EnsureLabelMapping(ctx, indexName); err != nil {

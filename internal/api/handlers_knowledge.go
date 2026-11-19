@@ -180,7 +180,7 @@ func (s *Server) handleKnowledgePatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := client.SetDefaultLabel(r.Context(), index, req.DefaultLabel); err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
+		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}
 
@@ -293,7 +293,7 @@ func (s *Server) handleKnowledgeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, err := client.DeleteKnowledgeBase(r.Context(), index)
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
+		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}
 	respondSync(w, map[string]any{
@@ -387,17 +387,9 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	index := knowledge.FullIndexName(name)
-	if _, err := client.GetSourceMetadata(r.Context(), index, id); err != nil {
-		respondError(w, sourceErrorStatus(err), err.Error())
-		return
-	}
-	deleted, err := client.DeleteChunksBySourceID(r.Context(), index, id)
+	deleted, err := client.ForgetSource(r.Context(), index, id)
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := client.DeleteSourceMetadata(r.Context(), index, id); err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
+		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}
 	respondSync(w, map[string]any{
@@ -406,13 +398,14 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sourceErrorStatus maps a source lookup error to an HTTP status: a missing
-// base or source is 404, a legacy (pre-v1) base is 409, anything else 500.
+// sourceErrorStatus maps a knowledge error to an HTTP status: a missing base
+// or source is 404, a legacy (pre-v1) or read-only base is 409, anything else
+// 500.
 func sourceErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, knowledge.ErrKnowledgeBaseNotFound), errors.Is(err, knowledge.ErrSourceNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase):
+	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly):
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError
