@@ -40,7 +40,7 @@ func (f *fakeOpenSearch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodHead:
 		w.WriteHeader(http.StatusNotFound)
-	case r.Method == http.MethodGet && r.URL.Path == "/_alias/"+alias:
+	case r.Method == http.MethodGet && (r.URL.Path == "/_alias/"+alias || r.URL.Path == "/_alias/"+aliasPattern):
 		_, _ = io.WriteString(w, `{"`+roGeneration+`":{"aliases":{"`+alias+`":{}}}}`)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/_alias/"):
 		w.WriteHeader(http.StatusNotFound)
@@ -216,5 +216,52 @@ func TestReadOnlyErrorIsDocumented(t *testing.T) {
 	want := "Error: " + (&ReadOnlyError{KB: "docs"}).Error()
 	if !strings.Contains(string(doc), want) {
 		t.Errorf("docs/usage.md does not show the read-only error as printed:\n%s", want)
+	}
+}
+
+// TestDropLegacyMetadataIndex checks the v0 records index is deleted only
+// once no legacy base remains.
+func TestDropLegacyMetadataIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		catIndices string
+		wantDrop   bool
+	}{
+		{"legacy base left", `[{"index":"rag-snap-context-old"},{"index":"rag-snap-gen-new-1"}]`, false},
+		{"only v1 bases", `[{"index":"rag-snap-gen-new-1"}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deleted := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodHead && r.URL.Path == "/"+legacyMetadataIndex:
+					w.WriteHeader(http.StatusOK)
+				case strings.HasPrefix(r.URL.Path, "/_cat/indices"):
+					_, _ = io.WriteString(w, tc.catIndices)
+				case strings.HasPrefix(r.URL.Path, "/_alias/"):
+					_, _ = io.WriteString(w, `{"rag-snap-gen-new-1":{"aliases":{"rag-snap-context-new":{}}}}`)
+				case r.Method == http.MethodDelete && r.URL.Path == "/"+legacyMetadataIndex:
+					deleted = true
+					_, _ = io.WriteString(w, `{"acknowledged":true}`)
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv(envOpenSearchUsername, "user")
+			t.Setenv(envOpenSearchPassword, "pass")
+			c, err := newClient(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dropped, err := c.dropLegacyMetadataIndex(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dropped != tc.wantDrop || deleted != tc.wantDrop {
+				t.Errorf("dropped=%v deleted=%v, want %v", dropped, deleted, tc.wantDrop)
+			}
+		})
 	}
 }

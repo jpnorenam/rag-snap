@@ -144,6 +144,12 @@ func capHits(hits []SearchHit, k int) []SearchHit {
 }
 
 func (c *OpenSearchClient) search(ctx context.Context, indexes []string, query, lexicalQuery, embeddingModelID string, k int) ([]SearchHit, error) {
+	// A legacy base has v0 chunks and no v1 records; refuse it as a whole
+	// rather than return results that cannot be attributed or trusted.
+	if err := c.RefuseLegacy(ctx, indexes...); err != nil {
+		return nil, err
+	}
+
 	// Search each index individually and collect all hits.
 	var allHits []SearchHit
 	for _, index := range indexes {

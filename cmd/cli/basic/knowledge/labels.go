@@ -84,6 +84,9 @@ func (c *OpenSearchClient) SetDefaultLabel(ctx context.Context, indexName, label
 	if err := ValidateLabel(label); err != nil {
 		return err
 	}
+	if err := c.RefuseLegacy(ctx, indexName); err != nil {
+		return err
+	}
 	if err := c.CheckWritable(ctx, indexName); err != nil {
 		return err
 	}
@@ -113,6 +116,9 @@ func (c *OpenSearchClient) GetDefaultLabel(ctx context.Context, indexName string
 // read-only base is refused.
 func (c *OpenSearchClient) BackfillLabel(ctx context.Context, indexName, label string) (int, error) {
 	if err := ValidateLabel(label); err != nil {
+		return 0, err
+	}
+	if err := c.RefuseLegacy(ctx, indexName); err != nil {
 		return 0, err
 	}
 	if err := c.CheckWritable(ctx, indexName); err != nil {

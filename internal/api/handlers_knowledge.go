@@ -21,6 +21,8 @@ type knowledgeBaseSummary struct {
 	StoreSize    string `json:"store_size"`
 	SourceCount  int    `json:"source_count"`
 	DefaultLabel string `json:"default_label,omitempty"`
+	// Legacy marks a base created before v1; it can only be deleted.
+	Legacy bool `json:"legacy"`
 }
 
 // createKnowledgeRequest is the body of POST /1.0/knowledge.
@@ -74,6 +76,7 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 			DocsCount:   idx.DocsCount,
 			StoreSize:   idx.StoreSize,
 			SourceCount: sourceCounts[idx.Name],
+			Legacy:      idx.Legacy,
 		})
 	}
 	respondSync(w, bases)
@@ -114,6 +117,10 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	index := knowledge.FullIndexName(req.Name)
+	if err := client.RefuseLegacy(r.Context(), index); err != nil {
+		respondError(w, sourceErrorStatus(err), err.Error())
+		return
+	}
 	exists, err := client.IndexExists(r.Context(), index)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -237,6 +244,11 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	legacy, err := client.IsLegacy(r.Context(), index)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	count, err := client.CountDocuments(r.Context(), index)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -259,6 +271,7 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		"source_count":         sourceCounts[index],
 		"default_label":        defaultLabel,
 		"default_label_stored": labelStored,
+		"legacy":               legacy,
 	})
 }
 

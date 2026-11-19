@@ -85,8 +85,16 @@ func (c *OpenSearchClient) ListIndexes(ctx context.Context) ([]IndexInfo, error)
 	return c.catIndexes(ctx)
 }
 
-// CreateIndex ensures the named index exists.
+// CreateIndex ensures the named base exists. A legacy (v0) base of the same
+// name is refused: it must be deleted first.
 func (c *OpenSearchClient) CreateIndex(ctx context.Context, indexName string) error {
+	legacy, err := c.IsLegacy(ctx, indexName)
+	if err != nil {
+		return err
+	}
+	if legacy {
+		return LegacyError(indexName)
+	}
 	return c.getOrCreateIndex(ctx, indexName)
 }
 
@@ -249,7 +257,11 @@ func (c *OpenSearchClient) Init(ctx context.Context, hooks InitHooks) error {
 	var swept []string
 	if err := withProgress("Removing unused generations", func() error {
 		var err error
-		swept, err = c.SweepGenerations(ctx)
+		if swept, err = c.SweepGenerations(ctx); err != nil {
+			return err
+		}
+		// v0 records outlive their bases if those were deleted by an older release.
+		_, err = c.dropLegacyMetadataIndex(ctx)
 		return err
 	}); err != nil {
 		return fmt.Errorf("error removing unused generations: %w", err)

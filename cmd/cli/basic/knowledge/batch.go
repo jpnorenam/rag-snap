@@ -96,6 +96,9 @@ func checkBatchTargets(ctx context.Context, client *OpenSearchClient, jobs []Bat
 			missing = append(missing, name)
 			continue
 		}
+		if err := client.RefuseLegacy(ctx, index); err != nil {
+			return err
+		}
 		if err := client.CheckWritable(ctx, index); err != nil {
 			return err
 		}

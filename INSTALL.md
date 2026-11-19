@@ -304,6 +304,55 @@ sudo rag-cli.rag set --package knowledge.model.rerank=<rerank-model-id>
 
 Check what the engine will use with `rag-cli.rag get knowledge.model`.
 
+### Upgrading to v1 knowledge storage
+
+Releases before v1 knowledge storage stored each knowledge base as a single OpenSearch index. v1
+stores each base under a stable name that can be replaced in one step, keeps per-source origin
+and freshness records, and uses a new archive format. There is no automatic migration: existing
+bases and archives have to be rebuilt.
+
+1. **Before refreshing**, write down what each base holds, so you can re-ingest it later. The
+   previous release can still list it:
+
+   ```bash
+   rag-cli.rag knowledge list <name> --sources > <name>-sources.txt
+   ```
+
+   Keep any batch YAML files you ingested from; they work unchanged.
+
+2. Refresh the snap, then run init again. It installs the new index template and the new source
+   records index:
+
+   ```bash
+   sudo snap refresh rag-cli
+   rag-cli.rag knowledge init
+   ```
+
+3. List your bases. Bases from the previous release are marked `(legacy)`. They can only be
+   deleted: searching, chatting with, ingesting into, exporting or importing into them fails with
+   `delete '<name>' with 'knowledge delete <name>' and re-create it`. Chat, `answer` and analysis
+   no longer offer them.
+
+   ```bash
+   rag-cli.rag knowledge list
+   rag-cli.rag knowledge delete <name>
+   ```
+
+   Deleting a legacy base also removes its old source records. Once no legacy base is left, the
+   old records index (`rag-snap-metadata`) is removed as well. A new base cannot take a legacy
+   base's name until the legacy base is deleted.
+
+4. Rebuild each base: create it and re-ingest its sources (`knowledge ingest`, or
+   `knowledge ingest --batch`), or import a v2 archive of it.
+
+5. **Archive maintainers:** archives exported by the previous release (manifest version 1) are
+   refused with `re-export the knowledge base with the current release of rag-cli`. Rebuild the
+   base with v1, export it again, and replace the old archive (for example in the shared Google
+   Drive folder).
+
+Downgrading to a release before v1 knowledge storage after creating v1 bases is not supported:
+that release does not understand v1 bases. Delete them before downgrading if you must.
+
 ---
 
 ## Verify: create a knowledge base and chat

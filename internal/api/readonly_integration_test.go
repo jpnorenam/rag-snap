@@ -119,3 +119,85 @@ func TestIntegrationReadOnlyRefusals(t *testing.T) {
 func insecureHTTP() *http.Client {
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // test cluster
 }
+
+// TestIntegrationLegacyBase checks the REST surface for a hand-created v0
+// base: flagged in list and detail, 409 for create, ingest and label, and
+// deletable.
+func TestIntegrationLegacyBase(t *testing.T) {
+	osURL := os.Getenv("OPENSEARCH_URL")
+	if osURL == "" {
+		t.Skip("OPENSEARCH_URL not set")
+	}
+	ctx := context.Background()
+	c, err := knowledge.NewClient(osURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb := fmt.Sprintf("itest-api-legacy-%d", time.Now().UnixNano())
+	index := knowledge.FullIndexName(kb)
+	req, _ := http.NewRequest(http.MethodPut, osURL+"/"+index, nil)
+	req.SetBasicAuth(os.Getenv("OPENSEARCH_USERNAME"), os.Getenv("OPENSEARCH_PASSWORD"))
+	resp, err := insecureHTTP().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("creating the v0 index: HTTP %d", resp.StatusCode)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteKnowledgeBase(ctx, index) })
+
+	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: osURL})
+	client := dialSocket(sock)
+	do := func(method, url, body string) (int, map[string]any) {
+		t.Helper()
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, url, r)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var env map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&env)
+		return resp.StatusCode, env
+	}
+
+	_, env := do(http.MethodGet, "http://unix/1.0/knowledge", "")
+	listed := false
+	for _, b := range env["metadata"].([]any) {
+		m := b.(map[string]any)
+		if m["name"] == kb {
+			listed = m["legacy"] == true
+		}
+	}
+	if !listed {
+		t.Errorf("list does not flag %s as legacy", kb)
+	}
+	if code, env := do(http.MethodGet, "http://unix/1.0/knowledge/"+kb, ""); code != http.StatusOK || env["metadata"].(map[string]any)["legacy"] != true {
+		t.Errorf("detail: HTTP %d, %v", code, env["metadata"])
+	}
+
+	want := fmt.Sprintf("knowledge base was created before v1: delete '%s' with 'knowledge delete %s' and re-create it", kb, kb)
+	for name, tc := range map[string][3]string{
+		"create": {http.MethodPost, "http://unix/1.0/knowledge", fmt.Sprintf(`{"name":%q}`, kb)},
+		"ingest": {http.MethodPost, "http://unix/1.0/knowledge/" + kb + "/sources", `{"source_id":"s","url":"https://example.com/"}`},
+		"label":  {http.MethodPatch, "http://unix/1.0/knowledge/" + kb, `{"default_label":"upstream"}`},
+	} {
+		code, env := do(tc[0], tc[1], tc[2])
+		if code != http.StatusConflict || env["error"] != want {
+			t.Errorf("%s: HTTP %d %v, want 409 %q", name, code, env["error"], want)
+		}
+	}
+
+	if code, env := do(http.MethodDelete, "http://unix/1.0/knowledge/"+kb, ""); code != http.StatusOK {
+		t.Errorf("delete: HTTP %d %v", code, env["error"])
+	}
+	if exists, _ := c.IndexExists(ctx, index); exists {
+		t.Error("the legacy base still exists after delete")
+	}
+}

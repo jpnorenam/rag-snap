@@ -298,16 +298,16 @@ func (c *OpenSearchClient) currentGeneration(ctx context.Context, indexName stri
 	if gen != "" {
 		return gen, nil
 	}
-	name, nameErr := KnowledgeBaseNameFromIndex(indexName)
-	if nameErr != nil {
-		name = indexName
-	}
 	exists, err := c.IndexExists(ctx, indexName)
 	if err != nil {
 		return "", err
 	}
 	if exists {
-		return "", fmt.Errorf("%w: delete '%s' with 'knowledge delete %s' and re-create it", ErrLegacyKnowledgeBase, name, name)
+		return "", LegacyError(indexName)
+	}
+	name, nameErr := KnowledgeBaseNameFromIndex(indexName)
+	if nameErr != nil {
+		name = indexName
 	}
 	return "", fmt.Errorf("%w: %s", ErrKnowledgeBaseNotFound, name)
 }
@@ -755,10 +755,18 @@ func (c *OpenSearchClient) deleteGenerationRecords(ctx context.Context, generati
 
 // DeleteKnowledgeBase deletes a base: its generation(s), the records of those
 // generations, and the alias. It returns the number of source records removed.
-// A read-only base is refused.
+// A read-only base is refused. A legacy (v0) base is deleted with its v0
+// records; the v0 records index goes once no legacy base remains.
 func (c *OpenSearchClient) DeleteKnowledgeBase(ctx context.Context, indexName string) (int, error) {
 	if err := c.CheckWritable(ctx, indexName); err != nil {
 		return 0, err
+	}
+	legacy, err := c.IsLegacy(ctx, indexName)
+	if err != nil {
+		return 0, err
+	}
+	if legacy {
+		return c.deleteLegacyBase(ctx, indexName)
 	}
 	gens, err := c.servedGenerations(ctx, indexName)
 	if err != nil {

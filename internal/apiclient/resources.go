@@ -21,6 +21,7 @@ type KnowledgeBase struct {
 	DocsCount    string `json:"docs_count"`
 	StoreSize    string `json:"store_size"`
 	DefaultLabel string `json:"default_label,omitempty"`
+	Legacy       bool   `json:"legacy"`
 }
 
 // SourceOrigin is where a source's content came from.

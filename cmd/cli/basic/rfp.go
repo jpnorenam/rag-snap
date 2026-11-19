@@ -98,6 +98,7 @@ func rfpListKnowledgeBases(ctx *common.Context) ([]rfpKBChoice, bool) {
 	if clientErr != nil {
 		return nil, false
 	}
+	indexes = knowledge.WithoutLegacy(indexes) // legacy bases cannot be searched
 	choices := make([]rfpKBChoice, len(indexes))
 	for i, idx := range indexes {
 		name, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)

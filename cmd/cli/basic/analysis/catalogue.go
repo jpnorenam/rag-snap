@@ -53,7 +53,7 @@ func LoadCatalogue(ctx context.Context, kc *knowledge.OpenSearchClient, kapa *kn
 	}
 
 	cat := &Catalogue{}
-	for _, idx := range indexes {
+	for _, idx := range knowledge.WithoutLegacy(indexes) { // legacy bases cannot be searched
 		name, nameErr := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
 		if nameErr != nil {
 			continue

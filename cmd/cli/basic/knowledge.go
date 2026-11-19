@@ -311,6 +311,9 @@ func (cmd *knowledgeCommand) labelCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
+					if kb.Legacy {
+						return knowledge.LegacyError(kb.Index)
+					}
 					fmt.Printf("Default label: %s\n", kb.DefaultLabel)
 					return nil
 				}
@@ -319,6 +322,9 @@ func (cmd *knowledgeCommand) labelCommand() *cobra.Command {
 					return err
 				}
 				indexName := knowledge.FullIndexName(knowledgeBaseName)
+				if err := client.RefuseLegacy(ctx, indexName); err != nil {
+					return err
+				}
 				label, stored, err := client.GetDefaultLabel(ctx, indexName)
 				if err != nil {
 					return err

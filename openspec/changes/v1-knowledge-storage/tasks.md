@@ -49,13 +49,14 @@
 
 ## 7. Legacy (v0) bases
 
-- [ ] 7.1 Detect concrete `rag-snap-context-*` indexes as legacy; list them with a legacy marker in the CLI and REST list; refuse every operation except delete with the "delete and re-create" error; verify against a hand-created legacy index
-- [ ] 7.2 Delete legacy bases with their `rag-snap-metadata` records, and delete `rag-snap-metadata` when no legacy index remains; refuse creating a base whose name matches a legacy index; verify both
+- [x] 7.1 Detect concrete `rag-snap-context-*` indexes as legacy; list them with a legacy marker in the CLI and REST list; refuse every operation except delete with the "delete and re-create" error; verify against a hand-created legacy index
+- [x] 7.2 Delete legacy bases with their `rag-snap-metadata` records, and delete `rag-snap-metadata` when no legacy index remains; refuse creating a base whose name matches a legacy index; verify both
 - [ ] 7.3 Add the v1 upgrade note to `INSTALL.md` (run `knowledge init`, delete legacy bases, re-ingest or import v2 archives, maintainers re-export, no downgrade) and verify the steps against an upgraded snap
+  - Note written. Still to do: walk through the steps on a snap refreshed from the previous release, as part of 10.2.
 
 ## 8. REST API surface
 
-- [ ] 8.1 Add `read_only` and `legacy` to knowledge list and detail responses, and the new source fields to source responses; make daemon-mode `knowledge delete` refuse a read-only base before its confirmation prompt (it can only learn the flag from these responses); verify with `curl` against ragd
+- [ ] 8.1 Add `read_only` (`legacy` is already in both since 7.1) to knowledge list and detail responses, and the new source fields to source responses; make daemon-mode `knowledge delete` refuse a read-only base before its confirmation prompt (it can only learn the flag from these responses); verify with `curl` against ragd
 - [ ] 8.2 Update `rest-api.yaml` and `docs/rest-api.md` for the new fields, the `409` read-only and legacy-conflict errors, import replace semantics and archive refusals; verify the OpenAPI file still validates
 
 ## 9. Web UI

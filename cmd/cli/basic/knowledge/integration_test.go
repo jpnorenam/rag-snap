@@ -928,3 +928,109 @@ func TestIntegrationExportImport(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegrationLegacyBase hand-creates a v0 base (a concrete
+// rag-snap-context-* index with records in rag-snap-metadata) and checks it
+// is listed as legacy, refused for everything but delete, and deleted with
+// its v0 records.
+func TestIntegrationLegacyBase(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-legacy-%d", time.Now().UnixNano())
+	index := FullIndexName(kb)
+	t.Cleanup(func() {
+		_ = c.deleteConcreteIndex(ctx, index)
+		_, _ = c.deleteLegacyRecords(ctx, index)
+	})
+	if code := rawRequest(t, c, http.MethodPut, "/"+index, `{"mappings":{"properties":{"content":{"type":"text"},"source_id":{"type":"keyword"}}}}`); code != http.StatusOK {
+		t.Fatalf("creating the v0 index: HTTP %d", code)
+	}
+	rawRequest(t, c, http.MethodPut, "/"+index+"/_doc/1?refresh=true", `{"content":"old","source_id":"old.md"}`)
+	metadataExisted, _ := c.IndexExists(ctx, legacyMetadataIndex)
+	for i, id := range []string{"old.md", "older.md"} {
+		doc := fmt.Sprintf(`{"source_id":%q,"index_name":%q,"status":"completed"}`, id, index)
+		if code := rawRequest(t, c, http.MethodPut, fmt.Sprintf("/%s/_doc/%s-%d?refresh=true", legacyMetadataIndex, kb, i), doc); code != http.StatusCreated && code != http.StatusOK {
+			t.Fatalf("writing a v0 record: HTTP %d", code)
+		}
+	}
+
+	bases, err := c.ListIndexes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, b := range bases {
+		if b.Name == index {
+			found = b.Legacy
+		}
+	}
+	if !found {
+		t.Fatalf("%s not listed as legacy", index)
+	}
+	if legacy, err := c.IsLegacy(ctx, index); err != nil || !legacy {
+		t.Fatalf("IsLegacy = %v, %v", legacy, err)
+	}
+
+	file := filepath.Join(t.TempDir(), "a.md")
+	_ = os.WriteFile(file, []byte("a"), 0o600)
+	archive := writeArchive(t, func() ExportManifest { m := validManifest(); m.ChunkCount, m.SourceCount = 1, 1; return m }(),
+		oneChunk, `{"record_type":"source","source_id":"s"}`+"\n")
+	refusals := map[string]func() error{
+		"ingest": func() error {
+			_, err := c.IngestSource(ctx, "http://tika.invalid", IngestOptions{FilePath: file, SourceID: "a", TargetIndex: index})
+			return err
+		},
+		"forget":    func() error { _, err := c.ForgetSource(ctx, index, "old.md"); return err },
+		"metadata":  func() error { _, err := c.GetSourceMetadata(ctx, index, "old.md"); return err },
+		"set label": func() error { return c.SetDefaultLabel(ctx, index, LabelUpstream) },
+		"search": func() error {
+			_, err := c.search(ctx, []string{index}, "old", "old", "model", 3)
+			return err
+		},
+		"export": func() error {
+			return ExportKnowledgeBase(ctx, c, kb, ExportOptions{OutputDir: filepath.Join(t.TempDir(), "x")})
+		},
+		"import":  func() error { return ImportKnowledgeBase(ctx, c, kb, ImportOptions{InputDir: archive, Force: true}) },
+		"create":  func() error { return c.CreateIndex(ctx, index) },
+		"rebuild": func() error { _, err := c.Rebuild(ctx, index, RebuildOptions{Load: func(context.Context, string) error { return nil }}); return err },
+	}
+	want := fmt.Sprintf("knowledge base was created before v1: delete '%s' with 'knowledge delete %s' and re-create it", kb, kb)
+	for name, run := range refusals {
+		err := run()
+		if !errors.Is(err, ErrLegacyKnowledgeBase) {
+			t.Errorf("%s: err = %v, want ErrLegacyKnowledgeBase", name, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %q does not say %q", name, err, want)
+		}
+	}
+	if n, _ := c.CountDocuments(ctx, index); n != 1 {
+		t.Errorf("the refusals changed the legacy base: %d docs", n)
+	}
+
+	removed, err := c.DeleteKnowledgeBase(ctx, index)
+	if err != nil {
+		t.Fatalf("deleting the legacy base: %v", err)
+	}
+	if removed != 2 {
+		t.Errorf("removed %d v0 records, want 2", removed)
+	}
+	if exists, _ := c.IndexExists(ctx, index); exists {
+		t.Error("legacy index still exists")
+	}
+	if n, _ := c.deleteLegacyRecords(ctx, index); n != 0 {
+		t.Errorf("%d v0 records were left", n)
+	}
+	// Other legacy bases on this cluster keep the v0 records index alive; with
+	// none left it is removed (unit-tested in TestDropLegacyMetadataIndex).
+	stillLegacy := false
+	if bases, err := c.ListIndexes(ctx); err == nil {
+		for _, b := range bases {
+			stillLegacy = stillLegacy || b.Legacy
+		}
+	}
+	if exists, _ := c.IndexExists(ctx, legacyMetadataIndex); metadataExisted && stillLegacy && !exists {
+		t.Error("rag-snap-metadata was removed while legacy bases remain")
+	}
+}

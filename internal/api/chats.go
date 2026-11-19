@@ -39,7 +39,8 @@ func filterExistingBases(ctx context.Context, kc *knowledge.OpenSearchClient, wa
 	existing := map[string]bool{}
 	if kc != nil {
 		if idxs, err := kc.ListIndexes(ctx); err == nil {
-			for _, idx := range idxs {
+			// A legacy base is dropped like a deleted one: it cannot be searched.
+			for _, idx := range knowledge.WithoutLegacy(idxs) {
 				if name, err := knowledge.KnowledgeBaseNameFromIndex(idx.Name); err == nil {
 					existing[name] = true
 				}

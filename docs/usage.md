@@ -93,7 +93,10 @@ You can maintain multiple independent bases and search across them.
 `rag-snap-gen-<name>-<timestamp>`, holding the content. Search, ingest and export use the name;
 the generation behind it can be rebuilt and swapped in one step without the base ever being empty.
 Bases created before v1 are concrete `rag-snap-context-<name>` indexes and are listed as
-**legacy**: delete them and re-create or re-import them.
+**legacy**. A legacy base can only be deleted; everything else (search, chat, ingest, forget,
+labels, export, import) fails with `delete '<name>' with 'knowledge delete <name>' and re-create
+it`, and creating a base with a legacy base's name is refused until it is deleted. See
+[Upgrading to v1 knowledge storage](../INSTALL.md#upgrading-to-v1-knowledge-storage).
 
 <a id="read-only-bases"></a>
 **Read-only bases.** A base can be read-only. A read-only base is maintained by the feature

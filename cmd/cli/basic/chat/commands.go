@@ -180,6 +180,8 @@ func selectActiveContext(session *Session) error {
 	if err != nil {
 		return fmt.Errorf("listing knowledge bases: %w", err)
 	}
+	// Legacy (v0) bases cannot be searched; they are listed by 'knowledge list'.
+	indexes = knowledge.WithoutLegacy(indexes)
 
 	if len(indexes) == 0 {
 		fmt.Println("No knowledge bases found. Create one with 'knowledge create <name>'.")

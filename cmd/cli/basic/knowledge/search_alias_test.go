@@ -14,6 +14,10 @@ import (
 func TestSearchHitsReportTheSearchedBase(t *testing.T) {
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_alias/"+aliasPattern { // the legacy-base check
+			_, _ = w.Write([]byte(`{"rag-snap-gen-openstack-upstream-1763496000000":{"aliases":{"` + FullIndexName("openstack-upstream") + `":{}}}}`))
+			return
+		}
 		paths = append(paths, r.URL.Path)
 		_, _ = w.Write([]byte(`{"hits":{"hits":[{"_index":"rag-snap-gen-openstack-upstream-1763496000000","_score":2.5,
 			"_source":{"content":"c","source_id":"s1","created_at":"2026-11-18 12:00:00"}}]}}`))

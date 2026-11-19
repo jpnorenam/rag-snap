@@ -167,7 +167,8 @@ func splitExistingBases(kc *knowledge.OpenSearchClient, want []string) (kept, dr
 	existing := map[string]bool{}
 	if kc != nil {
 		if idxs, err := kc.ListIndexes(context.Background()); err == nil {
-			for _, idx := range idxs {
+			// A legacy base is dropped like a deleted one: it cannot be searched.
+			for _, idx := range knowledge.WithoutLegacy(idxs) {
 				if n, err := knowledge.KnowledgeBaseNameFromIndex(idx.Name); err == nil {
 					existing[n] = true
 				}
