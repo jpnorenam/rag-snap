@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -170,7 +171,7 @@ func (c *OpenSearchClient) registerAndDeploySentenceTransformer(
 	}
 
 	// Check if model already exists in the model group
-	existingModelID, err := c.findModelInGroup(ctx, modelGroupID, modelName, modelVersion)
+	existingModelID, err := c.findModelInGroup(ctx, modelGroupID, modelName)
 	if err != nil {
 		return "", fmt.Errorf("error checking for existing model: %w", err)
 	}
@@ -236,7 +237,7 @@ func (c *OpenSearchClient) registerAndDeployCrossEncoder(
 	}
 
 	// Check if model already exists in the model group
-	existingModelID, err := c.findModelInGroup(ctx, modelGroupID, modelName, modelVersion)
+	existingModelID, err := c.findModelInGroup(ctx, modelGroupID, modelName)
 	if err != nil {
 		return "", fmt.Errorf("error checking for existing model: %w", err)
 	}
@@ -285,33 +286,26 @@ func (c *OpenSearchClient) registerAndDeployCrossEncoder(
 	return modelID, nil
 }
 
-// findModelInGroup searches for a model by name and version within a model group.
-// Returns the model ID if found, empty string if not found.
-func (c *OpenSearchClient) findModelInGroup(
-	ctx context.Context,
-	modelGroupID,
-	modelName,
-	modelVersion string,
-) (string, error) {
+// findModelInGroup returns the model of the given name in a model group that
+// init should reuse, or "" when there is none.
+//
+// It matches on name only. OpenSearch's model_version is a counter it assigns
+// per model group (1, 2, ...), not the artifact version sent on register, so
+// matching it against the artifact version never succeeded and every init
+// registered and deployed another copy of the same model.
+func (c *OpenSearchClient) findModelInGroup(ctx context.Context, modelGroupID, modelName string) (string, error) {
 	searchBody := map[string]any{
+		"size": 100,
 		"query": map[string]any{
 			"bool": map[string]any{
 				"must": []map[string]any{
-					{
-						"term": map[string]any{
-							"model_group_id": modelGroupID,
-						},
-					},
-					{
-						"term": map[string]any{
-							"name.keyword": modelName,
-						},
-					},
-					{
-						"term": map[string]any{
-							"model_version": modelVersion,
-						},
-					},
+					{"term": map[string]any{"model_group_id": modelGroupID}},
+					{"term": map[string]any{"name.keyword": modelName}},
+				},
+				// Registered weights are stored as extra documents with a
+				// chunk_number; only the model documents carry a state.
+				"must_not": []map[string]any{
+					{"exists": map[string]any{"field": "chunk_number"}},
 				},
 			},
 		},
@@ -343,11 +337,38 @@ func (c *OpenSearchClient) findModelInGroup(
 		return "", fmt.Errorf("error decoding search response: %w", err)
 	}
 
-	if searchResp.Hits.Total.Value > 0 && len(searchResp.Hits.Hits) > 0 {
-		return searchResp.Hits.Hits[0].ID, nil
+	candidates := make([]modelCandidate, 0, len(searchResp.Hits.Hits))
+	for _, h := range searchResp.Hits.Hits {
+		candidates = append(candidates, modelCandidate{ID: h.ID, State: h.Source.ModelState, Version: h.Source.ModelVersion})
 	}
+	return pickReusableModel(candidates), nil
+}
 
-	return "", nil
+// modelCandidate is one registered copy of a model, as pickReusableModel sees it.
+type modelCandidate struct {
+	ID, State, Version string
+}
+
+// pickReusableModel chooses which copy of a model init reuses: a deployed copy
+// over a registered one, and among those the newest group version. Copies in
+// any other state (failed, undeployed, still registering) are not reused.
+func pickReusableModel(candidates []modelCandidate) string {
+	rank := map[string]int{"DEPLOYED": 2, "REGISTERED": 1}
+	best, bestRank, bestVersion := "", 0, -1
+	for _, m := range candidates {
+		r := rank[m.State]
+		if r == 0 {
+			continue
+		}
+		v, err := strconv.Atoi(m.Version)
+		if err != nil {
+			v = 0
+		}
+		if r > bestRank || (r == bestRank && v > bestVersion) {
+			best, bestRank, bestVersion = m.ID, r, v
+		}
+	}
+	return best
 }
 
 // DeployedModel describes an ML model that OpenSearch currently has deployed and can
