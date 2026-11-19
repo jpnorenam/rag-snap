@@ -20,6 +20,11 @@ export interface KnowledgeBase {
   docs_count?: string;
   store_size?: string;
   source_count: number;
+  // legacy: created before v1 knowledge storage; it can only be deleted.
+  legacy?: boolean;
+  // read_only: maintained by the feature that owns it; it can be searched and
+  // exported, but not changed or deleted.
+  read_only?: boolean;
 }
 
 // KnowledgeBaseDetail is the view from GET /1.0/knowledge/{name}.
@@ -30,6 +35,8 @@ export interface KnowledgeBaseDetail {
   source_count: number;
   default_label?: string;
   default_label_stored?: boolean;
+  legacy?: boolean;
+  read_only?: boolean;
 }
 
 // SourceOrigin is where a source's content came from: an uploaded file, a web

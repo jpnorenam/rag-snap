@@ -6,6 +6,7 @@ import type { Notice } from "@/components/KnowledgeScreen";
 import CreateKbModal from "@/components/knowledge/CreateKbModal";
 import ImportModal from "@/components/knowledge/ImportModal";
 import ConfirmModal from "@/components/common/ConfirmModal";
+import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
@@ -17,6 +18,7 @@ import {
   listKnowledge,
   type KnowledgeBase,
 } from "@/lib/api/knowledge";
+import { baseActions, baseState } from "@/lib/kbState";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -27,7 +29,8 @@ interface Props {
 
 // KbList is the knowledge-bases list: a table of bases with source counts and
 // per-row open/export/delete actions, plus create and import. Export and import
-// run as tracked operations.
+// run as tracked operations. Legacy (pre-v1) bases offer only Delete; read-only
+// bases offer Open and Export but not Delete.
 export default function KbList({ notify, onError }: Props) {
   const { track } = useOperations();
   const [bases, setBases] = useState<KnowledgeBase[] | null>(null);
@@ -105,6 +108,8 @@ export default function KbList({ notify, onError }: Props) {
     }
   };
 
+  const legacyCount = bases?.filter((b) => b.legacy).length ?? 0;
+
   return (
     <>
       <div className="kb__header">
@@ -143,6 +148,21 @@ export default function KbList({ notify, onError }: Props) {
 
       {!bases && !loadError && <Spinner label="Loading knowledge bases…" />}
 
+      {legacyCount > 0 && (
+        <div className="p-notification--caution" role="status">
+          <div className="p-notification__content">
+            <h3 className="p-notification__title">
+              {legacyCount} knowledge base{legacyCount === 1 ? " was" : "s were"} created before v1
+            </h3>
+            <p className="p-notification__message">
+              Legacy bases can no longer be searched, changed or exported. Delete each one, then
+              re-create it and ingest its sources again, or import a current archive of it:{" "}
+              <code>rag-cli.rag k delete &lt;name&gt;</code>
+            </p>
+          </div>
+        </div>
+      )}
+
       {bases && bases.length === 0 && !loadError && (
         <EmptyState
           headline="No knowledge bases yet."
@@ -171,38 +191,54 @@ export default function KbList({ notify, onError }: Props) {
               </tr>
             </thead>
             <tbody>
-              {bases.map((base) => (
-                <tr key={base.name}>
-                  <td>
-                    <Link href={{ pathname: "/knowledge/", query: { kb: base.name } }}>{base.name}</Link>
-                  </td>
-                  <td className="u-align--right">{base.source_count}</td>
-                  <td className="u-align--right kb__actions-col">
-                    <div className="kb-actions-cell">
-                      <Link
-                        className="p-button--base kb-action u-no-margin--bottom"
-                        href={{ pathname: "/knowledge/", query: { kb: base.name } }}
-                      >
-                        Open
-                      </Link>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action u-no-margin--bottom"
-                        onClick={() => void onExport(base.name)}
-                      >
-                        Export
-                      </button>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
-                        onClick={() => setDeleteTarget(base)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {bases.map((base) => {
+                const state = baseState(base);
+                const actions = baseActions(state);
+                return (
+                  <tr key={base.name}>
+                    <td>
+                      {actions.open ? (
+                        <Link href={{ pathname: "/knowledge/", query: { kb: base.name } }}>{base.name}</Link>
+                      ) : (
+                        <span className="kb-list__name--legacy">{base.name}</span>
+                      )}
+                      <BaseStateBadge state={state} />
+                    </td>
+                    <td className="u-align--right">{state === "legacy" ? "—" : base.source_count}</td>
+                    <td className="u-align--right kb__actions-col">
+                      <div className="kb-actions-cell">
+                        {actions.open && (
+                          <Link
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            href={{ pathname: "/knowledge/", query: { kb: base.name } }}
+                          >
+                            Open
+                          </Link>
+                        )}
+                        {actions.export && (
+                          <button
+                            type="button"
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            onClick={() => void onExport(base.name)}
+                          >
+                            Export
+                          </button>
+                        )}
+                        {actions.delete && (
+                          <button
+                            type="button"
+                            className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
+                            aria-label={`Delete ${base.name}`}
+                            onClick={() => setDeleteTarget(base)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -241,10 +277,17 @@ export default function KbList({ notify, onError }: Props) {
           onConfirm={() => void onDelete()}
           onClose={() => setDeleteTarget(null)}
         >
-          <p>
-            Deletes the index and all {deleteTarget.source_count} ingested source
-            {deleteTarget.source_count === 1 ? "" : "s"}. This cannot be undone.
-          </p>
+          {deleteTarget.legacy ? (
+            <p>
+              Deletes this legacy knowledge base, its content and its old source records. This cannot
+              be undone.
+            </p>
+          ) : (
+            <p>
+              Deletes the index and all {deleteTarget.source_count} ingested source
+              {deleteTarget.source_count === 1 ? "" : "s"}. This cannot be undone.
+            </p>
+          )}
         </ConfirmModal>
       )}
     </>

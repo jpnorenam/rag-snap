@@ -61,10 +61,10 @@
 
 ## 9. Web UI
 
-- [ ] 9.1 Show "Legacy (v0)" bases with only a Delete action, and "Read-only" bases without ingest, forget or delete actions, in the knowledge list and detail; verify in the running UI with a legacy and a read-only base
-- [ ] 9.2 Show origin and freshness fields in the source metadata modal; verify for an uploaded file, a URL and a repository file
-- [ ] 9.3 Verify compliance with the `ui-conventions` skill for the changed views: light and dark themes, keyboard-only pass, `--vf-*` tokens only, all four view states, 620px width with no horizontal page scroll
-- [ ] 9.4 Update `docs/local-ui.md` for the legacy and read-only badges and the metadata modal fields
+- [x] 9.1 Show "Legacy (v0)" bases with only a Delete action, and "Read-only" bases without ingest, forget or delete actions, in the knowledge list and detail; verify in the running UI with a legacy and a read-only base
+- [x] 9.2 Show origin and freshness fields in the source metadata modal; verify for an uploaded file, a URL and a repository file
+- [x] 9.3 Verify compliance with the `ui-conventions` skill for the changed views: light and dark themes, keyboard-only pass, `--vf-*` tokens only, all four view states, 620px width with no horizontal page scroll
+- [x] 9.4 Update `docs/local-ui.md` for the legacy and read-only badges and the metadata modal fields
 
 ## 10. Integration
 

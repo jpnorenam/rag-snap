@@ -115,6 +115,37 @@ the exact variable name to set.
 Re-running a batch is safe by default: sources already ingested are skipped unless **Force
 re-ingest** is set, which replaces them (the same semantics as the CLI).
 
+**Source metadata.** **Metadata** on a source row opens its stored record in three parts, followed
+by the raw JSON (the same record `rag-cli.rag k metadata <kb> <id>` prints):
+
+- **Source** — what extraction found: source ID, title, file name, content type, language,
+  label, status, chunk count and content length.
+- **Origin** — where the content came from. An uploaded file shows its file name; a web page shows
+  its URL as a link; a repository file shows the repository, the path in it, its blob hash at
+  ingest time, and the repository ingest (branch, path filter and extensions) it belongs to.
+- **Freshness and review** — **First ingested**, **Last checked** (the last ingest) and **Last
+  changed** (the last ingest that changed the content), each as a date with how long ago it was;
+  **Last verified** (**Never** until someone verifies it) and **Review interval** (**Default**
+  until set); and the description, when there is one. Re-ingesting a source keeps its first
+  ingest time and its review fields.
+
+### Knowledge bases: legacy and read-only bases
+
+Two kinds of base are marked with a badge next to their name in the list and on their page. The
+badge carries the state in words and by its icon, not by colour alone:
+
+- **Legacy (v0)** (archive-box icon) — the base was created before v1 knowledge storage. It can no
+  longer be searched, changed or exported, so its only action is **Delete**: its name is not a
+  link, and the list shows a banner counting the legacy bases with the CLI equivalent,
+  `rag-cli.rag k delete <name>`. Delete asks you to type the name, then removes the base and its
+  old source records. Re-create the base and ingest its sources again, or import a current archive
+  of it (see the upgrade steps in [INSTALL.md](../INSTALL.md#upgrading-to-v1-knowledge-storage)).
+  Chat and Answer RFPs do not offer legacy bases.
+- **Read-only** (padlock icon) — the base is maintained elsewhere and replaced as a whole. It can be
+  opened, searched, used in chat and exported, and its sources' metadata can be viewed, but
+  **Delete**, **Ingest document**, **Batch ingest**, **Forget** and editing its label are not
+  offered. Its page says why.
+
 ### Search
 
 **Search** runs the same retrieval as `rag-cli.rag k search`: hybrid semantic + lexical search

@@ -2,18 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { Notice } from "@/components/KnowledgeScreen";
 import IngestModal from "@/components/knowledge/IngestModal";
 import BatchIngestModal from "@/components/knowledge/BatchIngestModal";
 import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
 import ConfirmModal from "@/components/common/ConfirmModal";
+import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
 import { absoluteTime, relativeTime } from "@/lib/relativeTime";
 import { statusOf, type OperationView } from "@/lib/api/operations";
 import {
+  deleteKnowledge,
   downloadExportArchive,
   exportKnowledge,
   forgetSource,
@@ -22,6 +25,7 @@ import {
   type KnowledgeBaseDetail,
   type SourceMetadata,
 } from "@/lib/api/knowledge";
+import { baseActions, baseState, type BaseActions } from "@/lib/kbState";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -38,9 +42,16 @@ function sourceType(src: SourceMetadata): string {
   return kind;
 }
 
+// NO_ACTIONS is offered until the base's detail (and so its state) is known.
+const NO_ACTIONS: BaseActions = {
+  open: false, export: false, delete: false, ingest: false, forget: false, editLabel: false,
+};
+
 // KbDetail shows one knowledge base's ingested sources with ingest, batch,
-// export, metadata, and forget actions.
+// export, metadata, and forget actions. A read-only base offers only export and
+// metadata; a legacy (pre-v1) base offers only delete.
 export default function KbDetail({ name, notify }: Props) {
+  const router = useRouter();
   const { operations, track } = useOperations();
   const [detail, setDetail] = useState<KnowledgeBaseDetail | null>(null);
   const [sources, setSources] = useState<SourceMetadata[] | null>(null);
@@ -52,6 +63,8 @@ export default function KbDetail({ name, notify }: Props) {
   const [metaTarget, setMetaTarget] = useState<SourceMetadata | null>(null);
   const [forgetTarget, setForgetTarget] = useState<SourceMetadata | null>(null);
   const [forgetting, setForgetting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const exportOps = useRef<Set<string>>(new Set());
 
@@ -156,7 +169,21 @@ export default function KbDetail({ name, notify }: Props) {
     }
   };
 
+  const onDelete = async () => {
+    setDeleting(true);
+    try {
+      await deleteKnowledge(name);
+      notify({ kind: "positive", message: `Knowledge base “${name}” deleted.` });
+      router.push("/knowledge/");
+    } catch (e) {
+      notify({ kind: "negative", message: errorMessage(e) });
+      setDeleting(false);
+    }
+  };
+
   const count = detail?.source_count ?? sources?.length ?? 0;
+  const state = baseState(detail ?? {});
+  const actions = detail ? baseActions(state) : NO_ACTIONS;
 
   return (
     <>
@@ -168,45 +195,92 @@ export default function KbDetail({ name, notify }: Props) {
 
       <div className="kb__header">
         <div className="kb-detail__heading">
-          <h2 className="u-no-margin--bottom">{name}</h2>
-          <p className="u-text--muted p-text--small u-no-margin--bottom">
-            {count} source{count === 1 ? "" : "s"}
-          </p>
+          <h2 className="u-no-margin--bottom">
+            {name}
+            <BaseStateBadge state={state} />
+          </h2>
+          {state !== "legacy" && (
+            <p className="u-text--muted p-text--small u-no-margin--bottom">
+              {count} source{count === 1 ? "" : "s"}
+            </p>
+          )}
           {detail?.default_label ? (
             <div className="kb-detail__label">
               <span className="kb-detail__label-term">Default label</span>
               <span className="p-chip u-no-margin--bottom">
                 <span className="p-chip__value">{detail.default_label}</span>
               </span>
-              <button
-                type="button"
-                className="p-button--base u-no-margin--bottom kb-detail__label-edit"
-                onClick={() => setShowEditLabel(true)}
-              >
-                Edit
-              </button>
+              {actions.editLabel && (
+                <button
+                  type="button"
+                  className="p-button--base u-no-margin--bottom kb-detail__label-edit"
+                  onClick={() => setShowEditLabel(true)}
+                >
+                  Edit
+                </button>
+              )}
             </div>
           ) : null}
-          <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
-            <code>rag-cli.rag k ingest {name} &lt;id&gt; --file &lt;path&gt;</code>
-          </p>
+          {actions.ingest && (
+            <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
+              <code>rag-cli.rag k ingest {name} &lt;id&gt; --file &lt;path&gt;</code>
+            </p>
+          )}
         </div>
         <div className="kb__actions">
-          <button
-            type="button"
-            className="p-button--positive u-no-margin--bottom"
-            onClick={() => setShowIngest(true)}
-          >
-            Ingest document
-          </button>
-          <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
-            Batch ingest
-          </button>
-          <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
-            Export
-          </button>
+          {actions.ingest && (
+            <>
+              <button
+                type="button"
+                className="p-button--positive u-no-margin--bottom"
+                onClick={() => setShowIngest(true)}
+              >
+                Ingest document
+              </button>
+              <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
+                Batch ingest
+              </button>
+            </>
+          )}
+          {actions.export && (
+            <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
+              Export
+            </button>
+          )}
         </div>
       </div>
+
+      {state === "read-only" && (
+        <div className="p-notification--information" role="status">
+          <div className="p-notification__content">
+            <h3 className="p-notification__title">Read-only knowledge base</h3>
+            <p className="p-notification__message">
+              This base is maintained elsewhere and replaced as a whole. You can search it, chat with
+              it and export it, but not ingest into it, forget sources, change its label or delete it.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {state === "legacy" && (
+        <div className="p-notification--caution" role="status">
+          <div className="p-notification__content">
+            <h3 className="p-notification__title">Created before v1</h3>
+            <p className="p-notification__message">
+              This knowledge base was created by an earlier release and can no longer be searched,
+              changed or exported. Delete it, then re-create it and ingest its sources again, or import
+              a current archive of it: <code>rag-cli.rag k delete {name}</code>
+            </p>
+            <div className="p-notification__meta">
+              <div className="p-notification__actions">
+                <button type="button" className="p-button u-no-margin--bottom" onClick={() => setConfirmDelete(true)}>
+                  Delete knowledge base
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loadError && (
         <div className="p-notification--negative" role="alert">
@@ -228,7 +302,7 @@ export default function KbDetail({ name, notify }: Props) {
         </p>
       )}
 
-      {sources && sources.length === 0 && !loadError && (
+      {sources && sources.length === 0 && !loadError && actions.ingest && (
         <EmptyState
           headline="No sources ingested yet."
           guidance="Ingest a document by upload or URL to start building this base."
@@ -245,7 +319,15 @@ export default function KbDetail({ name, notify }: Props) {
         />
       )}
 
-      {sources && sources.length > 0 && (
+      {sources && sources.length === 0 && !loadError && state === "read-only" && (
+        <EmptyState
+          headline="This base has no sources."
+          guidance="Its content is replaced by the feature that maintains it."
+          command={`rag-cli.rag k list ${name} --sources`}
+        />
+      )}
+
+      {sources && sources.length > 0 && state !== "legacy" && (
         <div className="kb__table-wrap">
           <table aria-label={`Sources in ${name}`}>
             <thead>
@@ -285,13 +367,15 @@ export default function KbDetail({ name, notify }: Props) {
                       >
                         Metadata
                       </button>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
-                        onClick={() => setForgetTarget(src)}
-                      >
-                        Forget
-                      </button>
+                      {actions.forget && (
+                        <button
+                          type="button"
+                          className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
+                          onClick={() => setForgetTarget(src)}
+                        >
+                          Forget
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -345,6 +429,23 @@ export default function KbDetail({ name, notify }: Props) {
       )}
 
       {metaTarget && <MetadataModal source={metaTarget} onClose={() => setMetaTarget(null)} />}
+
+      {confirmDelete && (
+        <ConfirmModal
+          title="Delete knowledge base"
+          confirmLabel="Delete"
+          confirmPhrase={name}
+          destructive
+          busy={deleting}
+          onConfirm={() => void onDelete()}
+          onClose={() => setConfirmDelete(false)}
+        >
+          <p>
+            Deletes this legacy knowledge base, its content and its old source records. This cannot be
+            undone.
+          </p>
+        </ConfirmModal>
+      )}
 
       {forgetTarget && (
         <ConfirmModal

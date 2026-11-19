@@ -1215,6 +1215,55 @@ $sidebar-accent: #e95420; // Ubuntu orange
   }
 }
 
+// Base state badge (legacy / read-only): a bordered tag whose icon shape and
+// word carry the state; the border colour only reinforces it.
+.kb-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.5rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--vf-color-border-default);
+  border-radius: 0.125rem;
+  color: var(--vf-color-text-default);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.kb-state--legacy {
+  border-color: var(--vf-color-border-caution);
+}
+
+.kb-state--read-only {
+  border-color: var(--vf-color-border-information);
+}
+
+.kb-state__icon {
+  flex: none;
+}
+
+// A legacy base's name is not a link: it cannot be opened.
+.kb-list__name--legacy {
+  color: var(--vf-color-text-muted);
+}
+
+// Metadata modal: one fact list per section (source, origin, freshness).
+.kb-meta__section {
+  margin: 1rem 0 0.25rem;
+  color: var(--vf-color-text-muted);
+  font-size: 0.875rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.kb-meta__section:first-of-type {
+  margin-top: 0;
+}
+
 // Metadata definition list: label/value rows.
 .kb-meta__list {
   margin: 0 0 1rem;
@@ -1295,6 +1344,17 @@ $sidebar-accent: #e95420; // Ubuntu orange
 @media (max-width: 620px) {
   .kb-meta__row {
     grid-template-columns: 1fr;
+  }
+
+  // Vanilla tables use a fixed layout, so the actions column cannot grow to fit
+  // three buttons; wrap them inside the cell instead of spilling over the
+  // neighbouring column.
+  .kb__actions-col {
+    white-space: normal;
+  }
+
+  .kb-actions-cell {
+    flex-wrap: wrap;
   }
 }
 
