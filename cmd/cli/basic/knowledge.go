@@ -926,7 +926,7 @@ func (cmd *knowledgeCommand) exportCommand() *cobra.Command {
 	cobraCmd := &cobra.Command{
 		Use:   "export <kb-name>",
 		Short: "Export a knowledge base to a directory",
-		Long:  "Export all documents, mappings, and source metadata for a knowledge base using elasticdump.\nThe output directory contains data.json, mapping.json, sources.json, and manifest.json.\nUse --compress to produce a .tar.gz archive instead.",
+		Long:  "Export all chunks (with their embeddings), source records and settings of a knowledge base.\nThe output directory contains data.json, sources.json and manifest.json (archive format version 2).\nUse --compress to produce a .tar.gz archive instead.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			kbName := args[0]
@@ -976,7 +976,11 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 			"On first use with --url, you will be prompted to authenticate with your\n" +
 			"Google account via a browser. The token is cached for subsequent runs.\n\n" +
 			"If [kb-name] is omitted, the name stored in the export manifest is used.\n" +
-			"Provide [kb-name] to restore under a different name.",
+			"Provide [kb-name] to restore under a different name.\n\n" +
+			"Import replaces rather than merges: an existing base with content is refused\n" +
+			"unless --force is given, and is then switched to the archive's content in one\n" +
+			"step once it is loaded. Archives from releases before v1, or built with a\n" +
+			"different embedding model, are refused before anything is written.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			// Exactly one source must be provided.
@@ -1091,7 +1095,7 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 	cobraCmd.Flags().StringVarP(&inputDir, "input", "i", "", "Local directory or .tar.gz archive to import")
 	cobraCmd.Flags().StringVarP(&driveURL, "url", "u", "", "Google Drive folder or file URL to import from")
 	cobraCmd.Flags().BoolVar(&all, "all", false, "Import all archives from a Drive folder without prompting")
-	cobraCmd.Flags().BoolVar(&force, "force", false, "Overwrite even if the target index is non-empty")
+	cobraCmd.Flags().BoolVar(&force, "force", false, "Replace an existing knowledge base's content with the archive's")
 
 	return cobraCmd
 }

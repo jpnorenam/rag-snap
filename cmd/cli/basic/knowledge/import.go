@@ -7,9 +7,9 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,164 +120,161 @@ func extractTarGz(src, destDir string) error {
 	return nil
 }
 
-// importSources reads NDJSON records produced by elasticdump and writes each
-// one into the target base's current generation, keeping its recorded fields
-// (origin, freshness, verification, description). Records are re-scoped to
-// the target base, which allows restoring under a different name. It returns
-// the number of source records imported; repository groups are restored too.
-func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, targetIndex string) (int, error) {
-	f, err := os.Open(sourcesPath)
+// ErrIncompatibleArchive is matched (errors.Is) by every refusal of an archive
+// this release cannot import.
+var ErrIncompatibleArchive = errors.New("incompatible archive")
+
+// validateManifest checks an archive's manifest before anything is written:
+// only version 2 archives built with the local embedding model are accepted.
+func validateManifest(m ExportManifest) error {
+	if m.Version != ArchiveVersion {
+		found := "no version"
+		if m.Version != "" {
+			found = "version " + m.Version
+		}
+		return fmt.Errorf("%w: the archive has manifest %s, and this release imports only version %s archives; "+
+			"re-export the knowledge base with the current release of rag-cli", ErrIncompatibleArchive, found, ArchiveVersion)
+	}
+	local := LocalEmbeddingModel()
+	if m.EmbeddingModel == nil || m.EmbeddingModel.Name == "" {
+		return fmt.Errorf("%w: the archive does not record its embedding model (this engine uses %s); "+
+			"re-export the knowledge base with the current release of rag-cli", ErrIncompatibleArchive, local)
+	}
+	if *m.EmbeddingModel != local {
+		return fmt.Errorf("%w: the archive was built with embedding model %s, but this engine uses %s; "+
+			"its vectors cannot be searched here — re-export it from an engine using %s",
+			ErrIncompatibleArchive, m.EmbeddingModel, local, local)
+	}
+	if m.Settings.DefaultLabel != "" {
+		if err := ValidateLabel(m.Settings.DefaultLabel); err != nil {
+			return fmt.Errorf("%w: default label: %v", ErrIncompatibleArchive, err)
+		}
+	}
+	return nil
+}
+
+// readArchive reads and validates the manifest in dir and checks the archive
+// is complete: both data files are present and hold the counts the manifest
+// records.
+func readArchive(dir string) (ExportManifest, error) {
+	var m ExportManifest
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		return 0, fmt.Errorf("opening sources file: %w", err)
+		if os.IsNotExist(err) {
+			return m, fmt.Errorf("%w: no manifest.json (an incomplete or interrupted export)", ErrIncompatibleArchive)
+		}
+		return m, fmt.Errorf("reading manifest: %w", err)
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, fmt.Errorf("%w: parsing manifest: %v", ErrIncompatibleArchive, err)
+	}
+	if err := validateManifest(m); err != nil {
+		return m, err
+	}
+
+	chunks, err := countLines(filepath.Join(dir, "data.json"))
+	if err != nil {
+		return m, fmt.Errorf("%w: reading data.json: %v", ErrIncompatibleArchive, err)
+	}
+	if chunks != m.ChunkCount {
+		return m, fmt.Errorf("%w: data.json holds %d chunks but the manifest records %d; the archive is incomplete",
+			ErrIncompatibleArchive, chunks, m.ChunkCount)
+	}
+	sources, err := countArchiveSources(filepath.Join(dir, "sources.json"))
+	if err != nil {
+		return m, fmt.Errorf("%w: reading sources.json: %v", ErrIncompatibleArchive, err)
+	}
+	if sources != m.SourceCount {
+		return m, fmt.Errorf("%w: sources.json holds %d sources but the manifest records %d; the archive is incomplete",
+			ErrIncompatibleArchive, sources, m.SourceCount)
+	}
+	return m, nil
+}
+
+// archiveRecord is one line of sources.json.
+type archiveRecord struct {
+	RecordType string `json:"record_type"`
+}
+
+// eachArchiveRecord calls fn for every record in a sources.json file.
+func eachArchiveRecord(path string, fn func(recordType string, raw []byte) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
-
-	generation, err := client.currentGeneration(ctx, targetIndex)
-	if err != nil {
-		return 0, err
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 10*1024*1024), 10*1024*1024)
+	for line := 1; scanner.Scan(); line++ {
+		raw := bytes.TrimSpace(scanner.Bytes())
+		if len(raw) == 0 {
+			continue
+		}
+		var rec archiveRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return fmt.Errorf("line %d: %w", line, err)
+		}
+		if rec.RecordType != RecordTypeSource && rec.RecordType != RecordTypeGroup {
+			return fmt.Errorf("line %d: unknown record type %q", line, rec.RecordType)
+		}
+		if err := fn(rec.RecordType, raw); err != nil {
+			return fmt.Errorf("line %d: %w", line, err)
+		}
 	}
+	return scanner.Err()
+}
+
+// countArchiveSources counts the source records in a sources.json file.
+func countArchiveSources(path string) (int, error) {
+	n := 0
+	err := eachArchiveRecord(path, func(recordType string, _ []byte) error {
+		if recordType == RecordTypeSource {
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
+// importRecords writes the archive's source and group records into
+// generation of the base targetIndex, keeping every recorded field (origin,
+// freshness, verification, description) and scoping them to the target base.
+func importRecords(ctx context.Context, client *OpenSearchClient, sourcesPath, targetIndex, generation string) (int, error) {
 	kb, err := KnowledgeBaseNameFromIndex(targetIndex)
 	if err != nil {
 		return 0, err
 	}
-
-	count := 0
-	scanner := bufio.NewScanner(f)
-	// elasticdump NDJSON lines can be large due to nested JSON; expand buffer.
-	scanner.Buffer(make([]byte, 10*1024*1024), 10*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-
-		// elasticdump wraps each document as {"_index":...,"_source":{...}}.
-		var raw struct {
-			Source json.RawMessage `json:"_source"`
-		}
-		if err := json.Unmarshal(line, &raw); err != nil {
-			return count, fmt.Errorf("parsing source line: %w", err)
-		}
-		var kind struct {
-			RecordType string `json:"record_type"`
-		}
-		if err := json.Unmarshal(raw.Source, &kind); err != nil {
-			return count, fmt.Errorf("decoding source record: %w", err)
-		}
-
-		if kind.RecordType == RecordTypeGroup {
+	sources := 0
+	err = eachArchiveRecord(sourcesPath, func(recordType string, raw []byte) error {
+		if recordType == RecordTypeGroup {
 			var group RepoGroup
-			if err := json.Unmarshal(raw.Source, &group); err != nil {
-				return count, fmt.Errorf("decoding repository group: %w", err)
+			if err := json.Unmarshal(raw, &group); err != nil {
+				return fmt.Errorf("decoding repository group: %w", err)
 			}
 			group.KB, group.Generation, group.IndexName = kb, generation, targetIndex
-			if err := client.IndexRepoGroup(ctx, group); err != nil {
-				return count, fmt.Errorf("indexing repository group %q: %w", group.GroupID, err)
-			}
-			continue
+			return client.IndexRepoGroup(ctx, group)
 		}
-
 		var meta SourceMetadata
-		if err := json.Unmarshal(raw.Source, &meta); err != nil {
-			return count, fmt.Errorf("decoding source metadata: %w", err)
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return fmt.Errorf("decoding source record: %w", err)
 		}
 		meta.KB, meta.Generation, meta.IndexName = kb, generation, targetIndex
 		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
-			return count, fmt.Errorf("indexing source %q: %w", meta.SourceID, err)
+			return fmt.Errorf("writing source %q: %w", meta.SourceID, err)
 		}
-		count++
-	}
-	if err := scanner.Err(); err != nil {
-		return count, fmt.Errorf("reading sources file: %w", err)
-	}
-
-	return count, nil
-}
-
-// synthesizeSourcesFromIndex reconstructs SourceMetadata records by running a
-// terms aggregation on the source_id keyword field of the target index. This
-// is used as a fallback when sources.json is empty (e.g. archives exported
-// before the metadata index was populated). Each bucket becomes one source
-// record with ChunkCount equal to the number of chunks found in the index.
-func synthesizeSourcesFromIndex(ctx context.Context, client *OpenSearchClient, targetIndex string) (int, error) {
-	body, err := json.Marshal(map[string]any{
-		"size": 0,
-		"aggs": map[string]any{
-			"sources": map[string]any{
-				"terms": map[string]any{
-					"field": "source_id",
-					"size":  10000,
-				},
-			},
-		},
+		sources++
+		return nil
 	})
-	if err != nil {
-		return 0, fmt.Errorf("building aggregation query: %w", err)
-	}
-
-	path := fmt.Sprintf("/%s/_search", targetIndex)
-	req, err := client.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(body))
-	if err != nil {
-		return 0, fmt.Errorf("building aggregation request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.client.Client.Perform(req.WithContext(ctx))
-	if err != nil {
-		return 0, fmt.Errorf("running aggregation: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("aggregation returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var result struct {
-		Aggregations struct {
-			Sources struct {
-				Buckets []struct {
-					Key      string `json:"key"`
-					DocCount int    `json:"doc_count"`
-				} `json:"buckets"`
-			} `json:"sources"`
-		} `json:"aggregations"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return 0, fmt.Errorf("decoding aggregation response: %w", err)
-	}
-
-	generation, err := client.currentGeneration(ctx, targetIndex)
-	if err != nil {
-		return 0, err
-	}
-	kb, err := KnowledgeBaseNameFromIndex(targetIndex)
-	if err != nil {
-		return 0, err
-	}
-	ts := now()
-	for _, bucket := range result.Aggregations.Sources.Buckets {
-		meta := SourceMetadata{
-			KB:            kb,
-			Generation:    generation,
-			SourceID:      bucket.Key,
-			IndexName:     targetIndex,
-			ChunkCount:    bucket.DocCount,
-			Status:        StatusCompleted,
-			IngestedAt:    ts,
-			UpdatedAt:     ts,
-			LastCheckedAt: ts,
-			LastChangedAt: ts,
-		}
-		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
-			return 0, fmt.Errorf("indexing synthesized source %q: %w", bucket.Key, err)
-		}
-	}
-	return len(result.Aggregations.Sources.Buckets), nil
+	return sources, err
 }
 
-// ImportKnowledgeBase restores a knowledge base from an export directory or
-// a .tar.gz archive produced by ExportKnowledgeBase.
+// ImportKnowledgeBase restores a knowledge base from an export directory or a
+// .tar.gz archive produced by ExportKnowledgeBase. The archive is checked
+// before anything is written. A new base is built as its first generation; an
+// existing base is replaced only with opts.Force (or when it is empty), through
+// a rebuild: until the import completes the base keeps serving its previous
+// content, a failed import leaves it unchanged, and afterwards it holds
+// exactly the archive's sources and chunks. A read-only base is refused.
 func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName string, opts ImportOptions) error {
 	inputDir, cleanup, err := resolveInputDir(opts.InputDir)
 	if err != nil {
@@ -285,18 +282,9 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	}
 	defer cleanup()
 
-	// Read and validate the manifest.
-	manifestPath := filepath.Join(inputDir, "manifest.json")
-	manifestBytes, err := os.ReadFile(manifestPath)
+	manifest, err := readArchive(inputDir)
 	if err != nil {
-		return fmt.Errorf("reading manifest: %w", err)
-	}
-	var manifest ExportManifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return fmt.Errorf("parsing manifest: %w", err)
-	}
-	if manifest.Version != "1" {
-		return fmt.Errorf("unsupported manifest version %q", manifest.Version)
+		return err
 	}
 
 	// If no kb-name was provided, use the one recorded in the manifest.
@@ -307,98 +295,88 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		kbName = manifest.KBName
 		fmt.Printf("Using knowledge base name from manifest: %q\n", kbName)
 	}
-
-	// Verify all required files are present.
-	for _, name := range []string{"data.json", "mapping.json", "sources.json"} {
-		path := filepath.Join(inputDir, name)
-		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("required file %q not found in %s", name, opts.InputDir)
-		}
-	}
-
 	targetIndex := FullIndexName(kbName)
 
 	// A read-only base is replaced only by the feature that owns it.
 	if err := client.CheckWritable(ctx, targetIndex); err != nil {
 		return err
 	}
-
-	// Block import into a non-empty index unless --force is set.
-	count, err := client.CountDocuments(ctx, targetIndex)
-	if err == nil && count > 0 && !opts.Force {
-		return fmt.Errorf("index %q already contains %d documents; use --force to overwrite", targetIndex, count)
+	previous, err := client.currentGeneration(ctx, targetIndex)
+	switch {
+	case errors.Is(err, ErrKnowledgeBaseNotFound):
+		previous = ""
+	case err != nil:
+		return err // legacy base
+	}
+	if previous != "" && !opts.Force {
+		count, err := client.CountDocuments(ctx, targetIndex)
+		if err != nil {
+			return fmt.Errorf("counting the existing base: %w", err)
+		}
+		if count > 0 {
+			return fmt.Errorf("knowledge base '%s' already exists with %d chunks; use --force to replace it with the archive's content", kbName, count)
+		}
 	}
 
-	// Ensure required infrastructure exists.
 	if err := client.getOrCreateIndexTemplate(ctx); err != nil {
 		return fmt.Errorf("setting up index template: %w", err)
 	}
 	if err := client.CreateSourcesIndex(ctx); err != nil {
 		return fmt.Errorf("setting up sources index: %w", err)
 	}
-	if err := client.getOrCreateIndex(ctx, targetIndex); err != nil {
-		return fmt.Errorf("setting up target index: %w", err)
-	}
-
 	bin, nodeDir, err := findElasticdump()
 	if err != nil {
 		return fmt.Errorf("elasticdump not found: %w", err)
 	}
 
-	outputURL := client.AuthenticatedURL("/" + targetIndex)
-
-	// Import mapping (best-effort; template already provides it).
-	mappingPath := filepath.Join(inputDir, "mapping.json")
-	fmt.Println("Importing mapping...")
-	_ = runElasticdump(ctx, bin, nodeDir, []string{
-		"--input=" + mappingPath,
-		"--output=" + outputURL,
-		"--type=mapping",
-		"--tlsVerification=false",
-	}, os.Stdout, os.Stderr)
-
-	// Import data. --noRefresh speeds up bulk import and pre-computed embeddings
-	// are preserved as-is, so the ingest pipeline must not be applied.
-	dataPath := filepath.Join(inputDir, "data.json")
-	fmt.Println("Importing document data...")
-	if err := runElasticdump(ctx, bin, nodeDir, []string{
-		"--input=" + dataPath,
-		"--output=" + outputURL,
-		"--type=data",
-		"--limit=100",
-		"--tlsVerification=false",
-		"--noRefresh",
-	}, os.Stdout, os.Stderr); err != nil {
-		return fmt.Errorf("importing data: %w", err)
-	}
-
-	// Import sources via Go (handles index_name rewrite for rename).
-	sourcesPath := filepath.Join(inputDir, "sources.json")
-	fmt.Println("Importing source metadata...")
-	sourcesImported, err := importSources(ctx, client, sourcesPath, targetIndex)
-	if err != nil {
-		return fmt.Errorf("importing sources: %w", err)
-	}
-
-	// When sources.json is empty (e.g. older exports), synthesize metadata from
-	// the chunk index so the sources index is always populated after import.
-	if sourcesImported == 0 {
-		fmt.Println("No source metadata in archive; synthesizing from imported chunks...")
-		sourcesImported, err = synthesizeSourcesFromIndex(ctx, client, targetIndex)
-		if err != nil {
-			fmt.Printf("  warning: could not synthesize source metadata: %v\n", err)
+	sourcesImported := 0
+	load := func(ctx context.Context, generation string) error {
+		// Embeddings are kept as exported: the generation has no ingest pipeline.
+		fmt.Println("Importing document data...")
+		if err := runElasticdump(ctx, bin, nodeDir, []string{
+			"--input=" + filepath.Join(inputDir, "data.json"),
+			"--output=" + client.AuthenticatedURL("/"+generation),
+			"--type=data",
+			"--limit=100",
+			"--tlsVerification=false",
+			"--noRefresh",
+		}, os.Stdout, os.Stderr); err != nil {
+			return fmt.Errorf("importing data: %w", err)
 		}
+		fmt.Println("Importing source metadata...")
+		n, err := importRecords(ctx, client, filepath.Join(inputDir, "sources.json"), targetIndex, generation)
+		if err != nil {
+			return fmt.Errorf("importing sources: %w", err)
+		}
+		sourcesImported = n
+		if label := manifest.Settings.DefaultLabel; label != "" {
+			if err := client.updateMeta(ctx, generation, map[string]any{metaDefaultLabel: label}); err != nil {
+				return fmt.Errorf("applying the default label: %w", err)
+			}
+		}
+		return nil
 	}
 
-	// Report the actual chunk count from OpenSearch rather than the (possibly
-	// stale) value recorded in the manifest at export time.
-	chunkCount, countErr := client.CountDocuments(ctx, targetIndex)
-	if countErr != nil {
-		chunkCount = manifest.ChunkCount
+	res, err := client.Rebuild(ctx, targetIndex, RebuildOptions{
+		Load:            load,
+		ExpectedChunks:  &manifest.ChunkCount,
+		ExpectedSources: &manifest.SourceCount,
+	})
+	if err != nil {
+		if previous != "" {
+			return fmt.Errorf("import failed; knowledge base '%s' still serves its previous content: %w", kbName, err)
+		}
+		return fmt.Errorf("import failed: %w", err)
 	}
 
 	fmt.Printf("\nImport complete.\n")
+	if res.Previous != "" {
+		fmt.Printf("  Replaced the previous content of '%s'.\n", kbName)
+	}
 	fmt.Printf("  Sources imported: %d\n", sourcesImported)
-	fmt.Printf("  Chunks imported:  %d\n", chunkCount)
+	fmt.Printf("  Chunks imported:  %d\n", manifest.ChunkCount)
+	if res.CleanupErr != nil {
+		fmt.Printf("  warning: %v (run 'knowledge init' to remove it)\n", res.CleanupErr)
+	}
 	return nil
 }

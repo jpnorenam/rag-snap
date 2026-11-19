@@ -6,6 +6,10 @@
 //	OPENSEARCH_URL=https://127.0.0.1:9200 OPENSEARCH_USERNAME=admin OPENSEARCH_PASSWORD=... \
 //	  go test -tags integration ./cmd/cli/basic/knowledge/ -run Integration -v
 //
+// Optional: TIKA_URL (default http://127.0.0.1:9998), EMBEDDING_MODEL_ID (enables
+// the search check after import), SNAP (finds the bundled elasticdump; an
+// installed rag-cli snap is used otherwise).
+//
 // They create and delete their own bases named "itest-*", and install the
 // current index template, exactly as `knowledge init` does.
 package knowledge
@@ -13,10 +17,12 @@ package knowledge
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -742,4 +748,183 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// requireElasticdump points findElasticdump at an installed snap's bundled
+// copy (as the snap itself does), or skips.
+func requireElasticdump(t *testing.T) {
+	t.Helper()
+	// SNAP may name another snap (an editor installed as a snap).
+	if _, _, err := findElasticdump(); err != nil {
+		if _, err := os.Stat("/snap/rag-cli/current/usr/bin/elasticdump"); err == nil {
+			t.Setenv("SNAP", "/snap/rag-cli/current")
+		}
+	}
+	if _, _, err := findElasticdump(); err != nil {
+		t.Skip("elasticdump not available")
+	}
+}
+
+func TestIntegrationExportImport(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	requireElasticdump(t)
+	ctx := context.Background()
+	swapGrace = 200 * time.Millisecond
+	t.Cleanup(func() { swapGrace = 5 * time.Second })
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stamp := time.Now().UnixNano()
+	srcKB, dstKB := fmt.Sprintf("itest-ex-%d", stamp), fmt.Sprintf("itest-im-%d", stamp)
+	src, dst := FullIndexName(srcKB), FullIndexName(dstKB)
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, src)
+		_, _ = c.DeleteKnowledgeBase(ctx, dst)
+	})
+	if err := c.getOrCreateIndex(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetDefaultLabel(ctx, src, LabelUpstream); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ingest := func(base, id, content string) {
+		t.Helper()
+		path := filepath.Join(dir, id+".md")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: path, SourceID: id, TargetIndex: base}); err != nil {
+			t.Fatalf("ingest %s: %v", id, err)
+		}
+	}
+	ingest(src, "pricing", "# Pricing\n\nThe enterprise plan costs 40 euros per seat.")
+	ingest(src, "install", "# Install\n\nRun snap install rag-cli.")
+	refreshSources(t, c)
+	rawRequest(t, c, http.MethodPost, "/"+src+"/_refresh", "")
+	before, err := c.GetSourceMetadata(ctx, src, "pricing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcChunks, _ := c.CountDocuments(ctx, src)
+
+	// Export: manifest v2, no mapping.json, records without base/generation.
+	exportDir := filepath.Join(t.TempDir(), srcKB+"-export")
+	if err := ExportKnowledgeBase(ctx, c, srcKB, ExportOptions{OutputDir: exportDir, Compress: true}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	archive := exportDir + ".tar.gz"
+	unpacked, cleanup, err := resolveInputDir(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	m, err := readArchive(unpacked)
+	if err != nil {
+		t.Fatalf("exported archive does not validate: %v", err)
+	}
+	if m.Version != "2" || *m.EmbeddingModel != LocalEmbeddingModel() || m.Settings.DefaultLabel != LabelUpstream ||
+		m.SourceCount != 2 || m.ChunkCount != srcChunks || m.KBName != srcKB {
+		t.Errorf("manifest = %+v (model %v), want v2, 2 sources, %d chunks, label upstream", m, m.EmbeddingModel, srcChunks)
+	}
+	if _, err := os.Stat(filepath.Join(unpacked, "mapping.json")); !os.IsNotExist(err) {
+		t.Error("mapping.json is still written")
+	}
+	records, _ := os.ReadFile(filepath.Join(unpacked, "sources.json"))
+	for _, field := range []string{`"kb"`, `"generation"`, `"index_name"`} {
+		if strings.Contains(string(records), field) {
+			t.Errorf("sources.json still carries %s", field)
+		}
+	}
+
+	// Import under another name: label, sources, chunks and freshness travel.
+	if err := ImportKnowledgeBase(ctx, c, dstKB, ImportOptions{InputDir: archive}); err != nil {
+		t.Fatalf("import into a new base: %v", err)
+	}
+	if label, stored, _ := c.GetDefaultLabel(ctx, dst); label != LabelUpstream || !stored {
+		t.Errorf("imported label = %q (stored %v), want upstream", label, stored)
+	}
+	_, chunks, sources := baseState(t, c, dst)
+	if chunks != srcChunks || strings.Join(sources, ",") != "install,pricing" {
+		t.Errorf("imported base: %d chunks, sources %v; want %d, [install pricing]", chunks, sources, srcChunks)
+	}
+	after, err := c.GetSourceMetadata(ctx, dst, "pricing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.LastChangedAt != before.LastChangedAt || after.IngestedAt != before.IngestedAt || after.Origin != before.Origin {
+		t.Errorf("freshness/origin changed on import: %+v vs %+v", after, before)
+	}
+	if after.KB != dstKB {
+		t.Errorf("imported record kb = %q, want %q", after.KB, dstKB)
+	}
+	// The imported embeddings are searchable as exported.
+	if model := os.Getenv("EMBEDDING_MODEL_ID"); model == "" {
+		t.Log("EMBEDDING_MODEL_ID not set; skipping the search check")
+	} else {
+		hits, err := c.search(ctx, []string{dst}, "enterprise plan price", "enterprise plan price", model, 3)
+		if err != nil || len(hits) == 0 || hits[0].SourceID != "pricing" || hits[0].Index != dst {
+			t.Errorf("search over the imported base: %v, %d hits, top %+v", err, len(hits), hits)
+		}
+	}
+
+	// Without force, an existing base with content is refused.
+	if err := ImportKnowledgeBase(ctx, c, dstKB, ImportOptions{InputDir: archive}); err == nil || !strings.Contains(err.Error(), "use --force") {
+		t.Errorf("import into an existing base without force: %v", err)
+	}
+
+	// A forced import replaces the base: a source the archive lacks is gone.
+	ingest(dst, "extra", "# Extra\n\nOnly in the destination.")
+	gen1, _, sources := baseState(t, c, dst)
+	if strings.Join(sources, ",") != "extra,install,pricing" {
+		t.Fatalf("before forced import: sources %v", sources)
+	}
+	if err := ImportKnowledgeBase(ctx, c, dstKB, ImportOptions{InputDir: archive, Force: true}); err != nil {
+		t.Fatalf("forced import: %v", err)
+	}
+	gen2, chunks, sources := baseState(t, c, dst)
+	if gen2 == gen1 || chunks != srcChunks || strings.Join(sources, ",") != "install,pricing" {
+		t.Errorf("after forced import: gen %s (was %s), %d chunks, sources %v", gen2, gen1, chunks, sources)
+	}
+
+	// A forced import that fails partway (a chunk OpenSearch rejects) leaves
+	// the base serving its previous content.
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"data.json", "sources.json"} {
+		b, _ := os.ReadFile(filepath.Join(unpacked, name))
+		if name == "data.json" {
+			b = append(b, []byte(`{"_index":"x","_id":"bad","_source":{"content":"bad","embedding":"not a vector"}}`+"\n")...)
+		}
+		if err := os.WriteFile(filepath.Join(broken, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bm := m
+	bm.ChunkCount++
+	mb, _ := json.Marshal(bm)
+	if err := os.WriteFile(filepath.Join(broken, "manifest.json"), mb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = ImportKnowledgeBase(ctx, c, dstKB, ImportOptions{InputDir: broken, Force: true})
+	if err == nil || !strings.Contains(err.Error(), "still serves its previous content") {
+		t.Fatalf("broken import: err = %v", err)
+	}
+	gen3, chunks, sources := baseState(t, c, dst)
+	if gen3 != gen2 || chunks != srcChunks || strings.Join(sources, ",") != "install,pricing" {
+		t.Errorf("after a failed import: gen %s (was %s), %d chunks, sources %v", gen3, gen2, chunks, sources)
+	}
+	gens, _ := c.listGenerations(ctx)
+	for _, g := range gens {
+		if strings.HasPrefix(g, generationPrefix+dstKB+"-") && g != gen3 {
+			t.Errorf("failed import left generation %s behind", g)
+		}
+	}
 }

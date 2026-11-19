@@ -2,9 +2,12 @@ package knowledge
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,14 +16,38 @@ import (
 	"time"
 )
 
+// ArchiveVersion is the manifest version this release writes and accepts.
+const ArchiveVersion = "2"
+
 // ExportManifest describes the contents of an exported knowledge base.
 type ExportManifest struct {
-	Version     string `json:"version"`
-	KBName      string `json:"kb_name"`
-	IndexName   string `json:"index_name"`
-	ExportedAt  string `json:"exported_at"`
-	SourceCount int    `json:"source_count"`
-	ChunkCount  int    `json:"chunk_count"`
+	Version        string          `json:"version"`
+	KBName         string          `json:"kb_name"`
+	IndexName      string          `json:"index_name,omitempty"`
+	ExportedAt     string          `json:"exported_at"`
+	SourceCount    int             `json:"source_count"`
+	ChunkCount     int             `json:"chunk_count"`
+	EmbeddingModel *ArchiveModel   `json:"embedding_model,omitempty"`
+	Settings       ArchiveSettings `json:"settings"`
+}
+
+// ArchiveModel identifies the embedding model that produced an archive's
+// vectors. Vectors from different models are not comparable.
+type ArchiveModel struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+func (m ArchiveModel) String() string { return m.Name + " " + m.Version }
+
+// LocalEmbeddingModel is the embedding model this release deploys.
+func LocalEmbeddingModel() ArchiveModel {
+	return ArchiveModel{Name: DefaultSentenceTransformerName, Version: defaultSentenceTransformerVersion}
+}
+
+// ArchiveSettings are the base settings that travel with an archive.
+type ArchiveSettings struct {
+	DefaultLabel string `json:"default_label,omitempty"`
 }
 
 // ExportOptions configures a knowledge base export.
@@ -66,7 +93,12 @@ func runElasticdump(ctx context.Context, bin, nodeDir string, args []string, std
 	return cmd.Run()
 }
 
-// ExportKnowledgeBase exports a knowledge base index and its source metadata to a directory.
+// ExportKnowledgeBase exports a knowledge base to a directory (or a .tar.gz
+// archive): data.json (chunks with their embeddings), sources.json (source and
+// repository-group records, without the base and generation they came from)
+// and manifest.json (version 2: counts, embedding model, settings). Everything
+// is read from the generation the base serves when the export starts, so a
+// rebuild finishing meanwhile cannot mix two generations into one archive.
 func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName string, opts ExportOptions) error {
 	indexName := FullIndexName(kbName)
 
@@ -75,101 +107,68 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		outputDir = fmt.Sprintf("./%s-export", kbName)
 	}
 
-	// Fail early if index does not exist.
-	exists, err := client.IndexExists(ctx, indexName)
+	generation, err := client.currentGeneration(ctx, indexName)
 	if err != nil {
-		return fmt.Errorf("checking index: %w", err)
+		if errors.Is(err, ErrKnowledgeBaseNotFound) {
+			return fmt.Errorf("knowledge base '%s' not found — run 'knowledge create %s' first", kbName, kbName)
+		}
+		return err
 	}
-	if !exists {
-		return fmt.Errorf("index %q not found — run 'knowledge create %s' first", indexName, kbName)
-	}
-
-	// Gather source metadata to compute totals for the manifest.
-	sources, err := client.ListSourceMetadata(ctx, indexName)
+	label, _, err := client.GetDefaultLabel(ctx, indexName)
 	if err != nil {
-		return fmt.Errorf("listing sources: %w", err)
-	}
-	chunkCount := 0
-	for _, s := range sources {
-		chunkCount += s.ChunkCount
+		return fmt.Errorf("reading the default label: %w", err)
 	}
 
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("creating output directory: %w", err)
 	}
+	// A previous v1 export into the same directory would leave a stale
+	// mapping.json behind.
+	_ = os.Remove(filepath.Join(outputDir, "mapping.json"))
+	// The manifest is written last; a missing manifest marks an incomplete export.
+	manifestPath := filepath.Join(outputDir, "manifest.json")
+	_ = os.Remove(manifestPath)
 
 	bin, nodeDir, err := findElasticdump()
 	if err != nil {
 		return fmt.Errorf("elasticdump not found: %w", err)
 	}
 
-	inputURL := client.AuthenticatedURL("/" + indexName)
-
-	// Export document data.
 	dataPath := filepath.Join(outputDir, "data.json")
 	fmt.Printf("Exporting document data to %s...\n", dataPath)
 	if err := runElasticdump(ctx, bin, nodeDir, []string{
-		"--input=" + inputURL,
+		"--input=" + client.AuthenticatedURL("/"+generation),
 		"--output=" + dataPath,
 		"--type=data",
 		"--limit=100",
 		"--tlsVerification=false",
+		"--overwrite",
 	}, os.Stdout, os.Stderr); err != nil {
 		return fmt.Errorf("exporting data: %w", err)
 	}
-
-	// Export index mapping.
-	mappingPath := filepath.Join(outputDir, "mapping.json")
-	fmt.Printf("Exporting mapping to %s...\n", mappingPath)
-	if err := runElasticdump(ctx, bin, nodeDir, []string{
-		"--input=" + inputURL,
-		"--output=" + mappingPath,
-		"--type=mapping",
-		"--tlsVerification=false",
-	}, os.Stdout, os.Stderr); err != nil {
-		return fmt.Errorf("exporting mapping: %w", err)
-	}
-
-	// Ensure sources metadata index exists before elasticdump tries to read it.
-	if err := client.CreateSourcesIndex(ctx); err != nil {
-		return fmt.Errorf("ensuring sources metadata index: %w", err)
-	}
-
-	// Export the source and repository-group records of the generation this
-	// base serves.
-	generation, err := client.currentGeneration(ctx, indexName)
+	chunkCount, err := countLines(dataPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("counting exported chunks: %w", err)
 	}
+
 	sourcesPath := filepath.Join(outputDir, "sources.json")
 	fmt.Printf("Exporting source metadata to %s...\n", sourcesPath)
-	metaInputURL := client.AuthenticatedURL("/" + sourcesIndexName)
-	searchBodyBytes, err := json.Marshal(map[string]any{"query": termFilter("generation", generation)})
+	sourceCount, err := client.exportRecords(ctx, generation, sourcesPath)
 	if err != nil {
-		return fmt.Errorf("building source metadata query: %w", err)
-	}
-	searchBody := string(searchBodyBytes)
-	if err := runElasticdump(ctx, bin, nodeDir, []string{
-		"--input=" + metaInputURL,
-		"--output=" + sourcesPath,
-		"--type=data",
-		"--limit=100",
-		"--tlsVerification=false",
-		"--searchBody=" + searchBody,
-	}, os.Stdout, os.Stderr); err != nil {
 		return fmt.Errorf("exporting source metadata: %w", err)
 	}
 
-	// Write manifest last — a missing manifest signals an incomplete export.
+	model := LocalEmbeddingModel()
 	manifest := ExportManifest{
-		Version:     "1",
-		KBName:      kbName,
-		IndexName:   indexName,
-		ExportedAt:  time.Now().UTC().Format(DateFormat),
-		SourceCount: len(sources),
-		ChunkCount:  chunkCount,
+		Version:        ArchiveVersion,
+		KBName:         kbName,
+		IndexName:      indexName,
+		ExportedAt:     time.Now().UTC().Format(DateFormat),
+		SourceCount:    sourceCount,
+		ChunkCount:     chunkCount,
+		EmbeddingModel: &model,
+		Settings:       ArchiveSettings{DefaultLabel: label},
 	}
-	manifestPath := filepath.Join(outputDir, "manifest.json")
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
@@ -178,6 +177,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		return fmt.Errorf("writing manifest: %w", err)
 	}
 
+	location := outputDir
 	if opts.Compress {
 		tarPath := outputDir + ".tar.gz"
 		fmt.Printf("Compressing to %s...\n", tarPath)
@@ -187,18 +187,94 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		if err := os.RemoveAll(outputDir); err != nil {
 			return fmt.Errorf("removing temporary export directory: %w", err)
 		}
-		fmt.Printf("\nExport complete.\n")
-		fmt.Printf("  Sources:  %d\n", len(sources))
-		fmt.Printf("  Chunks:   %d\n", chunkCount)
-		fmt.Printf("  Location: %s\n", tarPath)
-		return nil
+		location = tarPath
 	}
 
 	fmt.Printf("\nExport complete.\n")
-	fmt.Printf("  Sources:  %d\n", len(sources))
+	fmt.Printf("  Sources:  %d\n", sourceCount)
 	fmt.Printf("  Chunks:   %d\n", chunkCount)
-	fmt.Printf("  Location: %s\n", outputDir)
+	fmt.Printf("  Location: %s\n", location)
 	return nil
+}
+
+// archiveRecordScope lists the record fields that tie a record to the base
+// and generation it was exported from; they are rewritten on import.
+var archiveRecordScope = []string{"kb", "generation", "index_name"}
+
+// exportRecords writes the generation's source and repository-group records
+// to path, one JSON object per line, without their base and generation. It
+// returns the number of source records written.
+func (c *OpenSearchClient) exportRecords(ctx context.Context, generation, path string) (int, error) {
+	if err := c.refresh(ctx, sourcesIndexName); err != nil {
+		return 0, err
+	}
+	docs, err := c.searchRecords(ctx, []map[string]any{
+		termsFilter("record_type", []string{RecordTypeSource, RecordTypeGroup}),
+		termFilter("generation", generation),
+	})
+	if err != nil {
+		return 0, err
+	}
+	if len(docs) >= maxRecords {
+		return 0, fmt.Errorf("the base has more than %d source records; export supports at most %d", maxRecords-1, maxRecords-1)
+	}
+
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	w := bufio.NewWriter(f)
+	sources := 0
+	for _, raw := range docs {
+		line, recordType, err := stripRecordScope(raw)
+		if err != nil {
+			return 0, err
+		}
+		if recordType == RecordTypeSource {
+			sources++
+		}
+		if _, err := w.Write(append(line, '\n')); err != nil {
+			return 0, err
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return 0, err
+	}
+	return sources, f.Close()
+}
+
+// stripRecordScope removes the base/generation fields from a record and
+// returns it with its record type.
+func stripRecordScope(raw json.RawMessage) ([]byte, string, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, "", fmt.Errorf("decoding record: %w", err)
+	}
+	for _, k := range archiveRecordScope {
+		delete(doc, k)
+	}
+	recordType, _ := doc["record_type"].(string)
+	line, err := json.Marshal(doc)
+	return line, recordType, err
+}
+
+// countLines counts the non-empty lines of an NDJSON file.
+func countLines(path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	n := 0
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 10*1024*1024), 10*1024*1024)
+	for scanner.Scan() {
+		if len(bytes.TrimSpace(scanner.Bytes())) > 0 {
+			n++
+		}
+	}
+	return n, scanner.Err()
 }
 
 // compressDir creates a gzip-compressed tar archive of srcDir at destPath.

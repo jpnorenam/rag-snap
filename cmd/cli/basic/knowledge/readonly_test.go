@@ -78,22 +78,10 @@ func newFakeClient(t *testing.T, f *fakeOpenSearch) *OpenSearchClient {
 	return c
 }
 
-// writeImportArchive writes a minimal v1 export directory for roBase.
+// writeImportArchive writes a minimal valid v2 export directory for roBase.
 func writeImportArchive(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	files := map[string]string{
-		"manifest.json": `{"version":"1","kb_name":"` + roBase + `"}`,
-		"data.json":     "",
-		"mapping.json":  "{}",
-		"sources.json":  "",
-	}
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
+	return writeArchive(t, validManifest(), `{"content":"c","source_id":"s"}`+"\n", `{"record_type":"source","source_id":"s"}`+"\n")
 }
 
 func TestReadOnlyBaseRefusesEveryChange(t *testing.T) {

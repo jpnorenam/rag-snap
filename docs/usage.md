@@ -758,8 +758,8 @@ rag-cli.rag knowledge ingest docs snap-docs --file ~/Downloads/snapcraft-docs-v2
 
 ### `knowledge export`
 
-Back up a knowledge base — all document chunks (with their pre-computed embeddings), the index
-mapping, and source metadata — to a local directory or a compressed `.tar.gz` archive.
+Back up a knowledge base — all document chunks (with their pre-computed embeddings), its source
+records and its settings — to a local directory or a compressed `.tar.gz` archive.
 The export uses [elasticdump](https://github.com/ElasticTools/elasticdump) bundled in the snap and
 preserves the embeddings so that an import requires no re-embedding.
 
@@ -772,23 +772,42 @@ rag-cli.rag knowledge export <knowledge_base_name> [--output <path>] [--compress
 | `--output` | `-o` | `./<name>-export` | Output directory (or archive base name when used with `--compress`) |
 | `--compress` | `-c` | `false` | Produce a `.tar.gz` archive and remove the intermediate directory |
 
-The output directory (or archive) contains four files:
+The output directory (or archive) contains three files (archive format version 2):
 
 | File | Contents |
 |---|---|
 | `data.json` | All document chunks with embeddings (NDJSON, elasticdump format) |
-| `mapping.json` | Index mapping (NDJSON, elasticdump format) |
-| `sources.json` | Source metadata records (NDJSON, elasticdump format) |
-| `manifest.json` | Export summary: knowledge base name, index name, timestamp, source count, chunk count |
+| `sources.json` | Source records and repository groups, one JSON object per line: origin, freshness, verification and description fields, without the name of the base they came from |
+| `manifest.json` | Format version, knowledge base name, export time, source and chunk counts, the embedding model that produced the vectors, and the base's settings |
 
-A missing `manifest.json` indicates an incomplete export. `knowledge import` will reject it.
+```json
+{
+  "version": "2",
+  "kb_name": "project-docs",
+  "index_name": "rag-snap-context-project-docs",
+  "exported_at": "2026-11-18 10:00:00",
+  "source_count": 3,
+  "chunk_count": 228,
+  "embedding_model": {
+    "name": "huggingface/sentence-transformers/msmarco-distilbert-base-tas-b",
+    "version": "1.0.2"
+  },
+  "settings": {
+    "default_label": "canonical"
+  }
+}
+```
+
+The manifest is written last: a missing `manifest.json` marks an incomplete export, and
+`knowledge import` rejects it. The export reads one consistent snapshot of the base, even if the
+base is being replaced at the same time. Archives from releases before v1 (format version 1,
+with a `mapping.json`) cannot be imported; see [Archive checks](#archive-checks).
 
 **Example — export to a directory**
 
 ```bash
 $ rag-cli.rag knowledge export project-docs
 Exporting document data to ./project-docs-export/data.json...
-Exporting mapping to ./project-docs-export/mapping.json...
 Exporting source metadata to ./project-docs-export/sources.json...
 
 Export complete.
@@ -802,7 +821,6 @@ Export complete.
 ```bash
 $ rag-cli.rag knowledge export project-docs --compress
 Exporting document data to ./project-docs-export/data.json...
-Exporting mapping to ./project-docs-export/mapping.json...
 Exporting source metadata to ./project-docs-export/sources.json...
 Compressing to ./project-docs-export.tar.gz...
 
@@ -825,8 +843,23 @@ rag-cli.rag knowledge export project-docs --output /mnt/backups/project-docs --c
 
 Restore a knowledge base from an export produced by `knowledge export`. Pre-computed embeddings
 are imported as-is — no re-embedding step is needed and no ML models need to be running during
-import. Importing into an existing [read-only base](#read-only-bases) is refused, with or without
-`--force`.
+import. The archive's default label is applied to the base.
+
+**Import replaces, it does not merge.** After an import the base holds exactly the archive's
+sources and chunks:
+
+- **New base** — it is created with the archive's content.
+- **Existing base with content** — refused unless you pass `--force`. With `--force`, the archive
+  is loaded next to the current content and the base switches to it in one step once it is
+  complete. Sources the base has but the archive lacks are gone afterwards. Until the switch,
+  searches and chat keep using the previous content; if the import fails or is interrupted, the
+  base is left exactly as it was.
+- **Existing empty base** (for example one just made with `knowledge create`) — filled without
+  `--force`.
+- **[Read-only base](#read-only-bases)** — refused, with or without `--force`.
+
+Only one import (or other rebuild) of a base runs at a time; a second one is refused with a
+message naming the process that holds the base and since when.
 
 Two source types are supported:
 
@@ -846,7 +879,7 @@ rag-cli.rag knowledge import [knowledge_base_name] (--input <path> | --url <gdri
 | `--input` | `-i` | one of two | Path to the export directory or `.tar.gz` archive |
 | `--url` | `-u` | one of two | Google Drive folder or file URL to import from |
 | `--all` | | No | Import all archives from a Drive folder without interactive selection |
-| `--force` | | No | Overwrite even if the target index already contains documents |
+| `--force` | | No | Replace an existing knowledge base's content with the archive's |
 
 `--input` and `--url` are mutually exclusive.
 
@@ -865,7 +898,6 @@ The local input format is detected automatically:
 $ rag-cli.rag knowledge import --input ./project-docs-export.tar.gz
 Extracting ./project-docs-export.tar.gz...
 Using knowledge base name from manifest: "project-docs"
-Importing mapping...
 Importing document data...
 Importing source metadata...
 
@@ -880,11 +912,43 @@ Import complete.
 rag-cli.rag knowledge import project-docs-staging --input ./project-docs-export.tar.gz
 ```
 
-**Example — overwrite an existing index**
+**Example — replace an existing base**
 
 ```bash
-rag-cli.rag knowledge import project-docs --input ./project-docs-export --force
+$ rag-cli.rag knowledge import project-docs --input ./project-docs-export --force
+Importing document data...
+Importing source metadata...
+
+Import complete.
+  Replaced the previous content of 'project-docs'.
+  Sources imported: 3
+  Chunks imported:  228
 ```
+
+Without `--force` the same command stops before changing anything:
+
+```
+Error: knowledge base 'project-docs' already exists with 240 chunks; use --force to replace it with the archive's content
+```
+
+<a id="archive-checks"></a>
+#### Archive checks
+
+Before anything is written, import checks the archive and refuses it if any of the following is
+true. Each error starts with `incompatible archive:`.
+
+| Problem | Error (abridged) |
+|---|---|
+| Format version 1 (from a release before v1) or no version | `the archive has manifest version 1, and this release imports only version 2 archives; re-export the knowledge base with the current release of rag-cli` |
+| The archive was built with a different embedding model (name or version) | `the archive was built with embedding model <archive model>, but this engine uses <local model>; its vectors cannot be searched here — re-export it from an engine using <local model>` |
+| The manifest does not record its embedding model | `the archive does not record its embedding model (this engine uses <local model>); re-export …` |
+| `data.json` or `sources.json` holds a different number of chunks or sources than the manifest records | `data.json holds 0 chunks but the manifest records 228; the archive is incomplete` |
+| `manifest.json` is missing | `no manifest.json (an incomplete or interrupted export)` |
+
+Vectors from different embedding models are not comparable, so an archive from another model
+would import without error but return meaningless search results; the check prevents that. The
+fix in every case is to export the base again with the current release, from a machine whose
+engine uses the same model.
 
 ---
 
@@ -918,7 +982,6 @@ Listing archives in Google Drive folder...
 
 [1/2] Downloading project-docs-export.tar.gz...
   Importing as knowledge base "project-docs"...
-  Importing mapping...
   Importing document data...
   Importing source metadata...
 
@@ -963,6 +1026,11 @@ rag-cli.rag knowledge import project-docs-staging \
 > viewer access to the Drive resource. The OAuth token is cached at
 > `~/.config/rag-cli/gdrive-token.json` (or `$SNAP_USER_DATA/gdrive-token.json` when running as a
 > snap). Delete this file to force re-authentication.
+
+> **Same rules as a local import:** each Drive archive goes through the same checks and
+> replace semantics — `--force` to replace an existing base, refused for a read-only base or an
+> incompatible archive. With several archives, one that is refused is reported and the others
+> continue.
 
 > **Note on KB naming:** When importing from a folder, the knowledge base name is derived from the
 > archive filename by stripping `.tar.gz` and a trailing `-export` suffix

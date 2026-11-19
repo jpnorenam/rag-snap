@@ -40,11 +40,12 @@
 
 ## 6. Archive format v2 and import
 
-- [ ] 6.1 Write manifest version 2 with `embedding_model` and `settings.default_label`, write `sources.json` with source and group records without `kb`/`generation`, and stop writing `mapping.json`; verify by exporting a base and inspecting the archive
-- [ ] 6.2 Validate the manifest before any write (version must be `2`, embedding model must match) with errors naming both models or telling the user to re-export; unit-test each refusal
-- [ ] 6.3 Route import through generations: new base → first generation then alias; existing base with force → rebuild-and-swap; apply `settings.default_label`; verify a forced import of an archive missing a source removes that source from the base
+- [x] 6.1 Write manifest version 2 with `embedding_model` and `settings.default_label`, write `sources.json` with source and group records without `kb`/`generation`, and stop writing `mapping.json`; verify by exporting a base and inspecting the archive
+- [x] 6.2 Validate the manifest before any write (version must be `2`, embedding model must match) with errors naming both models or telling the user to re-export; unit-test each refusal
+- [x] 6.3 Route import through generations: new base → first generation then alias; existing base with force → rebuild-and-swap; apply `settings.default_label`; verify a forced import of an archive missing a source removes that source from the base
 - [ ] 6.4 Verify Google Drive import (`knowledge import` with a Drive URL and `POST /1.0/knowledge/gdrive/import`) uses the same path and refusals
-- [ ] 6.5 Update `docs/usage.md` (export/import: replace semantics, manifest v2, refusals) and verify the documented commands run as written
+  - Code path confirmed: both Drive paths call `ImportKnowledgeBase` (checks, replace semantics, read-only refusal); the API also refuses a read-only target before starting the operation. Still to do: a live run with a Drive archive, as part of 10.2.
+- [x] 6.5 Update `docs/usage.md` (export/import: replace semantics, manifest v2, refusals) and verify the documented commands run as written
 
 ## 7. Legacy (v0) bases
 

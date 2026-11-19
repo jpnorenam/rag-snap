@@ -1,3 +1,5 @@
+// Package knowledge manages the OpenSearch-backed knowledge bases: their
+// generations and aliases, source records, ingest, search, export and import.
 package knowledge
 
 import (
