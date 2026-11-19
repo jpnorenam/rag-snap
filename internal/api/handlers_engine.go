@@ -195,6 +195,10 @@ type exportRequest struct {
 // Export a knowledge base.
 //
 // Exports a base as an async operation, reusing the elasticdump-based exporter.
+// The archive is format version 2: data.json (chunks with embeddings),
+// sources.json (source and repository-group records) and manifest.json (counts,
+// embedding model, settings). A read-only base can be exported; a legacy
+// (pre-v1) base fails the operation.
 //
 //	Responses:
 //	  202: asyncResponse
@@ -309,10 +313,22 @@ type importRequest struct {
 // endpoint handles local uploads; Google Drive import has its own endpoints under
 // /1.0/knowledge/gdrive (see handlers_gdrive.go).
 //
+// Import replaces, it does not merge. A new base is created with the archive's
+// content. An existing base with content is refused unless "force" is set; with
+// force it is switched to the archive's content in one step once it is loaded,
+// so afterwards it holds exactly the archive's sources, and until then (or if
+// the import fails) it keeps serving its previous content. Before anything is
+// written, the operation fails when the archive is not format version 2, was
+// built with a different embedding model (the error names both), or holds
+// different counts than its manifest records. A read-only target fails with 409
+// before the operation starts when the name is given; a legacy target fails
+// the operation.
+//
 //	Responses:
 //	  202: asyncResponse
 //	  400: errorResponse
 //	  403: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 	var (

@@ -48,6 +48,10 @@ type ingestRequest struct {
 // Ingests one or more sources as an async operation. Accepts either a multipart
 // file upload or a JSON body describing a URL or a batch of URLs.
 //
+// Fails with 409, before any operation starts, when the base is read-only or
+// legacy (pre-v1), or when a single file or URL source already exists in the
+// base and "force" is not set (with force it is replaced).
+//
 //	Consumes:
 //	- application/json
 //	- multipart/form-data
@@ -57,6 +61,7 @@ type ingestRequest struct {
 //	  400: errorResponse
 //	  403: errorResponse
 //	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleSourcesIngest(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")

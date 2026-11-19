@@ -238,6 +238,8 @@ func TestDropLegacyMetadataIndex(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 				case strings.HasPrefix(r.URL.Path, "/_cat/indices"):
 					_, _ = io.WriteString(w, tc.catIndices)
+				case r.URL.Path == "/"+generationPattern+"/_mapping":
+					_, _ = io.WriteString(w, `{}`)
 				case strings.HasPrefix(r.URL.Path, "/_alias/"):
 					_, _ = io.WriteString(w, `{"rag-snap-gen-new-1":{"aliases":{"rag-snap-context-new":{}}}}`)
 				case r.Method == http.MethodDelete && r.URL.Path == "/"+legacyMetadataIndex:
@@ -263,5 +265,21 @@ func TestDropLegacyMetadataIndex(t *testing.T) {
 				t.Errorf("dropped=%v deleted=%v, want %v", dropped, deleted, tc.wantDrop)
 			}
 		})
+	}
+}
+
+func TestParseReadOnlyGenerations(t *testing.T) {
+	body := `{"rag-snap-gen-a-1":{"mappings":{"_meta":{"read_only":true,"default_label":"upstream"}}},
+		"rag-snap-gen-b-1":{"mappings":{"_meta":{"default_label":"canonical"}}},
+		"rag-snap-gen-c-1":{"mappings":{}}}`
+	got, err := parseReadOnlyGenerations(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got["rag-snap-gen-a-1"] {
+		t.Errorf("read-only generations = %v, want only rag-snap-gen-a-1", got)
+	}
+	if empty, err := parseReadOnlyGenerations(strings.NewReader(`{}`)); err != nil || len(empty) != 0 {
+		t.Errorf("no generations: %v, %v", empty, err)
 	}
 }

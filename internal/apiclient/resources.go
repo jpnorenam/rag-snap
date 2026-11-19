@@ -22,6 +22,7 @@ type KnowledgeBase struct {
 	StoreSize    string `json:"store_size"`
 	DefaultLabel string `json:"default_label,omitempty"`
 	Legacy       bool   `json:"legacy"`
+	ReadOnly     bool   `json:"read_only"`
 }
 
 // SourceOrigin is where a source's content came from.

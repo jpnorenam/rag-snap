@@ -683,6 +683,13 @@ paths:
                 Removes the saved chat. A live session resumed from it is unaffected; a later
                 save from such a session recreates the record under the same id.
             operationId: chatDelete
+            parameters:
+                - description: The chat identifier.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -698,6 +705,13 @@ paths:
         get:
             description: Returns the full saved chat, including its ordered transcript.
             operationId: chatGet
+            parameters:
+                - description: The chat identifier.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -734,6 +748,13 @@ paths:
                 Drops the key's user-layer override so the package value becomes effective again.
                 A key with no override cannot be reverted and is rejected.
             operationId: configUnset
+            parameters:
+                - description: The dot-namespaced configuration key, e.g. "chat.http.host".
+                  in: path
+                  name: key
+                  required: true
+                  type: string
+                  x-go-name: Key
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -753,6 +774,13 @@ paths:
                 the merged config is rejected: the API cannot create keys, only override them.
                 Deprecated keys are read-only and are rejected too.
             operationId: configSet
+            parameters:
+                - description: The dot-namespaced configuration key, e.g. "chat.http.host".
+                  in: path
+                  name: key
+                  required: true
+                  type: string
+                  x-go-name: Key
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -811,6 +839,12 @@ paths:
                 - kapa
     /1.0/knowledge:
         get:
+            description: |-
+                Each base carries two flags. "legacy": the base was created before v1; it
+                can only be deleted, and every other request on it fails with 409.
+                "read_only": the base is maintained by the feature that owns it; it can be
+                searched and exported, but ingest, forget, label changes, delete and import
+                into it fail with 409.
             operationId: knowledgeList
             responses:
                 "200":
@@ -823,6 +857,9 @@ paths:
             tags:
                 - knowledge
         post:
+            description: |-
+                Fails with 409 when the base exists, or when a legacy (pre-v1) base of the
+                same name exists: delete the legacy base first.
             operationId: knowledgeCreate
             parameters:
                 - in: body
@@ -885,6 +922,13 @@ paths:
                 currently uses is refused unless "force=true" is given, since removing it
                 breaks ingest and search until the engine is initialized again.
             operationId: engineModelDelete
+            parameters:
+                - description: The model identifier.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -901,7 +945,8 @@ paths:
         delete:
             description: |-
                 Deletes the base and its source metadata. No interactive confirmation at the
-                API layer.
+                API layer. A read-only base fails with 409. Deleting a legacy (pre-v1) base
+                also removes its v0 source records.
             operationId: knowledgeDelete
             parameters:
                 - description: The knowledge base name.
@@ -917,12 +962,17 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "404":
                     $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Delete a knowledge base.
             tags:
                 - knowledge
         get:
+            description: |-
+                Includes the chunk and source counts, the default label (and whether it is
+                stored), and the "legacy" and "read_only" flags described under the list.
             operationId: knowledgeGet
             parameters:
                 - description: The knowledge base name.
@@ -947,8 +997,16 @@ paths:
             description: |-
                 Stores the default label. With apply_to_existing, unlabeled chunks and
                 source records are backfilled as an async operation (explicit per-source
-                labels are never overwritten); otherwise the update is synchronous.
+                labels are never overwritten); otherwise the update is synchronous. A
+                read-only or legacy base fails with 409.
             operationId: knowledgePatch
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -960,6 +1018,8 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "404":
                     $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Set a knowledge base's default label.
@@ -967,7 +1027,12 @@ paths:
                 - knowledge
     /1.0/knowledge/{name}/export:
         post:
-            description: Exports a base as an async operation, reusing the elasticdump-based exporter.
+            description: |-
+                Exports a base as an async operation, reusing the elasticdump-based exporter.
+                The archive is format version 2: data.json (chunks with embeddings),
+                sources.json (source and repository-group records) and manifest.json (counts,
+                embedding model, settings). A read-only base can be exported; a legacy
+                (pre-v1) base fails the operation.
             operationId: knowledgeExport
             parameters:
                 - description: The knowledge base name.
@@ -1001,6 +1066,19 @@ paths:
                 On success the response body is the raw gzip archive (application/gzip) with a
                 Content-Disposition attachment header.
             operationId: knowledgeExportDownload
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: The UUID of the completed export operation.
+                  in: path
+                  name: opId
+                  required: true
+                  type: string
+                  x-go-name: OpID
             responses:
                 "403":
                     $ref: '#/responses/errorResponse'
@@ -1011,6 +1089,9 @@ paths:
                 - knowledge
     /1.0/knowledge/{name}/sources:
         get:
+            description: |-
+                Each source has the fields described under source detail. A legacy (pre-v1)
+                base lists no sources.
             operationId: sourcesList
             parameters:
                 - description: The knowledge base name.
@@ -1038,6 +1119,10 @@ paths:
             description: |-
                 Ingests one or more sources as an async operation. Accepts either a multipart
                 file upload or a JSON body describing a URL or a batch of URLs.
+
+                Fails with 409, before any operation starts, when the base is read-only or
+                legacy (pre-v1), or when a single file or URL source already exists in the
+                base and "force" is not set (with force it is replaced).
             operationId: sourcesIngest
             parameters:
                 - description: The knowledge base name.
@@ -1059,6 +1144,8 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "404":
                     $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Ingest sources into a knowledge base.
@@ -1066,7 +1153,10 @@ paths:
                 - knowledge
     /1.0/knowledge/{name}/sources/{id}:
         delete:
-            description: Removes the source's chunks and metadata from the knowledge base.
+            description: |-
+                Removes the source's chunks and metadata from the knowledge base. Other
+                bases holding the same source ID are untouched. A read-only or legacy base
+                fails with 409.
             operationId: sourceDelete
             parameters:
                 - description: The knowledge base name.
@@ -1088,12 +1178,26 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "404":
                     $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Forget a source.
             tags:
                 - knowledge
         get:
+            description: |-
+                Besides the extraction fields (file name, checksum, chunk counts, content
+                type, title, label, status), a source reports where it came from in
+                "origin": "kind" (upload, url, github or gitea), "location" (the file name,
+                the URL, or "<repository>:<path>"), "version" (a repository file's blob
+                hash) and "group_id" (the repository ingest it belongs to). Freshness:
+                "ingested_at" (first ingest), "last_checked_at" (last ingest),
+                "last_changed_at" (last ingest that changed the content). Review fields,
+                kept across re-ingests: "last_verified_at" and "review_interval_days"
+                (null until set), "verified_by", "description", "description_source".
+                Times are "yyyy-MM-dd HH:mm:ss" in UTC. A legacy (pre-v1) base fails with
+                409.
             operationId: sourceGet
             parameters:
                 - description: The knowledge base name.
@@ -1114,6 +1218,8 @@ paths:
                 "403":
                     $ref: '#/responses/errorResponse'
                 "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
@@ -1158,6 +1264,9 @@ paths:
             description: |-
                 Downloads a single Drive archive and imports it as a tracked async operation.
                 The UI issues one call per selected archive so each is tracked independently.
+                The import follows the same replace semantics and archive checks as
+                POST /1.0/knowledge/import; a read-only target fails with 409 before the
+                operation starts.
             operationId: gdriveImport
             parameters:
                 - in: body
@@ -1170,6 +1279,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "412":
                     $ref: '#/responses/errorResponse'
@@ -1226,6 +1337,17 @@ paths:
                 Imports a base from a previously exported artifact as an async operation. This
                 endpoint handles local uploads; Google Drive import has its own endpoints under
                 1.0/knowledge/gdrive (see handlers_gdrive.go).
+
+                Import replaces, it does not merge. A new base is created with the archive's
+                content. An existing base with content is refused unless "force" is set; with
+                force it is switched to the archive's content in one step once it is loaded,
+                so afterwards it holds exactly the archive's sources, and until then (or if
+                the import fails) it keeps serving its previous content. Before anything is
+                written, the operation fails when the archive is not format version 2, was
+                built with a different embedding model (the error names both), or holds
+                different counts than its manifest records. A read-only target fails with 409
+                before the operation starts when the name is given; a legacy target fails
+                the operation.
             operationId: knowledgeImport
             parameters:
                 - in: body
@@ -1238,6 +1360,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
@@ -1404,6 +1528,13 @@ paths:
                 slot's active pointer is cleared (stored variants preserved); the source_rules
                 override is cleared. Resetting an uncustomized slot succeeds as a no-op.
             operationId: promptReset
+            parameters:
+                - description: The prompt name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1418,6 +1549,13 @@ paths:
                 - prompts
         get:
             operationId: promptGet
+            parameters:
+                - description: The prompt name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1437,6 +1575,13 @@ paths:
                 default clears the legacy `custom` variant (or the source_rules override)
                 rather than storing a copy.
             operationId: promptUpdate
+            parameters:
+                - description: The prompt name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1457,6 +1602,13 @@ paths:
                 Points the slot's active pointer at a stored variant, or at the built-in
                 default when the value is empty. Activating an unknown variant is a not-found.
             operationId: slotActivate
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1474,6 +1626,13 @@ paths:
     /1.0/prompts/{slot}/variants:
         get:
             operationId: variantsList
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1490,6 +1649,13 @@ paths:
                 `^[a-z0-9][a-z0-9-]{0,63}$` and must not be the reserved name `default`. A
                 name already in use is a conflict. The variant is not activated.
             operationId: variantCreate
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1512,6 +1678,19 @@ paths:
                 Removes the variant and its history. The active variant cannot be deleted —
                 activate another selection first.
             operationId: variantDelete
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
+                - description: The variant name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1528,6 +1707,19 @@ paths:
                 - prompts
         get:
             operationId: variantGet
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
+                - description: The variant name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1543,6 +1735,19 @@ paths:
                 Appends a new version, creating the variant if absent. A value byte-identical
                 to the head is a no-op. An empty value is rejected.
             operationId: variantUpdate
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
+                - description: The variant name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1563,6 +1768,19 @@ paths:
                 Appends a new head version carrying the named version's content. Restoring the
                 current head is a no-op; an unknown version is a not-found.
             operationId: variantRestore
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
+                - description: The variant name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1580,6 +1798,19 @@ paths:
     /1.0/prompts/{slot}/variants/{name}/versions:
         get:
             operationId: variantVersions
+            parameters:
+                - description: The prompt slot.
+                  in: path
+                  name: slot
+                  required: true
+                  type: string
+                  x-go-name: Slot
+                - description: The variant name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1616,6 +1847,9 @@ paths:
                 not be applied. Likewise, when the local search fails but kapa.ai succeeds,
                 the kapa.ai hits are returned with a warning; the request fails only when no
                 queried source succeeded.
+
+                A legacy (pre-v1) base among "bases" fails the request with 409 before
+                anything is searched: legacy bases must be deleted and re-created.
             operationId: search
             parameters:
                 - in: body
@@ -1628,6 +1862,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'

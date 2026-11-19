@@ -800,6 +800,15 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 			// prompt stays client-side (the API has no interactive confirm).
 			if dc := daemonClient(cmd.Context); dc != nil {
 				ctx := context.Background()
+				// Refuse a read-only base before asking for confirmation; the
+				// daemon would refuse the delete itself.
+				kb, err := dc.GetKnowledge(ctx, knowledgeBaseName)
+				if err != nil {
+					return err
+				}
+				if kb.ReadOnly {
+					return &knowledge.ReadOnlyError{KB: knowledgeBaseName}
+				}
 				sources, err := dc.ListSources(ctx, knowledgeBaseName)
 				if err != nil {
 					return err
@@ -880,9 +889,12 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 	legacy := 0
 	for _, idx := range indexes {
 		knowledgeBaseName, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
-		if idx.Legacy {
+		switch {
+		case idx.Legacy:
 			knowledgeBaseName += " (legacy)"
 			legacy++
+		case idx.ReadOnly:
+			knowledgeBaseName += " (read-only)"
 		}
 		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n",
 			knowledgeBaseName, idx.Health, idx.Status, idx.DocsCount, idx.StoreSize)

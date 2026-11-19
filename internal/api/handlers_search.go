@@ -70,10 +70,14 @@ type searchResult struct {
 // the kapa.ai hits are returned with a warning; the request fails only when no
 // queried source succeeded.
 //
+// A legacy (pre-v1) base among "bases" fails the request with 409 before
+// anything is searched: legacy bases must be deleted and re-created.
+//
 //	Responses:
 //	  200: syncResponse
 //	  400: errorResponse
 //	  403: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var req searchRequest
@@ -121,6 +125,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var indexes []string
 	for _, b := range req.Bases {
 		indexes = append(indexes, knowledge.FullIndexName(b))
+	}
+	if client != nil {
+		if err := client.RefuseLegacy(r.Context(), indexes...); err != nil {
+			respondError(w, sourceErrorStatus(err), err.Error())
+			return
+		}
 	}
 
 	// The CLI /search uses the verbatim query for both the neural and lexical

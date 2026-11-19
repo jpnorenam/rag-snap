@@ -374,6 +374,129 @@ OpenAPI specification at the repository root.
 
 ---
 
+## Knowledge bases
+
+### Base flags
+
+`GET /1.0/knowledge` and `GET /1.0/knowledge/{name}` report two flags per base:
+
+```json
+{ "name": "partner-docs", "index": "rag-snap-context-partner-docs", "health": "yellow", "status": "open",
+  "docs_count": "2", "store_size": "35.7kb", "source_count": 2, "legacy": false, "read_only": true }
+{ "name": "lxd", "index": "rag-snap-context-lxd", "health": "yellow", "status": "open",
+  "docs_count": "3559", "store_size": "41.4mb", "source_count": 0, "legacy": true, "read_only": false }
+```
+
+- **`legacy`** — the base was created before v1 knowledge storage. It can only be deleted
+  (`DELETE /1.0/knowledge/{name}`, which also removes its v0 source records); every other request
+  on it fails with `409`. It lists no sources. See the upgrade steps in
+  [INSTALL.md](../INSTALL.md#upgrading-to-v1-knowledge-storage).
+- **`read_only`** — the base is maintained by the feature that owns it. It can be searched, used
+  in chat and exported; ingest, forget, label changes, delete and import into it fail with `409`.
+  OpenSearch itself also rejects document writes to it.
+
+### Source records
+
+`GET /1.0/knowledge/{name}/sources/{id}` (and each entry of the sources list) returns the source
+record. Source IDs are unique per base: the same ID in two bases is two independent sources.
+
+```json
+{
+  "record_type": "source",
+  "kb": "partner-docs",
+  "generation": "rag-snap-gen-partner-docs-1795057624512",
+  "source_id": "pricing",
+  "file_name": "pricing.md",
+  "content_type": "text/plain; charset=ISO-8859-1",
+  "checksum": "a1e39ee5044a21d3a48451dcf4a21399afc52ba3f3a83236fa7557a9bc7ce0f8",
+  "index_name": "rag-snap-context-partner-docs",
+  "chunk_count": 1,
+  "chunk_size": 1024,
+  "chunk_overlap": 200,
+  "content_length": 56,
+  "label": "upstream",
+  "status": "completed",
+  "language": "en",
+  "origin": { "kind": "upload", "location": "pricing.md" },
+  "ingested_at": "2026-11-19 03:07:04",
+  "updated_at": "2026-11-19 03:07:04",
+  "last_checked_at": "2026-11-19 03:07:04",
+  "last_changed_at": "2026-11-19 03:07:04",
+  "last_verified_at": null,
+  "verified_by": "",
+  "review_interval_days": null,
+  "description": "",
+  "description_source": ""
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `origin.kind` | `upload`, `url`, `github` or `gitea` |
+| `origin.location` | The file name, the URL, or `<repository>:<path>` (`owner/repo` on GitHub, `host/owner/repo` on Gitea) |
+| `origin.version` | For a repository file, its blob hash at ingest time |
+| `origin.group_id` | For a repository file, the repository ingest (branch, path filter, extensions) it came from |
+| `ingested_at` | First ingest; kept across re-ingests |
+| `last_checked_at` | Last ingest of this source |
+| `last_changed_at` | Last ingest that changed its content (checksum) |
+| `last_verified_at`, `verified_by`, `review_interval_days`, `description`, `description_source` | Review fields, kept across re-ingests; `null` or empty until set |
+| `generation` | The index holding the base's content right now; changes when the base is replaced |
+
+Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `origin` replaces it.
+
+### Conflicts (`409`)
+
+| Request | When |
+|---|---|
+| `POST /1.0/knowledge` | The base exists, or a legacy base of that name exists (delete it first) |
+| `POST /1.0/knowledge/{name}/sources` | The base is read-only or legacy; or a single file/URL source already exists and `force` is not set |
+| `DELETE /1.0/knowledge/{name}/sources/{id}` | The base is read-only or legacy |
+| `PATCH /1.0/knowledge/{name}` | The base is read-only or legacy |
+| `DELETE /1.0/knowledge/{name}` | The base is read-only |
+| `GET /1.0/knowledge/{name}/sources/{id}` | The base is legacy |
+| `POST /1.0/knowledge/import`, `POST /1.0/knowledge/gdrive/import` | The named target base is read-only |
+| `POST /1.0/search` | One of `bases` is legacy (checked before anything is searched) |
+
+These conflicts are returned before any operation starts. The error names the base and what to do:
+
+```json
+{ "type": "error", "error_code": 409,
+  "error": "knowledge base 'partner-docs' is read-only: it can be searched, used in chat and exported, but its sources, labels and the base itself cannot be changed or deleted" }
+{ "type": "error", "error_code": 409,
+  "error": "knowledge base was created before v1: delete 'lxd' with 'knowledge delete lxd' and re-create it" }
+```
+
+### Export and import
+
+`POST /1.0/knowledge/{name}/export` writes an archive in format version 2: `data.json` (chunks with
+their embeddings), `sources.json` (source and repository-group records) and `manifest.json`
+(counts, the embedding model that produced the vectors, and the base's settings such as its
+default label). The layout is described in [usage.md](usage.md#knowledge-export).
+
+`POST /1.0/knowledge/import` (and `POST /1.0/knowledge/gdrive/import`) **replace** rather than
+merge:
+
+- A new base is created with the archive's content, and the archive's default label is applied.
+- An existing base with content is refused unless `force` is `true`. With `force`, the archive is
+  loaded beside the current content and the base switches to it in one step once it is complete,
+  so afterwards the base holds exactly the archive's sources. Until then, searches keep using the
+  previous content; if the import fails or is cancelled, the base is left unchanged.
+- A read-only target is refused with `409` before the operation starts.
+
+The operation fails before anything is written when the archive is refused. Each error starts
+with `incompatible archive:`:
+
+- the manifest is not version `2` (an archive from before v1, or with no version): re-export it
+  with the current release;
+- the archive was built with a different embedding model or model version (the error names both);
+- `data.json` or `sources.json` holds a different number of chunks or sources than the manifest
+  records, or `manifest.json` is missing (an incomplete export).
+
+Only one import or other rebuild of a base runs at a time. A second one fails, naming the process
+that holds the base and since when.
+
+---
+
 ## Search
 
 `POST /1.0/search` takes a `query`, the `bases` to search, and an optional `count` (default 15).

@@ -23,6 +23,9 @@ type knowledgeBaseSummary struct {
 	DefaultLabel string `json:"default_label,omitempty"`
 	// Legacy marks a base created before v1; it can only be deleted.
 	Legacy bool `json:"legacy"`
+	// ReadOnly marks a base whose sources, labels and existence cannot be
+	// changed through the API (409); it can still be searched and exported.
+	ReadOnly bool `json:"read_only"`
 }
 
 // createKnowledgeRequest is the body of POST /1.0/knowledge.
@@ -41,6 +44,12 @@ type patchKnowledgeRequest struct {
 // swagger:route GET /1.0/knowledge knowledge knowledgeList
 //
 // List knowledge bases.
+//
+// Each base carries two flags. "legacy": the base was created before v1; it
+// can only be deleted, and every other request on it fails with 409.
+// "read_only": the base is maintained by the feature that owns it; it can be
+// searched and exported, but ingest, forget, label changes, delete and import
+// into it fail with 409.
 //
 //	Responses:
 //	  200: syncResponse
@@ -77,6 +86,7 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 			StoreSize:   idx.StoreSize,
 			SourceCount: sourceCounts[idx.Name],
 			Legacy:      idx.Legacy,
+			ReadOnly:    idx.ReadOnly,
 		})
 	}
 	respondSync(w, bases)
@@ -85,6 +95,9 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 // swagger:route POST /1.0/knowledge knowledge knowledgeCreate
 //
 // Create a knowledge base.
+//
+// Fails with 409 when the base exists, or when a legacy (pre-v1) base of the
+// same name exists: delete the legacy base first.
 //
 //	Responses:
 //	  200: syncResponse
@@ -149,7 +162,8 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 //
 // Stores the default label. With apply_to_existing, unlabeled chunks and
 // source records are backfilled as an async operation (explicit per-source
-// labels are never overwritten); otherwise the update is synchronous.
+// labels are never overwritten); otherwise the update is synchronous. A
+// read-only or legacy base fails with 409.
 //
 //	Responses:
 //	  200: syncResponse
@@ -157,6 +171,7 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 //	  400: errorResponse
 //	  403: errorResponse
 //	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleKnowledgePatch(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -221,6 +236,9 @@ func (s *Server) handleKnowledgePatch(w http.ResponseWriter, r *http.Request) {
 //
 // Return knowledge base detail.
 //
+// Includes the chunk and source counts, the default label (and whether it is
+// stored), and the "legacy" and "read_only" flags described under the list.
+//
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
@@ -249,6 +267,11 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	readOnly, err := client.IsReadOnly(r.Context(), index)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	count, err := client.CountDocuments(r.Context(), index)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -272,6 +295,7 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		"default_label":        defaultLabel,
 		"default_label_stored": labelStored,
 		"legacy":               legacy,
+		"read_only":            readOnly,
 	})
 }
 
@@ -280,12 +304,14 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 // Delete a knowledge base.
 //
 // Deletes the base and its source metadata. No interactive confirmation at the
-// API layer.
+// API layer. A read-only base fails with 409. Deleting a legacy (pre-v1) base
+// also removes its v0 source records.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
 //	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleKnowledgeDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -318,6 +344,9 @@ func (s *Server) handleKnowledgeDelete(w http.ResponseWriter, r *http.Request) {
 // swagger:route GET /1.0/knowledge/{name}/sources knowledge sourcesList
 //
 // List the sources in a knowledge base.
+//
+// Each source has the fields described under source detail. A legacy (pre-v1)
+// base lists no sources.
 //
 //	Responses:
 //	  200: syncResponse
@@ -358,10 +387,23 @@ func (s *Server) handleSourcesList(w http.ResponseWriter, r *http.Request) {
 //
 // Return source metadata.
 //
+// Besides the extraction fields (file name, checksum, chunk counts, content
+// type, title, label, status), a source reports where it came from in
+// "origin": "kind" (upload, url, github or gitea), "location" (the file name,
+// the URL, or "<repository>:<path>"), "version" (a repository file's blob
+// hash) and "group_id" (the repository ingest it belongs to). Freshness:
+// "ingested_at" (first ingest), "last_checked_at" (last ingest),
+// "last_changed_at" (last ingest that changed the content). Review fields,
+// kept across re-ingests: "last_verified_at" and "review_interval_days"
+// (null until set), "verified_by", "description", "description_source".
+// Times are "yyyy-MM-dd HH:mm:ss" in UTC. A legacy (pre-v1) base fails with
+// 409.
+//
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
 //	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleSourceGet(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -384,12 +426,15 @@ func (s *Server) handleSourceGet(w http.ResponseWriter, r *http.Request) {
 //
 // Forget a source.
 //
-// Removes the source's chunks and metadata from the knowledge base.
+// Removes the source's chunks and metadata from the knowledge base. Other
+// bases holding the same source ID are untouched. A read-only or legacy base
+// fails with 409.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
 //	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")

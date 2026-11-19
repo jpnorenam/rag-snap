@@ -193,3 +193,44 @@ func (c *OpenSearchClient) ForgetSource(ctx context.Context, indexName, sourceID
 	}
 	return deleted, nil
 }
+
+// readOnlyGenerations returns the read-only generations, read from every
+// generation's _meta in one request.
+func (c *OpenSearchClient) readOnlyGenerations(ctx context.Context) (map[string]bool, error) {
+	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+generationPattern+"/_mapping?filter_path=*.mappings._meta", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("reading generation flags: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return map[string]bool{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("reading generation flags failed with status %d: %s", resp.StatusCode, string(b))
+	}
+	return parseReadOnlyGenerations(resp.Body)
+}
+
+// parseReadOnlyGenerations reads a filtered GET _mapping response.
+func parseReadOnlyGenerations(r io.Reader) (map[string]bool, error) {
+	var body map[string]struct {
+		Mappings struct {
+			Meta map[string]any `json:"_meta"`
+		} `json:"mappings"`
+	}
+	if err := json.NewDecoder(r).Decode(&body); err != nil {
+		return nil, fmt.Errorf("decoding generation flags: %w", err)
+	}
+	out := make(map[string]bool)
+	for gen, m := range body {
+		if isReadOnlyMeta(m.Mappings.Meta) {
+			out[gen] = true
+		}
+	}
+	return out, nil
+}

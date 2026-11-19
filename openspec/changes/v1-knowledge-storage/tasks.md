@@ -56,8 +56,8 @@
 
 ## 8. REST API surface
 
-- [ ] 8.1 Add `read_only` (`legacy` is already in both since 7.1) to knowledge list and detail responses, and the new source fields to source responses; make daemon-mode `knowledge delete` refuse a read-only base before its confirmation prompt (it can only learn the flag from these responses); verify with `curl` against ragd
-- [ ] 8.2 Update `rest-api.yaml` and `docs/rest-api.md` for the new fields, the `409` read-only and legacy-conflict errors, import replace semantics and archive refusals; verify the OpenAPI file still validates
+- [x] 8.1 Add `read_only` (`legacy` is already in both since 7.1) to knowledge list and detail responses, and the new source fields to source responses; make daemon-mode `knowledge delete` refuse a read-only base before its confirmation prompt (it can only learn the flag from these responses); verify with `curl` against ragd
+- [x] 8.2 Update `rest-api.yaml` and `docs/rest-api.md` for the new fields, the `409` read-only and legacy-conflict errors, import replace semantics and archive refusals; verify the OpenAPI file still validates
 
 ## 9. Web UI
 

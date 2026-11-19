@@ -51,7 +51,7 @@ type errorResponseWrapper struct {
 	Body errorResponse
 }
 
-// swagger:parameters knowledgeGet knowledgeDelete knowledgeExport sourcesList sourcesIngest sourceGet sourceDelete
+// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete
 type knowledgeNameParam struct {
 	// The knowledge base name.
 	//
@@ -67,6 +67,69 @@ type sourceIDParam struct {
 	// in: path
 	// required: true
 	ID string `json:"id"`
+}
+
+// swagger:parameters knowledgeExportDownload
+type exportOperationParam struct {
+	// The UUID of the completed export operation.
+	//
+	// in: path
+	// required: true
+	OpID string `json:"opId"`
+}
+
+// swagger:parameters chatGet chatDelete
+type chatIDParam struct {
+	// The chat identifier.
+	//
+	// in: path
+	// required: true
+	ID string `json:"id"`
+}
+
+// swagger:parameters configSet configUnset
+type configKeyParam struct {
+	// The dot-namespaced configuration key, e.g. "chat.http.host".
+	//
+	// in: path
+	// required: true
+	Key string `json:"key"`
+}
+
+// swagger:parameters engineModelDelete
+type modelIDParam struct {
+	// The model identifier.
+	//
+	// in: path
+	// required: true
+	ID string `json:"id"`
+}
+
+// swagger:parameters promptGet promptUpdate promptReset
+type promptNameParam struct {
+	// The prompt name.
+	//
+	// in: path
+	// required: true
+	Name string `json:"name"`
+}
+
+// swagger:parameters slotActivate variantsList variantCreate variantGet variantUpdate variantDelete variantRestore variantVersions
+type promptSlotParam struct {
+	// The prompt slot.
+	//
+	// in: path
+	// required: true
+	Slot string `json:"slot"`
+}
+
+// swagger:parameters variantGet variantUpdate variantDelete variantRestore variantVersions
+type promptVariantParam struct {
+	// The variant name.
+	//
+	// in: path
+	// required: true
+	Name string `json:"name"`
 }
 
 // swagger:parameters operationGet operationDelete operationWait chatConnect

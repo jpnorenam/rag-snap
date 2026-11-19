@@ -267,6 +267,8 @@ type IndexInfo struct {
 	// Legacy marks a base created before v1: a concrete index named like an
 	// alias. It can only be deleted (see the v1 upgrade note).
 	Legacy bool `json:"legacy,omitempty"`
+	// ReadOnly marks a base whose changes are refused (see CheckWritable).
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // GenerationName returns the concrete index name for a new generation of the
@@ -410,7 +412,15 @@ func (c *OpenSearchClient) catIndexes(ctx context.Context) ([]IndexInfo, error) 
 	if err != nil {
 		return nil, err
 	}
-	return mergeListing(rows, aliases), nil
+	readOnly, err := c.readOnlyGenerations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bases := mergeListing(rows, aliases)
+	for i := range bases {
+		bases[i].ReadOnly = readOnly[bases[i].Generation]
+	}
+	return bases, nil
 }
 
 // DeleteIndex deletes a knowledge base. For a v1 base (an alias) it deletes
