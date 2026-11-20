@@ -1010,8 +1010,10 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 			"Google Drive import:\n" +
 			"  --url <gdrive-url>   Canonical-shared Drive folder or .tar.gz file link\n" +
 			"  --all                import all archives without interactive selection\n\n" +
-			"On first use with --url, you will be prompted to authenticate with your\n" +
-			"Google account via a browser. The token is cached for subsequent runs.\n\n" +
+			"With the RAG daemon running, --url uses the daemon's Google Drive connection\n" +
+			"(the one the browser UI uses); if it is not connected yet, you are asked to\n" +
+			"sign in once. Without a daemon, the first --url import asks you to sign in\n" +
+			"for the CLI itself, and that login is cached for later runs.\n\n" +
 			"If [kb-name] is omitted, the name stored in the export manifest is used.\n" +
 			"Provide [kb-name] to restore under a different name.\n\n" +
 			"Import replaces rather than merges: an existing base with content is refused\n" +
@@ -1035,12 +1037,22 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 
 			ctx := context.Background()
 
+			// ── Google Drive import through the daemon ──────────────────────
+			// With a daemon running, Drive import goes through it like other
+			// knowledge commands, so the CLI and the UI share the daemon's Drive
+			// connection. The daemon downloads the archive itself.
+			if driveURL != "" {
+				if dc := daemonClient(cmd.Context); dc != nil {
+					return importFromDriveViaDaemon(ctx, dc, driveURL, kbName, all, force)
+				}
+			}
+
 			// ── Local import ────────────────────────────────────────────────
-			// Import runs client-side even when the daemon is enabled: it reads
-			// the export directory/archive from the user's filesystem, which the
-			// strictly-confined daemon cannot reach (no home plug). The CLI has
-			// the home plug and OpenSearch access. The Google Drive flow below is
-			// likewise CLI-only (interactive auth, per design).
+			// Local import runs client-side even when the daemon is enabled: it
+			// reads the export directory/archive from the user's filesystem,
+			// which the strictly-confined daemon cannot reach (no home plug).
+			// Without a daemon, Drive import below also runs here, with the
+			// CLI's own Drive login.
 			client, err := cmd.opensearchClient()
 			if err != nil {
 				return err
