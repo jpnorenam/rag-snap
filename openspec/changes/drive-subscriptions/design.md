@@ -11,8 +11,10 @@ sets a base read-only yet; `Rebuild` only carries the flag across generations.
 Records live in `rag-snap-sources` with a `record_type` (source, group, lock). Source and group
 records belong to a generation and are deleted with it; the lock record has no generation.
 
-The CLI talks to OpenSearch directly unless a daemon is running, and the CLI and the daemon hold
-separate Drive tokens. Both read `gdrive.client.id` / `gdrive.client.secret` from package config
+The CLI talks to OpenSearch directly unless a daemon is running. Drive import is the exception:
+`knowledge import --url` always runs in the CLI with the CLI's own Drive token, so the CLI and the
+daemon hold separate Drive logins (the token file lives under `$SNAP_USER_DATA`, which is the
+user's home for the CLI and root's for the daemon service). Both read `gdrive.client.id` / `gdrive.client.secret` from package config
 through snapctl; no new keys or secrets are needed.
 
 ## Goals / Non-Goals
@@ -97,7 +99,8 @@ previous synced fields.
 
 ### Newest archive: exact name, latest `modifiedTime`; changed means different content
 
-`ListDriveArchives(folder)` returns `modifiedTime`, and is extended to request `md5Checksum`, which
+`ListDriveArchives(folder)` returns `modifiedTime`, and is extended to request `md5Checksum` (also
+returned by `gdrive/resolve`), which
 Drive keeps for every uploaded (non-Google-Docs) file. Matching is on the exact file name,
 case-sensitive, as Drive shows it. Among matches, the latest `modifiedTime` wins, ties broken by
 file ID for a stable answer.
@@ -108,6 +111,10 @@ updates. A metadata-only edit (a rename back, a description) or a re-upload of t
 is not counted. When Drive gives no checksum, the check falls back to comparing
 `(file ID, modifiedTime)`.
 
+- **Spike 1.1 (2026-11-20), two files with one name:** listing the test folder through
+  `gdrive/resolve` returned both `drive-test-export.tar.gz` files, with distinct file IDs and
+  `modifiedTime`s (2026-11-19T18:27Z and 2026-11-20T16:34Z). The other cases need
+  `md5Checksum`, which resolve does not return before task 2.0.
 - **Alternative:** reading `exported_at` from each archive's manifest. Rejected: it needs a
   download per candidate. `modifiedTime` is what the team controls by uploading.
 
@@ -140,6 +147,23 @@ subscription remove <name>`"), mapped to `409` like `ReadOnlyError`. Unsubscribe
 an internal path that skips the read-only check (the write block does not stop index deletion;
 see v1's spike), then deletes the record. If deleting the base fails, the record stays, so the
 user can retry.
+
+### One Drive connection: the CLI uses the daemon's when one runs
+
+Other knowledge commands go through the daemon when it runs (`daemonClient`), and Drive import
+now does too, so the CLI and the UI share the daemon's Drive connection. `knowledge import --url`
+in daemon mode calls the existing routes: `gdrive/status`; when not connected, `gdrive/connect`,
+printing (and trying to open) the consent URL and waiting on `status` until connected or the flow
+fails; `gdrive/resolve` and the existing picker; then `gdrive/import` per archive, waiting on each
+operation with `waitWithProgress`. Without a daemon it keeps today's in-process flow and the CLI's
+own token. `knowledge subscription` follows the same rule.
+
+- **Why not one shared token file:** the daemon runs as root and the CLI as the user. A token
+  file both can read would have to be readable by every local account, exposing the Google login.
+- **Local import stays in the CLI:** it reads files from the user's home, which the confined
+  daemon cannot reach. Drive import has no such limit; the daemon downloads the archive itself.
+- The consent flow uses the daemon's loopback callback, so it works when the browser runs on the
+  same machine, which is the same limit the UI has today.
 
 ### Daemon and CLI
 
@@ -181,9 +205,9 @@ user can retry.
 - [Sync downloads an archive the size of the base into the snap's temp space] → Same as Drive
   import today. The temp file is removed in every outcome, and the error says when the disk is
   full.
-- [The CLI and the daemon use different Drive accounts] → A subscription added in one is synced
-  in the other with that side's token. A "no access" error names the connected account. This
-  is documented on the Drive tab and in usage.md.
+- [Without a daemon, the CLI uses its own Drive login] → A subscription added through the
+  daemon and later synced by the CLI with no daemon running uses the CLI's account. A "no
+  access" error names the connected account, and usage.md says which login each mode uses.
 - [The team uploads an older archive after a newer one] → The latest upload wins, so the base
   goes back to the older content. Matching on upload time is what makes "replace the file" work,
   and the manifest's `exported_at` is shown on the Drive tab after a sync so a step back is

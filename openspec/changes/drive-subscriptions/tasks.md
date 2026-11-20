@@ -2,15 +2,17 @@
 
 ## 1. Spike
 
-- [ ] 1.1 With a real Drive folder, confirm that `ListDriveArchives` returns every file when two share a name; that deleting a file and uploading a new one with the same name gives a new file ID and a later `modifiedTime`; that uploading a new version of one file (Manage versions) keeps its ID and changes its `md5Checksum`; and that re-uploading identical bytes gives the same `md5Checksum`; note the results in design.md ("Newest archive")
+- [ ] 1.1 With a real Drive folder (checksums read through `gdrive/resolve` after 2.0), confirm that `ListDriveArchives` returns every file when two share a name; that deleting a file and uploading a new one with the same name gives a new file ID and a later `modifiedTime`; that uploading a new version of one file (Manage versions) keeps its ID and changes its `md5Checksum`; and that re-uploading identical bytes gives the same `md5Checksum`; note the results in design.md ("Newest archive")
 - [ ] 1.2 With a folder on a Shared Drive, confirm that today's `ListDriveArchives` returns nothing and that adding `supportsAllDrives`/`includeItemsFromAllDrives` lists its archives; note the result in design.md ("Drive calls include Shared Drives")
 
 ## 2. Subscription records and matching
 
-- [ ] 2.0 Add `supportsAllDrives=true` to `ListDriveArchives`, `GetDriveFile` and `DownloadDriveArchive`, plus `includeItemsFromAllDrives=true` to the listing, and request `md5Checksum` in the listing fields; unit-test the request parameters against a fake Drive server
+- [ ] 2.0 Add `supportsAllDrives=true` to `ListDriveArchives`, `GetDriveFile` and `DownloadDriveArchive`, plus `includeItemsFromAllDrives=true` to the listing, and request `md5Checksum` in the listing fields; return `modified` and `md5` from `gdrive/resolve` (handler test); unit-test the request parameters against a fake Drive server
 - [ ] 2.1 Add the subscription fields to `buildSourcesIndexBody` and an additive `PUT _mapping` run by init and before the first subscription write; verify with `GET rag-snap-sources/_mapping` on a sources index created before the change
 - [ ] 2.2 Add the subscription record type with create/get/list/update/delete keyed by `recordID("", "subscription", lower(kb))`, created with `_create` so a second subscribe to the same name gets the name-taken error; unit-test against the fake OpenSearch and verify export and generation cleanup leave subscription records alone (test)
 - [ ] 2.3 Add newest-archive selection (exact name, latest `modifiedTime`, tie broken by file ID) and the check result (`up_to_date`, `update_available`, `archive_missing`) comparing `md5Checksum` with `synced_md5`, falling back to `(file ID, modifiedTime)` without a checksum; unit-test each case, including two files with one name, an identical re-upload and a missing checksum
+
+- [ ] 2.4 Add apiclient methods for `gdrive/status`, `gdrive/connect`, `gdrive/resolve` and `gdrive/import`, and route `knowledge import --url` through the daemon when one runs (connect with the consent URL printed and opened, wait on status, resolve, picker, one import operation per archive with `waitWithProgress`); keep the in-process flow without a daemon; unit-test the apiclient methods against a fake daemon, and verify an import from the test Drive folder in both modes
 
 ## 3. Sync
 
@@ -30,7 +32,7 @@
 
 - [ ] 5.1 Add `knowledge subscription` (alias `sub`) with `list`, `add`, `check`, `sync`, `remove` in direct mode, after the existing `knowledge` subcommands in their fixed order; `remove` uses the type-to-confirm prompt; mark subscribed bases "(subscribed)" in `knowledge list`; verify each command against the live cluster
 - [ ] 5.2 Map `ErrSubscribed`, `ErrRebuildInProgress` and Drive errors to actionable CLI messages; verify the delete-refusal and already-syncing messages by running them
-- [ ] 5.3 Document the commands in `docs/usage.md` (subscriptions section: matching by folder and name, newest wins, read-only, unsubscribe deletes, CLI and daemon use different Drive accounts, unsubscribe before downgrading), update `--help` text and `apps/completion.bash`; verify the documented commands run as written
+- [ ] 5.3 Document the commands in `docs/usage.md` (subscriptions section: matching by folder and name, newest wins, read-only, unsubscribe deletes, the CLI uses the daemon's Drive connection when one runs and its own login otherwise, unsubscribe before downgrading), update `--help` text and `apps/completion.bash`; verify the documented commands run as written
 
 ## 6. REST API and daemon mode
 

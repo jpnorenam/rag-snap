@@ -37,7 +37,10 @@ users can now subscribe to a team archive and keep it current without re-embeddi
   source-health-ui (phase [4]) builds on.
 - **CLI parity.** New `knowledge subscription` subcommands (`list`, `add`, `check`, `sync`,
   `remove`), working in direct and daemon mode.
-- **REST.** New `/1.0/knowledge/subscriptions` endpoints; sync is an async operation. The
+- **One Drive connection.** When a daemon is running, the CLI's Drive import goes through it,
+  as other knowledge commands already do, so the CLI and the UI use the daemon's Drive
+  connection. Without a daemon, the CLI keeps its own Drive login.
+- **REST.** New `/1.0/knowledge-subscriptions` endpoints; sync is an async operation. The
   knowledge list and detail report whether a base is subscribed.
 
 ## Capabilities
@@ -53,6 +56,8 @@ users can now subscribe to a team archive and keep it current without re-embeddi
 
 ### Modified Capabilities
 
+- `rest-api-gdrive-import`: resolve reports each archive's modified time and checksum, and the
+  CLI's Drive import uses the daemon's Drive connection when a daemon is running.
 - `local-ui-app`: the Knowledge page gains Local and Drive tabs, the Drive tab manages
   subscriptions, and chat, search and answer show a subscribed base's syncing or failed state
   on its chip and in a banner.
@@ -65,10 +70,12 @@ users can now subscribe to a team archive and keep it current without re-embeddi
 - **Code:** a new subscription store and sync in `cmd/cli/basic/knowledge/` (reusing
   `Rebuild`, `ImportKnowledgeBase`'s archive validation, `ListDriveArchives`,
   `DownloadDriveArchive`, read-only); new CLI commands in `cmd/cli/basic/`; new handlers and
-  routes in `internal/api/` and `internal/apiclient/`; Knowledge page tabs, a Drive tab and
+  routes in `internal/api/` and `internal/apiclient/`, with apiclient methods for the existing
+  Drive routes so `knowledge import --url` uses the daemon; Knowledge page tabs, a Drive tab and
   chip/banner states in `ui/`.
 - **Config:** no new keys. Drive access reuses `gdrive.client.id` / `gdrive.client.secret`
-  (package scope) and the existing CLI and daemon Drive tokens.
+  (package scope), the daemon's Drive token when a daemon runs, and the CLI's own token only
+  without one.
 - **User-facing surfaces and docs:** new CLI commands (`docs/usage.md`), new REST endpoints
   (`docs/rest-api.md`, regenerated `rest-api.yaml`), the Knowledge page tabs and chips
   (`docs/local-ui.md`), and the tab pattern in the `ui-conventions` skill.
