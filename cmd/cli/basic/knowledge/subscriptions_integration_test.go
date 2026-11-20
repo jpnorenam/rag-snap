@@ -110,3 +110,220 @@ func TestIntegrationSubscriptionRecords(t *testing.T) {
 		t.Errorf("get after delete: %v", err)
 	}
 }
+
+// localDrive is a DriveSource serving export archives from local paths, keyed
+// by Drive file ID. onDownload, when set, runs at the start of each download.
+type localDrive struct {
+	archives   []DriveArchive
+	paths      map[string]string
+	onDownload func(ctx context.Context)
+	downloads  int
+}
+
+func (d *localDrive) ListArchives(context.Context, string) ([]DriveArchive, error) {
+	return d.archives, nil
+}
+
+func (d *localDrive) Download(ctx context.Context, a DriveArchive) (string, func(), error) {
+	d.downloads++
+	if d.onDownload != nil {
+		d.onDownload(ctx)
+	}
+	return d.paths[a.ID], func() {}, nil
+}
+
+// searchSources runs a match_all search on alias and returns the hits'
+// source IDs.
+func searchSources(ctx context.Context, c *OpenSearchClient, alias string) ([]string, error) {
+	req, err := c.newAuthenticatedRequest(http.MethodPost, "/"+alias+"/_search",
+		strings.NewReader(`{"size":50,"_source":["source_id"],"query":{"match_all":{}}}`))
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("search: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Hits struct {
+			Hits []struct {
+				Source struct {
+					SourceID string `json:"source_id"`
+				} `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Hits.Hits))
+	for _, h := range out.Hits.Hits {
+		ids = append(ids, h.Source.SourceID)
+	}
+	return ids, nil
+}
+
+// TestIntegrationSubscriptionSync syncs a subscription from local archives
+// standing in for Drive: the first sync creates a read-only base, a second
+// sync while one holds the lock is refused, searches during a sync see
+// either the old or the new content and never fail, and an up-to-date sync
+// downloads nothing.
+func TestIntegrationSubscriptionSync(t *testing.T) {
+	c := integrationClient(t)
+	requireElasticdump(t)
+	ctx := context.Background()
+	swapGrace = 200 * time.Millisecond
+	t.Cleanup(func() { swapGrace = 5 * time.Second })
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureSubscriptionMapping(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stamp := time.Now().UnixNano()
+	srcKB, kb := fmt.Sprintf("itest-subsrc-%d", stamp), fmt.Sprintf("itest-sub-%d", stamp)
+	src, alias := FullIndexName(srcKB), FullIndexName(kb)
+	t.Cleanup(func() {
+		_ = c.DeleteSubscription(ctx, kb)
+		_ = c.SetReadOnly(ctx, alias, false)
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_, _ = c.DeleteKnowledgeBase(ctx, src)
+		_, _ = c.SweepGenerations(ctx)
+	})
+
+	// Two versions of the team's base, exported as Drive would hold them:
+	// v1 with 2 chunks, then v2 with 3.
+	export := func(source string, chunks int) string {
+		t.Helper()
+		if _, err := c.Rebuild(ctx, src, RebuildOptions{Load: loadDocs(t, c, srcKB, source, chunks)}); err != nil {
+			t.Fatalf("building %s: %v", source, err)
+		}
+		dir := filepath.Join(t.TempDir(), srcKB+"-export")
+		if err := ExportKnowledgeBase(ctx, c, srcKB, ExportOptions{OutputDir: dir, Compress: true}); err != nil {
+			t.Fatalf("exporting %s: %v", source, err)
+		}
+		return dir + ".tar.gz"
+	}
+	name := kb + "-export.tar.gz"
+	v1 := DriveArchive{ID: "file-v1", Name: name, Created: "2026-11-20T10:00:00.000Z", Modified: "2026-11-20T10:00:00.000Z", MD5: "md5-v1"}
+	v2 := DriveArchive{ID: "file-v2", Name: name, Created: "2026-11-20T11:00:00.000Z", Modified: "2026-11-20T09:00:00.000Z", MD5: "md5-v2"}
+	drive := &localDrive{
+		archives: []DriveArchive{v1},
+		paths:    map[string]string{v1.ID: export("v1", 2), v2.ID: export("v2", 3)},
+	}
+
+	sub := Subscription{KB: kb, FolderID: "folder", FolderURL: "https://drive.google.com/drive/folders/folder",
+		ArchiveName: name, State: SubscriptionSyncing, CreatedAt: now()}
+	if err := c.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first sync creates the base, read-only.
+	res, err := c.SyncSubscription(ctx, kb, SyncOptions{Drive: drive})
+	if err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	g1, chunks, sources := baseState(t, c, alias)
+	if res.Rebuild.Previous != "" || g1 != res.Rebuild.Generation || chunks != 2 || strings.Join(sources, ",") != "v1" {
+		t.Fatalf("after the first sync: gen %s (result %+v), %d chunks, sources %v", g1, res, chunks, sources)
+	}
+	if ro, err := c.IsReadOnly(ctx, alias); err != nil || !ro {
+		t.Errorf("the synced base is not read-only (%v)", err)
+	}
+	got, err := c.GetSubscription(ctx, kb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != SubscriptionSynced || got.SyncedFileID != v1.ID || got.SyncedMD5 != v1.MD5 || got.SyncedExportedAt == "" {
+		t.Errorf("after the first sync: %+v", got)
+	}
+
+	// v2 is uploaded. While its sync downloads (holding the lock), a second
+	// sync is refused, and a search loop runs until the sync is done.
+	drive.archives = []DriveArchive{v1, v2}
+	var second error
+	stop := make(chan struct{})
+	type searchResult struct {
+		ids []string
+		err error
+	}
+	results := make(chan searchResult, 10000)
+	searching := make(chan struct{})
+	drive.onDownload = func(ctx context.Context) {
+		_, second = c.SyncSubscription(ctx, kb, SyncOptions{Drive: drive, Force: true})
+		go func() {
+			defer close(searching)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ids, err := searchSources(ctx, c, alias)
+				results <- searchResult{ids, err}
+			}
+		}()
+	}
+	res, err = c.SyncSubscription(ctx, kb, SyncOptions{Drive: drive})
+	close(stop)
+	if err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	<-searching
+	close(results)
+	if !errors.Is(second, ErrRebuildInProgress) {
+		t.Errorf("a sync during the download: err = %v, want ErrRebuildInProgress", second)
+	}
+
+	seen := map[string]int{}
+	for r := range results {
+		if r.err != nil {
+			t.Errorf("search during the sync failed: %v", r.err)
+			continue
+		}
+		joined := strings.Join(r.ids, ",")
+		if joined != "v1,v1" && joined != "v2,v2,v2" {
+			t.Errorf("search during the sync saw %q, want only v1 (2 chunks) or only v2 (3)", joined)
+		}
+		seen[joined]++
+	}
+	// The loop spans the switch: it saw the old content, then the new.
+	if seen["v1,v1"] == 0 || seen["v2,v2,v2"] == 0 {
+		t.Errorf("searches during the sync saw %v, want both the old and the new content", seen)
+	}
+	t.Logf("searches during the sync: %d saw v1, %d saw v2", seen["v1,v1"], seen["v2,v2,v2"])
+
+	g2, chunks, sources := baseState(t, c, alias)
+	if res.Rebuild.Previous != g1 || g2 != res.Rebuild.Generation || chunks != 3 || strings.Join(sources, ",") != "v2" {
+		t.Fatalf("after the second sync: gen %s (result %+v), %d chunks, sources %v", g2, res, chunks, sources)
+	}
+	if ro, _ := c.IsReadOnly(ctx, alias); !ro {
+		t.Error("the base is no longer read-only after a sync")
+	}
+	got, _ = c.GetSubscription(ctx, kb)
+	if got.State != SubscriptionSynced || got.SyncedFileID != v2.ID || got.SyncedMD5 != v2.MD5 {
+		t.Errorf("after the second sync: %+v", got)
+	}
+	if live, _ := c.liveLock(ctx, kb, time.Now()); live {
+		t.Error("the sync left its lock held")
+	}
+
+	// Nothing new: nothing is downloaded.
+	downloads := drive.downloads
+	drive.onDownload = nil
+	res, err = c.SyncSubscription(ctx, kb, SyncOptions{Drive: drive})
+	if err != nil || !res.UpToDate || drive.downloads != downloads {
+		t.Errorf("up-to-date sync: err %v, up to date %v, downloads %d (was %d)", err, res.UpToDate, drive.downloads, downloads)
+	}
+	if gen, _, _ := baseState(t, c, alias); gen != g2 {
+		t.Errorf("an up-to-date sync replaced the base (%s, was %s)", gen, g2)
+	}
+}
