@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 )
 
 // RecordTypeSubscription marks a Drive subscription record in the sources
@@ -142,10 +143,41 @@ func (c *OpenSearchClient) CreateSubscription(ctx context.Context, sub Subscript
 	}
 }
 
-// GetSubscription returns kb's subscription, or ErrSubscriptionNotFound.
+// GetSubscription returns kb's subscription, or ErrSubscriptionNotFound. A
+// sync that died is reported as failed (see reportInterrupted).
 func (c *OpenSearchClient) GetSubscription(ctx context.Context, kb string) (*Subscription, error) {
 	sub, _, err := c.readSubscription(ctx, kb)
-	return sub, err
+	if err != nil {
+		return nil, err
+	}
+	if err := c.reportInterrupted(ctx, sub); err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
+
+// SyncInterruptedError is the last error reported for a sync that stopped
+// without recording its outcome.
+const SyncInterruptedError = "the last sync was interrupted"
+
+// reportInterrupted reports a syncing subscription whose rebuild lock is no
+// longer live as failed: a sync holds the lock until it has recorded its
+// outcome, so the process running it died (or held the lock past its
+// expiry). Only the returned value changes; the record is rewritten by the
+// next sync or check.
+func (c *OpenSearchClient) reportInterrupted(ctx context.Context, sub *Subscription) error {
+	if sub.State != SubscriptionSyncing {
+		return nil
+	}
+	live, err := c.liveLock(ctx, sub.KB, time.Now())
+	if err != nil {
+		return fmt.Errorf("checking whether '%s' is syncing: %w", sub.KB, err)
+	}
+	if !live {
+		sub.State = SubscriptionFailed
+		sub.LastError = SyncInterruptedError
+	}
+	return nil
 }
 
 // readSubscription returns kb's subscription and the version it was read at.
@@ -181,7 +213,8 @@ func (c *OpenSearchClient) readSubscription(ctx context.Context, kb string) (*Su
 	return &sub, v, nil
 }
 
-// ListSubscriptions returns every subscription, sorted by name.
+// ListSubscriptions returns every subscription, sorted by name, with syncs
+// that died reported as failed (see reportInterrupted).
 func (c *OpenSearchClient) ListSubscriptions(ctx context.Context) ([]Subscription, error) {
 	hits, err := c.searchRecords(ctx, []map[string]any{termFilter("record_type", RecordTypeSubscription)})
 	if err != nil {
@@ -192,6 +225,9 @@ func (c *OpenSearchClient) ListSubscriptions(ctx context.Context) ([]Subscriptio
 		var s Subscription
 		if err := json.Unmarshal(h, &s); err != nil {
 			return nil, fmt.Errorf("decoding subscription: %w", err)
+		}
+		if err := c.reportInterrupted(ctx, &s); err != nil {
+			return nil, err
 		}
 		subs = append(subs, s)
 	}

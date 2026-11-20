@@ -70,7 +70,9 @@ behaviour, and sync runs:
 
 The record's `state` is therefore only `syncing` while a live lock exists, except when the process
 dies. Readers report `syncing` with no live lock as `failed`, with the error "the last sync was
-interrupted", so the UI never shows a sync that will not finish. Unsubscribe takes the same lock
+interrupted", so the UI never shows a sync that will not finish. For the same reason subscribe
+takes the lock before creating the record (as `syncing`) and runs the first sync under it, so a
+new subscription is never reported as interrupted before its first sync starts. Unsubscribe takes the same lock
 before deleting, rather than checking for it, so it cannot race a sync that starts in between.
 
 - **Alternative:** a separate subscription lock. Rejected: two locks for the same base could

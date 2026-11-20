@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testSubscription(kb string) Subscription {
@@ -23,6 +24,11 @@ func TestCreateAndGetSubscription(t *testing.T) {
 	c, store := newLockTestClient(t)
 	ctx := context.Background()
 
+	// Subscribe creates the record, syncing, under the lock its first sync
+	// holds.
+	if _, err := c.acquireLock(ctx, "commercial", "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.CreateSubscription(ctx, testSubscription("commercial")); err != nil {
 		t.Fatal(err)
 	}
@@ -164,5 +170,64 @@ func TestSourcesIndexMappingHasSubscriptionFields(t *testing.T) {
 		if _, ok := props[field]; !ok {
 			t.Errorf("new sources index lacks %s", field)
 		}
+	}
+}
+
+func TestSyncingWithoutLiveLockIsReportedInterrupted(t *testing.T) {
+	cases := []struct {
+		name      string
+		lockAt    time.Time // zero: no lock
+		wantState string
+	}{
+		{"no lock", time.Time{}, SubscriptionFailed},
+		{"stale lock", time.Now().Add(-lockExpiry - time.Minute), SubscriptionFailed},
+		{"live lock", time.Now(), SubscriptionSyncing},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newLockTestClient(t)
+			ctx := context.Background()
+			if err := c.CreateSubscription(ctx, testSubscription("commercial")); err != nil { // state syncing
+				t.Fatal(err)
+			}
+			if err := c.CreateSubscription(ctx, syncedSubscription(freshNew)); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.lockAt.IsZero() {
+				if _, err := c.acquireLock(ctx, "Commercial", "ragd (pid 1 on host)", tc.lockAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := c.GetSubscription(ctx, "commercial")
+			if err != nil {
+				t.Fatal(err)
+			}
+			subs, err := c.ListSubscriptions(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(subs) != 2 || subs[0].KB != "commercial" {
+				t.Fatalf("listed %+v", subs)
+			}
+			for _, sub := range []Subscription{*got, subs[0]} {
+				wantErr := ""
+				if tc.wantState == SubscriptionFailed {
+					wantErr = SyncInterruptedError
+				}
+				if sub.State != tc.wantState || sub.LastError != wantErr {
+					t.Errorf("state %q, error %q; want %q, %q", sub.State, sub.LastError, tc.wantState, wantErr)
+				}
+			}
+			if subs[1].State != SubscriptionSynced {
+				t.Errorf("a synced subscription is reported %q", subs[1].State)
+			}
+
+			// The record itself is unchanged, so a sync updates the real state.
+			raw, _, err := c.readSubscription(ctx, "commercial")
+			if err != nil || raw.State != SubscriptionSyncing {
+				t.Errorf("stored state = %v (err %v), want syncing", raw, err)
+			}
+		})
 	}
 }
