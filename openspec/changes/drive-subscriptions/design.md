@@ -124,8 +124,16 @@ is not counted. When Drive gives no checksum, the check falls back to comparing
   - A new version of `landscape-export.tar.gz` through Manage versions: same file ID, same
     checksum (same bytes), and `modifiedTime` set to the upload time (17:17:17Z).
   - So the checksum detects changes as designed, and `modifiedTime` alone does not give "last
-    upload wins". That `createdTime` is the upload time of a fresh upload is assumed, and
-    verified in task 2.3.
+    upload wins".
+- **Task 2.3 (2026-11-20), `gdrive/resolve` returning `createdTime` on the same folder:**
+  - The re-uploaded `livepatch-export.tar.gz` has `createdTime` 17:16:33Z (its upload) and
+    `modifiedTime` 16:29:24Z (the disk's date), so `createdTime` is the upload time of a fresh
+    upload and the rule picks it up.
+  - The new version of `landscape-export.tar.gz` keeps `createdTime` 16:33:08Z (the first
+    upload) with `modifiedTime` 17:17:17Z (the new version), so the later of the two is its last
+    upload.
+  - Of the two `drive-test-export.tar.gz` files, the one uploaded on 11-20 (`createdTime`
+    16:34:10Z) wins over the one uploaded on 11-19.
 - **Alternative:** reading `exported_at` from each archive's manifest. Rejected: it needs a
   download per candidate. `modifiedTime` is what the team controls by uploading.
 
