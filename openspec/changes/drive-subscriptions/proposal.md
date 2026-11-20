@@ -15,7 +15,7 @@ users can now subscribe to a team archive and keep it current without re-embeddi
 - **Subscribe to a Drive archive.** A user picks archives from a Drive folder and subscribes to
   each one. A subscription is matched by folder and archive name, not by Drive file ID, so it
   survives the team deleting an old tarball and uploading a new one. When several archives in
-  the folder match, the most recently modified one wins.
+  the folder match, the most recently uploaded one wins.
 - **Subscribed bases are read-only.** The first sync creates the base read-only, and every sync
   keeps it read-only. All existing read-only refusals apply (ingest, forget, label changes,
   `knowledge delete`).

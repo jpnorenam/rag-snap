@@ -97,13 +97,17 @@ take the lock; mark `syncing`; download to a temp file; `replaceFromArchive`; re
 lock; remove the temp file. Any error records `state: failed` and `last_error`, keeping the
 previous synced fields.
 
-### Newest archive: exact name, latest `modifiedTime`; changed means different content
+### Newest archive: exact name, last upload; changed means different content
 
 `ListDriveArchives(folder)` returns `modifiedTime`, and is extended to request `md5Checksum` (also
 returned by `gdrive/resolve`), which
 Drive keeps for every uploaded (non-Google-Docs) file. Matching is on the exact file name,
-case-sensitive, as Drive shows it. Among matches, the latest `modifiedTime` wins, ties broken by
-file ID for a stable answer.
+case-sensitive, as Drive shows it. Among matches, the last upload wins: the latest of each file's
+`createdTime` and `modifiedTime`, ties broken by file ID for a stable answer. `modifiedTime` alone
+is not the upload time (see the spike below): a browser upload keeps the file's own date from the
+uploader's disk, so a re-uploaded older export would lose to a newer one uploaded before it.
+`createdTime` is the upload time of a fresh upload, and a new version (Manage versions) sets
+`modifiedTime` to its upload time, so the later of the two is the last upload in both cases.
 
 A check reports `update_available` when the winner's `md5Checksum` differs from the recorded
 `synced_md5`. That counts a re-upload of new content and a new version of the same file as
@@ -111,10 +115,17 @@ updates. A metadata-only edit (a rename back, a description) or a re-upload of t
 is not counted. When Drive gives no checksum, the check falls back to comparing
 `(file ID, modifiedTime)`.
 
-- **Spike 1.1 (2026-11-20), two files with one name:** listing the test folder through
-  `gdrive/resolve` returned both `drive-test-export.tar.gz` files, with distinct file IDs and
-  `modifiedTime`s (2026-11-19T18:27Z and 2026-11-20T16:34Z). The other cases need
-  `md5Checksum`, which resolve does not return before task 2.0.
+- **Spike 1.1 (2026-11-20), through `gdrive/resolve` on a My Drive folder:**
+  - Two files with one name: both listed, with distinct IDs and `modifiedTime`s, and the same
+    `md5Checksum` (identical bytes), so an identical re-upload reads as up to date.
+  - Deleting `livepatch-export.tar.gz` and uploading it again: new file ID, same checksum, and a
+    `modifiedTime` equal to the local file's mtime to the millisecond (16:29:24.688Z), not the
+    upload time.
+  - A new version of `landscape-export.tar.gz` through Manage versions: same file ID, same
+    checksum (same bytes), and `modifiedTime` set to the upload time (17:17:17Z).
+  - So the checksum detects changes as designed, and `modifiedTime` alone does not give "last
+    upload wins". That `createdTime` is the upload time of a fresh upload is assumed, and
+    verified in task 2.3.
 - **Alternative:** reading `exported_at` from each archive's manifest. Rejected: it needs a
   download per candidate. `modifiedTime` is what the team controls by uploading.
 
@@ -209,7 +220,8 @@ own token. `knowledge subscription` follows the same rule.
   daemon and later synced by the CLI with no daemon running uses the CLI's account. A "no
   access" error names the connected account, and usage.md says which login each mode uses.
 - [The team uploads an older archive after a newer one] → The latest upload wins, so the base
-  goes back to the older content. Matching on upload time is what makes "replace the file" work,
+  goes back to the older content. Matching on upload time (not `modifiedTime`, which keeps the
+  uploader's file date) is what makes "replace the file" work,
   and the manifest's `exported_at` is shown on the Drive tab after a sync so a step back is
   visible.
 - [A legacy base with the subscribed name] → Counted as taken. The error tells the user to

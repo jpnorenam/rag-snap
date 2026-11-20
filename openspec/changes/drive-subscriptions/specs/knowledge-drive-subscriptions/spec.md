@@ -40,7 +40,8 @@ SHALL record the subscription and run a first sync that creates the base.
 
 A subscription SHALL identify its archive by Drive folder and archive file name, not by Drive
 file ID, so that replacing the file in the folder keeps the subscription. When several files in
-the folder have the subscribed name, the most recently modified one SHALL be used.
+the folder have the subscribed name, the one uploaded most recently (as a new file or as a new
+version of a file) SHALL be used.
 
 #### Scenario: The team replaces the archive
 
@@ -50,7 +51,13 @@ the folder have the subscribed name, the most recently modified one SHALL be use
 #### Scenario: Several archives with the same name
 
 - **WHEN** a folder holds two files named `commercial-export.tar.gz`
-- **THEN** the subscription uses the one modified most recently
+- **THEN** the subscription uses the one uploaded most recently
+
+#### Scenario: An older export is uploaded after a newer one
+
+- **WHEN** a folder holds `commercial-export.tar.gz` exported today, and the team then uploads an
+  archive with the same name exported last week
+- **THEN** the subscription uses last week's archive, because it was uploaded last
 
 ### Requirement: Check a subscription for an update
 
