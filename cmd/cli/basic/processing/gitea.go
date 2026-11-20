@@ -52,25 +52,52 @@ func ListGiteaRepoFiles(baseURL, owner, repo, branch, pathFilter string, extensi
 		return RepoListing{}, fmt.Errorf("resolving branch to commit: %w", err)
 	}
 
-	treeURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/git/trees/%s?recursive=true", baseURL, owner, repo, commitSHA)
-	body, err := giteaGET(treeURL, token)
-	if err != nil {
-		return RepoListing{}, fmt.Errorf("fetching repository tree: %w", err)
-	}
-	defer body.Close()
-
 	namespace := GiteaRepoNamespace(baseURL, owner, repo)
-	entries, truncated, err := parseRepoTree(body, pathFilter, extensions, func(path string) RepoEntry {
+	entry := func(path string) RepoEntry {
 		return RepoEntry{
 			RawURL: fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s?ref=%s",
 				baseURL, owner, repo, path, url.QueryEscape(branch)),
 			SourceID: RepoSourceID(namespace, path),
 		}
-	})
-	if err != nil {
-		return RepoListing{}, err
+	}
+
+	// Gitea pages the recursive tree (at most 1000 entries per page on
+	// default settings) and sets "truncated" while more pages follow, so read
+	// pages until one is not truncated. A large repository's docs can sit
+	// entirely past the first page.
+	var entries []RepoEntry
+	truncated := true
+	for page := 1; truncated && page <= giteaMaxTreePages; page++ {
+		pageEntries, pageTruncated, count, err := giteaTreePage(baseURL, owner, repo, commitSHA, page, pathFilter, extensions, token, entry)
+		if err != nil {
+			return RepoListing{}, err
+		}
+		entries = append(entries, pageEntries...)
+		truncated = pageTruncated && count > 0
 	}
 	return RepoListing{Entries: entries, Branch: branch, Truncated: truncated}, nil
+}
+
+// giteaMaxTreePages bounds the tree pagination loop: 1000 pages of 1000
+// entries is far beyond any documentation repository.
+const giteaMaxTreePages = 1000
+
+// giteaTreePage fetches one page of a recursive git tree and returns the
+// matching entries, whether more pages follow, and how many tree items the
+// page held.
+func giteaTreePage(baseURL, owner, repo, commitSHA string, page int, pathFilter string, extensions []string, token string, entry func(path string) RepoEntry) ([]RepoEntry, bool, int, error) {
+	treeURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/git/trees/%s?recursive=true&page=%d", baseURL, owner, repo, commitSHA, page)
+	body, err := giteaGET(treeURL, token)
+	if err != nil {
+		return nil, false, 0, fmt.Errorf("fetching repository tree (page %d): %w", page, err)
+	}
+	defer body.Close()
+
+	var tree repoTree
+	if err := json.NewDecoder(body).Decode(&tree); err != nil {
+		return nil, false, 0, fmt.Errorf("parsing tree response (page %d): %w", page, err)
+	}
+	return filterRepoTree(tree, pathFilter, extensions, entry), tree.Truncated, len(tree.Tree), nil
 }
 
 // giteaDefaultBranch returns the default branch of a Gitea repository.

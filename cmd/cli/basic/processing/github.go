@@ -50,7 +50,12 @@ func parseRepoTree(r io.Reader, pathFilter string, extensions []string, entry fu
 	if err := json.NewDecoder(r).Decode(&tree); err != nil {
 		return nil, false, fmt.Errorf("parsing tree response: %w", err)
 	}
+	return filterRepoTree(tree, pathFilter, extensions, entry), tree.Truncated, nil
+}
 
+// filterRepoTree keeps the blobs of a decoded tree under pathFilter whose
+// extension is in extensions.
+func filterRepoTree(tree repoTree, pathFilter string, extensions []string, entry func(path string) RepoEntry) []RepoEntry {
 	extSet := make(map[string]struct{}, len(extensions))
 	for _, ext := range extensions {
 		extSet[ext] = struct{}{}
@@ -72,7 +77,7 @@ func parseRepoTree(r io.Reader, pathFilter string, extensions []string, entry fu
 		e.SHA = item.SHA
 		entries = append(entries, e)
 	}
-	return entries, tree.Truncated, nil
+	return entries
 }
 
 // RepoSourceID returns the source id for a file within a repository: the
