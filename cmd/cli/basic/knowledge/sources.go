@@ -761,12 +761,28 @@ func (c *OpenSearchClient) deleteGenerationRecords(ctx context.Context, generati
 
 // DeleteKnowledgeBase deletes a base: its generation(s), the records of those
 // generations, and the alias. It returns the number of source records removed.
-// A read-only base is refused. A legacy (v0) base is deleted with its v0
-// records; the v0 records index goes once no legacy base remains.
+// A subscribed base is refused with a SubscribedError (its subscription is
+// removed with the base by unsubscribing), then a read-only one. A legacy (v0)
+// base is deleted with its v0 records; the v0 records index goes once no
+// legacy base remains.
 func (c *OpenSearchClient) DeleteKnowledgeBase(ctx context.Context, indexName string) (int, error) {
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.refuseSubscribed(ctx, kb); err != nil {
+		return 0, err
+	}
 	if err := c.CheckWritable(ctx, indexName); err != nil {
 		return 0, err
 	}
+	return c.deleteBase(ctx, indexName)
+}
+
+// deleteBase is DeleteKnowledgeBase without its checks, for unsubscribe,
+// which deletes a read-only base it owns. Deleting an index is not stopped by
+// its write block.
+func (c *OpenSearchClient) deleteBase(ctx context.Context, indexName string) (int, error) {
 	legacy, err := c.IsLegacy(ctx, indexName)
 	if err != nil {
 		return 0, err

@@ -24,7 +24,7 @@
 ## 4. Names, read-only and unsubscribe
 
 - [x] 4.1 Treat subscription names as taken in subscribe, `knowledge create`, local import and Drive import, with an error naming the base; unit-test each refusal, including a subscription whose first sync failed
-- [ ] 4.2 Add `SubscribedError` (matches a new `ErrSubscribed`) and refuse `DeleteKnowledgeBase` on a subscribed base before the read-only check; unit-test the error and its message
+- [x] 4.2 Add `SubscribedError` (matches a new `ErrSubscribed`) and refuse `DeleteKnowledgeBase` on a subscribed base before the read-only check; unit-test the error and its message
 - [ ] 4.3 Implement unsubscribe under the rebuild lock (refused with `ErrRebuildInProgress` while a sync holds it): delete the base through the internal path that skips the read-only check, then delete the record (keep the record if the delete fails); integration-test against the live cluster
 - [ ] 4.4 Add the `Subscription` summary to `IndexInfo` from one search per list call; verify with an integration test that listing a subscribed and a local base issues one subscription query
 

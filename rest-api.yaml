@@ -946,8 +946,9 @@ paths:
         delete:
             description: |-
                 Deletes the base and its source metadata. No interactive confirmation at the
-                API layer. A read-only base fails with 409. Deleting a legacy (pre-v1) base
-                also removes its v0 source records.
+                API layer. A read-only base fails with 409, and so does a base subscribed to
+                a Drive archive (remove the subscription instead). Deleting a legacy
+                (pre-v1) base also removes its v0 source records.
             operationId: knowledgeDelete
             parameters:
                 - description: The knowledge base name.

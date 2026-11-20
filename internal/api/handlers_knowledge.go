@@ -309,8 +309,9 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 // Delete a knowledge base.
 //
 // Deletes the base and its source metadata. No interactive confirmation at the
-// API layer. A read-only base fails with 409. Deleting a legacy (pre-v1) base
-// also removes its v0 source records.
+// API layer. A read-only base fails with 409, and so does a base subscribed to
+// a Drive archive (remove the subscription instead). Deleting a legacy
+// (pre-v1) base also removes its v0 source records.
 //
 //	Responses:
 //	  200: syncResponse
@@ -462,13 +463,13 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // sourceErrorStatus maps a knowledge error to an HTTP status: a missing base
-// or source is 404, a legacy (pre-v1) or read-only base is 409, anything else
-// 500.
+// or source is 404, a legacy (pre-v1), read-only or subscribed base is 409,
+// anything else 500.
 func sourceErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, knowledge.ErrKnowledgeBaseNotFound), errors.Is(err, knowledge.ErrSourceNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly):
+	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly), errors.Is(err, knowledge.ErrSubscribed):
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

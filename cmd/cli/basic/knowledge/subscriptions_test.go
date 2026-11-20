@@ -231,3 +231,29 @@ func TestSyncingWithoutLiveLockIsReportedInterrupted(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteSubscribedBaseIsRefused(t *testing.T) {
+	c, store := newLockTestClient(t)
+	ctx := context.Background()
+	if err := c.CreateSubscription(ctx, syncedSubscription(freshNew)); err != nil {
+		t.Fatal(err)
+	}
+	store.bases[FullIndexName(roBase)] = true
+	docs := len(store.docs)
+
+	// Refused before the read-only check: the fake store cannot answer that
+	// check, so reaching it would fail with another error.
+	_, err := c.DeleteKnowledgeBase(ctx, FullIndexName(roBase))
+	var sub *SubscribedError
+	if !errors.As(err, &sub) || !errors.Is(err, ErrSubscribed) || errors.Is(err, ErrReadOnly) {
+		t.Fatalf("err = %v, want a SubscribedError", err)
+	}
+	want := "knowledge base 'docs' is subscribed to a Drive archive; remove the subscription with " +
+		"`knowledge subscription remove docs`, which also deletes the base"
+	if err.Error() != want {
+		t.Errorf("message = %q\nwant      %q", err.Error(), want)
+	}
+	if len(store.docs) != docs {
+		t.Error("the refused delete changed the store")
+	}
+}

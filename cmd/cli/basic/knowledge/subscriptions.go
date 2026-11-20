@@ -34,6 +34,38 @@ var (
 	ErrNameTaken = errors.New("knowledge base name is taken")
 )
 
+// ErrSubscribed is matched (errors.Is) when a change is refused because the
+// base is subscribed to a Drive archive. The concrete error is a
+// *SubscribedError.
+var ErrSubscribed = errors.New("knowledge base is subscribed to a Drive archive")
+
+// SubscribedError reports a base that only its subscription may change or
+// remove.
+type SubscribedError struct {
+	KB string
+}
+
+func (e *SubscribedError) Error() string {
+	return fmt.Sprintf("knowledge base '%s' is subscribed to a Drive archive; "+
+		"remove the subscription with `knowledge subscription remove %s`, which also deletes the base", e.KB, e.KB)
+}
+
+// Is makes errors.Is(err, ErrSubscribed) match a SubscribedError.
+func (e *SubscribedError) Is(target error) bool { return target == ErrSubscribed }
+
+// refuseSubscribed returns a SubscribedError when kb has a subscription.
+func (c *OpenSearchClient) refuseSubscribed(ctx context.Context, kb string) error {
+	_, _, err := c.readSubscription(ctx, kb)
+	switch {
+	case err == nil:
+		return &SubscribedError{KB: kb}
+	case errors.Is(err, ErrSubscriptionNotFound):
+		return nil
+	default:
+		return err
+	}
+}
+
 // NameTakenError names the base or subscription that already uses a name. It
 // matches ErrNameTaken.
 type NameTakenError struct {

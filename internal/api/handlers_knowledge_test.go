@@ -211,3 +211,12 @@ func TestSearchMatchedAndCount(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceErrorStatusMapsSubscribed(t *testing.T) {
+	if got := sourceErrorStatus(&knowledge.SubscribedError{KB: "docs"}); got != http.StatusConflict {
+		t.Errorf("subscribed base: %d, want 409", got)
+	}
+	if got := sourceErrorStatus(&knowledge.ReadOnlyError{KB: "docs"}); got != http.StatusConflict {
+		t.Errorf("read-only base: %d, want 409", got)
+	}
+}
