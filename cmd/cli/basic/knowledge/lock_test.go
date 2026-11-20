@@ -24,6 +24,12 @@ type fakeDocStore struct {
 	docs  map[string]json.RawMessage
 	seqs  map[string]int64
 	nextS int64
+
+	// mappingPuts holds the bodies of PUT _mapping requests.
+	mappingPuts []map[string]any
+	// beforeWrite, when set, runs (unlocked) before each conditional _doc
+	// write, so a test can slip in a competing write.
+	beforeWrite func()
 }
 
 func newFakeDocStore() *fakeDocStore {
@@ -31,10 +37,25 @@ func newFakeDocStore() *fakeDocStore {
 }
 
 func (f *fakeDocStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if hook := f.beforeWrite; hook != nil && r.Method == http.MethodPut && r.URL.Query().Get("if_seq_no") != "" {
+		f.beforeWrite = nil // once
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK) // the sources index exists
+		return
+	}
+	switch r.URL.Path {
+	case "/" + sourcesIndexName + "/_mapping":
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mappingPuts = append(f.mappingPuts, body)
+		_, _ = io.WriteString(w, `{"acknowledged":true}`)
+		return
+	case "/" + sourcesIndexName + "/_search":
+		f.search(w, r)
 		return
 	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"+sourcesIndexName+"/"), "/", 2)
@@ -101,6 +122,36 @@ func (f *fakeDocStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
 	}
+}
+
+// search answers a bool/filter query of term clauses, the shape
+// searchRecords sends.
+func (f *fakeDocStore) search(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Query struct {
+			Bool struct {
+				Filter []map[string]map[string]string `json:"filter"`
+			} `json:"bool"`
+		} `json:"query"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&q)
+	hits := []string{}
+	for _, doc := range f.docs {
+		var fields map[string]any
+		_ = json.Unmarshal(doc, &fields)
+		match := true
+		for _, clause := range q.Query.Bool.Filter {
+			for field, want := range clause["term"] {
+				if fmt.Sprint(fields[field]) != want {
+					match = false
+				}
+			}
+		}
+		if match {
+			hits = append(hits, `{"_source":`+string(doc)+`}`)
+		}
+	}
+	_, _ = fmt.Fprintf(w, `{"hits":{"hits":[%s]}}`, strings.Join(hits, ","))
 }
 
 func newLockTestClient(t *testing.T) (*OpenSearchClient, *fakeDocStore) {

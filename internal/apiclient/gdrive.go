@@ -21,6 +21,7 @@ type GdriveArchive struct {
 	Size     int64  `json:"size"`
 	Modified string `json:"modified,omitempty"`
 	MD5      string `json:"md5,omitempty"`
+	Created  string `json:"created,omitempty"`
 }
 
 // GdriveResolution is a Drive URL resolved by the daemon: "folder" or "file",

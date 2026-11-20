@@ -19,6 +19,7 @@ export interface GdriveArchive {
   size: number;
   modified?: string;
   md5?: string;
+  created?: string;
 }
 
 // GdriveResolveResult is the outcome of resolving a Drive URL.

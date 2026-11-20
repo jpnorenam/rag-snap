@@ -139,7 +139,7 @@ func ensureDaemonDriveConnected(ctx context.Context, dc *apiclient.Client) error
 func toDriveArchives(in []apiclient.GdriveArchive) []knowledge.DriveArchive {
 	out := make([]knowledge.DriveArchive, len(in))
 	for i, a := range in {
-		out[i] = knowledge.DriveArchive{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified, MD5: a.MD5}
+		out[i] = knowledge.DriveArchive{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified, MD5: a.MD5, Created: a.Created}
 	}
 	return out
 }
@@ -147,7 +147,7 @@ func toDriveArchives(in []apiclient.GdriveArchive) []knowledge.DriveArchive {
 func fromDriveArchives(in []knowledge.DriveArchive) []apiclient.GdriveArchive {
 	out := make([]apiclient.GdriveArchive, len(in))
 	for i, a := range in {
-		out[i] = apiclient.GdriveArchive{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified, MD5: a.MD5}
+		out[i] = apiclient.GdriveArchive{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified, MD5: a.MD5, Created: a.Created}
 	}
 	return out
 }

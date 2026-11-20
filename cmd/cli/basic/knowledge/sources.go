@@ -227,7 +227,7 @@ func (c *OpenSearchClient) getOrCreateSourcesIndex(ctx context.Context) error {
 func buildSourcesIndexBody() map[string]any {
 	keyword := map[string]any{"type": "keyword"}
 	date := map[string]any{"type": "date", "format": dateMapping}
-	return map[string]any{
+	body := map[string]any{
 		"settings": map[string]any{
 			"index": map[string]any{
 				"number_of_shards":   "1",
@@ -286,6 +286,12 @@ func buildSourcesIndexBody() map[string]any {
 			},
 		},
 	}
+	// Drive subscriptions (subscriptions.go).
+	props := body["mappings"].(map[string]any)["properties"].(map[string]any)
+	for field, mapping := range subscriptionMappingProperties() {
+		props[field] = mapping
+	}
+	return body
 }
 
 // currentGeneration returns the generation the base indexName serves, or

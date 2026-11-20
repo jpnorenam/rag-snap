@@ -38,7 +38,7 @@ func newFakeDrive(t *testing.T) *fakeDrive {
 		switch kind {
 		case "list":
 			_, _ = io.WriteString(w, `{"files":[
-				{"id":"a1","name":"kb-export.tar.gz","size":"10","modifiedTime":"2026-11-19T18:27:18.763Z","md5Checksum":"aaa"},
+				{"id":"a1","name":"kb-export.tar.gz","size":"10","modifiedTime":"2026-11-19T18:27:18.763Z","md5Checksum":"aaa","createdTime":"2026-11-19T18:27:20.000Z"},
 				{"id":"b2","name":"kb-export.tar.gz","size":"10","modifiedTime":"2026-11-20T16:34:18.768Z"}]}`)
 		case "get":
 			_, _ = io.WriteString(w, `{"id":"a1","name":"kb-export.tar.gz","size":"10","modifiedTime":"2026-11-19T18:27:18.763Z","md5Checksum":"aaa"}`)
@@ -71,8 +71,10 @@ func TestListDriveArchivesIncludesSharedDrivesAndChecksums(t *testing.T) {
 	if q.Get("supportsAllDrives") != "true" || q.Get("includeItemsFromAllDrives") != "true" {
 		t.Errorf("listing params = %v, want supportsAllDrives and includeItemsFromAllDrives true", q)
 	}
-	if !strings.Contains(q.Get("fields"), "md5Checksum") {
-		t.Errorf("fields = %q, want md5Checksum", q.Get("fields"))
+	for _, field := range []string{"md5Checksum", "createdTime", "modifiedTime"} {
+		if !strings.Contains(q.Get("fields"), field) {
+			t.Errorf("fields = %q, want %s", q.Get("fields"), field)
+		}
 	}
 
 	if len(archives) != 2 {
@@ -84,8 +86,8 @@ func TestListDriveArchivesIncludesSharedDrivesAndChecksums(t *testing.T) {
 	if archives[0].MD5 != "aaa" || archives[1].MD5 != "" {
 		t.Errorf("md5 = %q, %q; want aaa and empty (no checksum)", archives[0].MD5, archives[1].MD5)
 	}
-	if archives[1].Modified != "2026-11-20T16:34:18.768Z" {
-		t.Errorf("modified = %q", archives[1].Modified)
+	if archives[1].Modified != "2026-11-20T16:34:18.768Z" || archives[0].Created != "2026-11-19T18:27:20.000Z" {
+		t.Errorf("modified = %q, created = %q", archives[1].Modified, archives[0].Created)
 	}
 }
 

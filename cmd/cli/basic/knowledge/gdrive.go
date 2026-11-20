@@ -49,6 +49,9 @@ type DriveArchive struct {
 	// MD5 is the content checksum Drive keeps for uploaded files, or "" when
 	// Drive reports none.
 	MD5 string
+	// Created is when the file was created in Drive (RFC 3339), which for a
+	// fresh upload is the upload time; "" when unavailable.
+	Created string
 }
 
 // DriveURLKind distinguishes a Drive folder URL from a single-file URL.
@@ -103,6 +106,7 @@ type driveFileMeta struct {
 	Size         string `json:"size"`
 	ModifiedTime string `json:"modifiedTime"`
 	MD5Checksum  string `json:"md5Checksum"`
+	CreatedTime  string `json:"createdTime"`
 }
 
 // toArchive converts Drive file metadata into a DriveArchive, parsing the
@@ -110,7 +114,7 @@ type driveFileMeta struct {
 func (m driveFileMeta) toArchive() DriveArchive {
 	var size int64 = -1
 	fmt.Sscanf(m.Size, "%d", &size) //nolint:errcheck // size is best-effort
-	return DriveArchive{ID: m.ID, Name: m.Name, Size: size, Modified: m.ModifiedTime, MD5: m.MD5Checksum}
+	return DriveArchive{ID: m.ID, Name: m.Name, Size: size, Modified: m.ModifiedTime, MD5: m.MD5Checksum, Created: m.CreatedTime}
 }
 
 // driveGET performs an authenticated GET against the Drive API.
@@ -137,7 +141,7 @@ func ListDriveArchives(ctx context.Context, folderID, accessToken string) ([]Dri
 			"'%s' in parents and name contains '.tar.gz' and trashed = false",
 			folderID,
 		))
-		q.Set("fields", "nextPageToken,files(id,name,size,modifiedTime,md5Checksum)")
+		q.Set("fields", "nextPageToken,files(id,name,size,createdTime,modifiedTime,md5Checksum)")
 		q.Set("pageSize", "100")
 		setAllDrives(q, true)
 		if pageToken != "" {
@@ -215,7 +219,7 @@ func GetDriveFileName(ctx context.Context, fileID, accessToken string) (string, 
 // ID. accessToken must be a valid OAuth2 access token with drive.readonly scope.
 func GetDriveFile(ctx context.Context, fileID, accessToken string) (DriveArchive, error) {
 	q := url.Values{}
-	q.Set("fields", "id,name,size,modifiedTime,md5Checksum")
+	q.Set("fields", "id,name,size,createdTime,modifiedTime,md5Checksum")
 	setAllDrives(q, false)
 	apiURL := fmt.Sprintf("%s/%s?%s", driveAPIBase, fileID, q.Encode())
 

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,10 @@ type OpenSearchClient struct {
 	ingestPipeline   string
 	rerankModelID    string
 	searchPipeline   string
+
+	// subscriptionMappingReady records that EnsureSubscriptionMapping has
+	// added the subscription fields to the sources index.
+	subscriptionMappingReady atomic.Bool
 }
 
 // URL returns the OpenSearch server URL.
@@ -248,7 +253,11 @@ func (c *OpenSearchClient) Init(ctx context.Context, hooks InitHooks) error {
 
 	// Ensure the sources metadata index exists
 	if err := withProgress("Setting up sources metadata index", func() error {
-		return c.getOrCreateSourcesIndex(ctx)
+		if err := c.getOrCreateSourcesIndex(ctx); err != nil {
+			return err
+		}
+		// An index created before subscriptions gains their fields here.
+		return c.EnsureSubscriptionMapping(ctx)
 	}); err != nil {
 		return fmt.Errorf("error setting up sources metadata index: %w", err)
 	}
