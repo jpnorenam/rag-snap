@@ -85,9 +85,17 @@ func (c *OpenSearchClient) InitPipelines(ctx context.Context, hooks InitHooks) e
 	return nil
 }
 
-// ListIndexes retrieves all indexes matching the knowledge base pattern.
+// ListIndexes retrieves all indexes matching the knowledge base pattern, with
+// each subscribed base's subscription summary.
 func (c *OpenSearchClient) ListIndexes(ctx context.Context) ([]IndexInfo, error) {
-	return c.catIndexes(ctx)
+	bases, err := c.catIndexes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.attachSubscriptions(ctx, bases); err != nil {
+		return nil, fmt.Errorf("listing subscriptions: %w", err)
+	}
+	return bases, nil
 }
 
 // CreateIndex ensures the named base exists. A legacy (v0) base of the same

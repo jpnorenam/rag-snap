@@ -269,6 +269,41 @@ type IndexInfo struct {
 	Legacy bool `json:"legacy,omitempty"`
 	// ReadOnly marks a base whose changes are refused (see CheckWritable).
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Subscription is set when the base is subscribed to a Drive archive.
+	Subscription *SubscriptionSummary `json:"subscription,omitempty"`
+}
+
+// SubscriptionSummary is the part of a base's subscription shown with the
+// base: its state (an interrupted sync reads as failed), the last sync time
+// and the synced archive's modified time (DateFormat, UTC).
+type SubscriptionSummary struct {
+	State            string `json:"state"`
+	SyncedAt         string `json:"synced_at,omitempty"`
+	SyncedModifiedAt string `json:"synced_modified_at,omitempty"`
+}
+
+// attachSubscriptions sets each subscribed base's Subscription, from one
+// search for every subscription rather than one per base.
+func (c *OpenSearchClient) attachSubscriptions(ctx context.Context, bases []IndexInfo) error {
+	subs, err := c.ListSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	subscribed := make(map[string]*SubscriptionSummary, len(subs))
+	for _, sub := range subs {
+		subscribed[strings.ToLower(sub.KB)] = sub.Summary()
+	}
+	for i := range bases {
+		if kb, err := KnowledgeBaseNameFromIndex(bases[i].Name); err == nil {
+			bases[i].Subscription = subscribed[strings.ToLower(kb)]
+		}
+	}
+	return nil
+}
+
+// Summary returns the part of s shown with its base.
+func (s Subscription) Summary() *SubscriptionSummary {
+	return &SubscriptionSummary{State: s.State, SyncedAt: s.SyncedAt, SyncedModifiedAt: s.SyncedModifiedAt}
 }
 
 // GenerationName returns the concrete index name for a new generation of the

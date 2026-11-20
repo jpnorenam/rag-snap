@@ -3,14 +3,21 @@
 package knowledge
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -466,5 +473,78 @@ func TestIntegrationSubscribeUnsubscribe(t *testing.T) {
 	// The name is free again.
 	if err := c.CreateIndex(ctx, alias); err != nil {
 		t.Errorf("create after unsubscribing: %v", err)
+	}
+}
+
+// TestIntegrationListShowsSubscriptions lists a subscribed and a local base
+// through a counting proxy: the subscribed one carries its summary, the local
+// one none, and the listing issues one subscription search in all.
+func TestIntegrationListShowsSubscriptions(t *testing.T) {
+	direct := integrationClient(t)
+	ctx := context.Background()
+	if err := direct.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UnixNano()
+	subKB, localKB := fmt.Sprintf("itest-lsub-%d", stamp), fmt.Sprintf("itest-llocal-%d", stamp)
+	t.Cleanup(func() {
+		_ = direct.DeleteSubscription(ctx, subKB)
+		_, _ = direct.DeleteKnowledgeBase(ctx, FullIndexName(subKB))
+		_, _ = direct.DeleteKnowledgeBase(ctx, FullIndexName(localKB))
+	})
+	// The subscribed base is created before its subscription, since a
+	// subscribed name refuses create; a sync would build it read-only.
+	for _, kb := range []string{subKB, localKB} {
+		if err := direct.CreateIndex(ctx, FullIndexName(kb)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := direct.CreateSubscription(ctx, Subscription{KB: subKB, FolderID: "f", FolderURL: "https://drive.google.com/drive/folders/f",
+		ArchiveName: subKB + "-export.tar.gz", State: SubscriptionSynced, SyncedAt: "2026-11-20 18:00:00",
+		SyncedModifiedAt: "2026-11-20 16:29:24", CreatedAt: now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := url.Parse(os.Getenv("OPENSEARCH_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subscriptionSearches atomic.Int32
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // test cluster
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+sourcesIndexName+"/_search" {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(RecordTypeSubscription)) {
+				subscriptionSearches.Add(1)
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := newClient(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bases, err := c.ListIndexes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := subscriptionSearches.Load(); n != 1 {
+		t.Errorf("listing issued %d subscription searches, want 1", n)
+	}
+	found := map[string]IndexInfo{}
+	for _, b := range bases {
+		found[b.Name] = b
+	}
+	sub, local := found[FullIndexName(subKB)], found[FullIndexName(localKB)]
+	if sub.Subscription == nil || sub.Subscription.State != SubscriptionSynced ||
+		sub.Subscription.SyncedAt != "2026-11-20 18:00:00" || sub.Subscription.SyncedModifiedAt != "2026-11-20 16:29:24" {
+		t.Errorf("subscribed base: %+v (subscription %+v)", sub, sub.Subscription)
+	}
+	if local.Name == "" || local.Subscription != nil {
+		t.Errorf("local base: %+v, want listed with no subscription", local)
 	}
 }
