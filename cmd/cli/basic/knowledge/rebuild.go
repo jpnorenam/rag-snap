@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -75,9 +76,29 @@ func (c *OpenSearchClient) Rebuild(ctx context.Context, indexName string, opts R
 	if err != nil {
 		return RebuildResult{}, err
 	}
+	// Release must run even when ctx is cancelled.
+	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+
+	return c.rebuildLocked(ctx, indexName, lock, opts)
+}
+
+// rebuildLocked is Rebuild for a caller that already holds kb's rebuild lock
+// and keeps holding it around the rebuild, such as a Drive sync, which takes
+// the lock before downloading. It does not release the lock. opts.Owner is
+// unused: the lock is already taken.
+func (c *OpenSearchClient) rebuildLocked(ctx context.Context, indexName string, lock *baseLock, opts RebuildOptions) (RebuildResult, error) {
+	if opts.Load == nil {
+		return RebuildResult{}, errors.New("rebuild: no content loader")
+	}
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return RebuildResult{}, err
+	}
+	if lock == nil || !strings.EqualFold(lock.kb, kb) {
+		return RebuildResult{}, fmt.Errorf("rebuild of '%s' without its rebuild lock", kb)
+	}
 	// Cleanup must run even when ctx is cancelled.
 	bg := context.WithoutCancel(ctx)
-	defer func() { _ = c.releaseLock(bg, lock) }()
 
 	previous, err := c.currentGeneration(ctx, indexName)
 	switch {

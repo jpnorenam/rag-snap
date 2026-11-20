@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ImportOptions configures a knowledge base import.
@@ -318,50 +319,14 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		}
 	}
 
-	if err := client.getOrCreateIndexTemplate(ctx); err != nil {
-		return fmt.Errorf("setting up index template: %w", err)
-	}
-	if err := client.CreateSourcesIndex(ctx); err != nil {
-		return fmt.Errorf("setting up sources index: %w", err)
-	}
-	bin, nodeDir, err := findElasticdump()
-	if err != nil {
-		return fmt.Errorf("elasticdump not found: %w", err)
-	}
-
-	sourcesImported := 0
-	load := func(ctx context.Context, generation string) error {
-		// Embeddings are kept as exported: the generation has no ingest pipeline.
-		fmt.Println("Importing document data...")
-		if err := runElasticdump(ctx, bin, nodeDir, []string{
-			"--input=" + filepath.Join(inputDir, "data.json"),
-			"--output=" + client.AuthenticatedURL("/"+generation),
-			"--type=data",
-			"--limit=100",
-			"--tlsVerification=false",
-			"--noRefresh",
-		}, os.Stdout, os.Stderr); err != nil {
-			return fmt.Errorf("importing data: %w", err)
-		}
-		fmt.Println("Importing source metadata...")
-		n, err := importRecords(ctx, client, filepath.Join(inputDir, "sources.json"), targetIndex, generation)
+	res, sourcesImported, err := func() (RebuildResult, int, error) {
+		lock, err := client.acquireLock(ctx, kbName, processOwner(), time.Now())
 		if err != nil {
-			return fmt.Errorf("importing sources: %w", err)
+			return RebuildResult{}, 0, err
 		}
-		sourcesImported = n
-		if label := manifest.Settings.DefaultLabel; label != "" {
-			if err := client.updateMeta(ctx, generation, map[string]any{metaDefaultLabel: label}); err != nil {
-				return fmt.Errorf("applying the default label: %w", err)
-			}
-		}
-		return nil
-	}
-
-	res, err := client.Rebuild(ctx, targetIndex, RebuildOptions{
-		Load:            load,
-		ExpectedChunks:  &manifest.ChunkCount,
-		ExpectedSources: &manifest.SourceCount,
-	})
+		defer func() { _ = client.releaseLock(context.WithoutCancel(ctx), lock) }()
+		return client.replaceFromArchive(ctx, lock, targetIndex, inputDir, manifest, nil)
+	}()
 	if err != nil {
 		if previous != "" {
 			return fmt.Errorf("import failed; knowledge base '%s' still serves its previous content: %w", kbName, err)
@@ -379,4 +344,59 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		fmt.Printf("  warning: %v (run 'knowledge init' to remove it)\n", res.CleanupErr)
 	}
 	return nil
+}
+
+// replaceFromArchive replaces the content of the base targetIndex with an
+// unpacked, validated archive (see readArchive) through a generation rebuild
+// under lock, which the caller holds. The rebuild checks the loaded chunk and
+// source counts against the manifest. readOnly sets the new generation's
+// read-only flag (nil carries the previous one over). It returns the rebuild
+// result and the number of source records imported.
+func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLock, targetIndex, inputDir string, manifest ExportManifest, readOnly *bool) (RebuildResult, int, error) {
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		return RebuildResult{}, 0, fmt.Errorf("setting up index template: %w", err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		return RebuildResult{}, 0, fmt.Errorf("setting up sources index: %w", err)
+	}
+	bin, nodeDir, err := findElasticdump()
+	if err != nil {
+		return RebuildResult{}, 0, fmt.Errorf("elasticdump not found: %w", err)
+	}
+
+	sourcesImported := 0
+	load := func(ctx context.Context, generation string) error {
+		// Embeddings are kept as exported: the generation has no ingest pipeline.
+		fmt.Println("Importing document data...")
+		if err := runElasticdump(ctx, bin, nodeDir, []string{
+			"--input=" + filepath.Join(inputDir, "data.json"),
+			"--output=" + c.AuthenticatedURL("/"+generation),
+			"--type=data",
+			"--limit=100",
+			"--tlsVerification=false",
+			"--noRefresh",
+		}, os.Stdout, os.Stderr); err != nil {
+			return fmt.Errorf("importing data: %w", err)
+		}
+		fmt.Println("Importing source metadata...")
+		n, err := importRecords(ctx, c, filepath.Join(inputDir, "sources.json"), targetIndex, generation)
+		if err != nil {
+			return fmt.Errorf("importing sources: %w", err)
+		}
+		sourcesImported = n
+		if label := manifest.Settings.DefaultLabel; label != "" {
+			if err := c.updateMeta(ctx, generation, map[string]any{metaDefaultLabel: label}); err != nil {
+				return fmt.Errorf("applying the default label: %w", err)
+			}
+		}
+		return nil
+	}
+
+	res, err := c.rebuildLocked(ctx, targetIndex, lock, RebuildOptions{
+		Load:            load,
+		ExpectedChunks:  &manifest.ChunkCount,
+		ExpectedSources: &manifest.SourceCount,
+		ReadOnly:        readOnly,
+	})
+	return res, sourcesImported, err
 }
