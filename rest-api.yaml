@@ -942,6 +942,128 @@ paths:
             summary: Undeploy and delete a model.
             tags:
                 - knowledge
+    /1.0/knowledge-subscriptions:
+        get:
+            description: |-
+                Lists every subscription with its folder, archive, state, synced archive,
+                last sync and last check. A sync that stopped without recording its outcome
+                is reported as failed ("the last sync was interrupted").
+            operationId: subscriptionsList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: List Drive subscriptions.
+            tags:
+                - knowledge-subscriptions
+        post:
+            description: |-
+                Validates synchronously (the name is free, Drive is connected, the folder
+                holds an archive of that name), records the subscription, then runs the
+                first sync, which creates the base read-only, as an async operation. A
+                failed first sync keeps the subscription, recorded as failed.
+            operationId: subscriptionAdd
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "412":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+                "502":
+                    $ref: '#/responses/errorResponse'
+            summary: Subscribe to an archive in a Drive folder.
+            tags:
+                - knowledge-subscriptions
+    /1.0/knowledge-subscriptions/{name}:
+        delete:
+            description: |-
+                Deletes the subscribed base and the subscription. Refused with 409 while
+                the subscription syncs. If the base cannot be deleted the subscription is
+                kept, so the request can be retried.
+            operationId: subscriptionDelete
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Remove a Drive subscription.
+            tags:
+                - knowledge-subscriptions
+        get:
+            operationId: subscriptionGet
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Get a Drive subscription.
+            tags:
+                - knowledge-subscriptions
+    /1.0/knowledge-subscriptions/{name}/sync:
+        post:
+            description: |-
+                Replaces the base with the newest matching archive as an async operation;
+                until the switch the base keeps serving its previous content. When the
+                newest archive is already synced the operation succeeds without
+                downloading, unless force is set. A sync already running answers 409.
+            operationId: subscriptionSync
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "412":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+                "502":
+                    $ref: '#/responses/errorResponse'
+            summary: Sync a Drive subscription.
+            tags:
+                - knowledge-subscriptions
+    /1.0/knowledge-subscriptions/check:
+        post:
+            description: |-
+                Checks the named subscriptions (all when names is empty) against Drive,
+                records each result and returns it. A subscription that cannot be checked
+                carries its error and the others are still checked.
+            operationId: subscriptionsCheck
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "412":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Check Drive subscriptions for updates.
+            tags:
+                - knowledge-subscriptions
     /1.0/knowledge/{name}:
         delete:
             description: |-

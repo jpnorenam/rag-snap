@@ -31,27 +31,39 @@ type SubscribeOptions struct {
 // (ErrArchiveMissing). The record is created under the rebuild lock that the
 // first sync holds, so it is never reported as an interrupted sync. When the
 // first sync fails, the subscription stays recorded as failed, keeping its
-// name, and the error is returned; sync it again to retry.
+// name, and the error is returned; sync it again to retry. It is
+// BeginSubscribe followed by Run.
 func (c *OpenSearchClient) Subscribe(ctx context.Context, opts SubscribeOptions) (SyncResult, error) {
+	p, err := c.BeginSubscribe(ctx, opts)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	return p.Run(ctx)
+}
+
+// BeginSubscribe runs Subscribe's checks, takes the rebuild lock and records
+// the subscription as syncing; Run on the result runs the first sync.
+func (c *OpenSearchClient) BeginSubscribe(ctx context.Context, opts SubscribeOptions) (*PendingSync, error) {
 	if opts.Drive == nil {
-		return SyncResult{}, errors.New("subscribe: no Drive connection")
+		return nil, errors.New("subscribe: no Drive connection")
 	}
 	name := strings.TrimSpace(opts.Name)
 	if name == "" {
 		name = ArchiveStem(opts.ArchiveName)
 	}
 	if name == "" {
-		return SyncResult{}, errors.New("a knowledge base name is required")
+		return nil, errors.New("a knowledge base name is required")
 	}
 	if err := c.checkNameFree(ctx, name); err != nil {
-		return SyncResult{}, err
+		return nil, err
 	}
 	archives, err := opts.Drive.ListArchives(ctx, opts.FolderID)
 	if err != nil {
-		return SyncResult{}, fmt.Errorf("listing the Drive folder: %w", err)
+		return nil, fmt.Errorf("listing the Drive folder: %w", err)
 	}
-	if _, ok := NewestArchive(archives, opts.ArchiveName); !ok {
-		return SyncResult{}, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, opts.ArchiveName, opts.FolderURL)
+	newest, ok := NewestArchive(archives, opts.ArchiveName)
+	if !ok {
+		return nil, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, opts.ArchiveName, opts.FolderURL)
 	}
 
 	owner := opts.Owner
@@ -61,17 +73,18 @@ func (c *OpenSearchClient) Subscribe(ctx context.Context, opts SubscribeOptions)
 	lock, err := c.acquireLock(ctx, name, owner, time.Now())
 	if errors.Is(err, ErrRebuildInProgress) {
 		// Another subscribe or import is creating a base of this name.
-		return SyncResult{}, &NameTakenError{Name: name, By: "a knowledge base being created or rebuilt"}
+		return nil, &NameTakenError{Name: name, By: "a knowledge base being created or rebuilt"}
 	}
 	if err != nil {
-		return SyncResult{}, err
+		return nil, err
 	}
-	// Release must run even when ctx is cancelled.
-	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+	p := &PendingSync{c: c, kb: name, lock: lock, archives: archives, newest: newest,
+		opts: SyncOptions{Drive: opts.Drive, Owner: owner}, first: true}
 
 	// An import may have created the base before we took the lock.
 	if err := c.checkNameFree(ctx, name); err != nil {
-		return SyncResult{}, err
+		p.Release()
+		return nil, err
 	}
 	if err := c.CreateSubscription(ctx, Subscription{
 		KB:          name,
@@ -81,13 +94,10 @@ func (c *OpenSearchClient) Subscribe(ctx context.Context, opts SubscribeOptions)
 		State:       SubscriptionSyncing,
 		CreatedAt:   time.Now().UTC().Format(DateFormat),
 	}); err != nil {
-		return SyncResult{}, err
+		p.Release()
+		return nil, err
 	}
-	res, err := c.syncHeld(ctx, lock, name, archives, SyncOptions{Drive: opts.Drive, Owner: owner})
-	if err != nil {
-		return res, fmt.Errorf("subscribed as '%s', but the first sync failed: %w", name, err)
-	}
-	return res, nil
+	return p, nil
 }
 
 // checkNameFree returns a NameTakenError when a base (v1 or legacy) or a

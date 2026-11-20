@@ -91,6 +91,9 @@ type Server struct {
 	// gdriveMu. See handlers_gdrive.go.
 	gdriveMu sync.Mutex
 	gdrive   gdriveFlowState
+	// driveSourceHook, when set (tests only), replaces the daemon's Drive
+	// connection for subscription handlers. Guarded by gdriveMu.
+	driveSourceHook driveSourceFunc
 	// kapaGroups caches the kapa.ai source-group listing. See handlers_kapa.go.
 	kapaGroups kapaGroupsCache
 }
@@ -331,6 +334,12 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAuth(s.handleGdriveDisconnect))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAuth(s.handleGdriveResolve))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAuth(s.handleGdriveImport))
+	mux.HandleFunc("GET /1.0/knowledge-subscriptions", s.requireAuth(s.handleSubscriptionsList))
+	mux.HandleFunc("POST /1.0/knowledge-subscriptions", s.requireAuth(s.handleSubscriptionAdd))
+	mux.HandleFunc("POST /1.0/knowledge-subscriptions/check", s.requireAuth(s.handleSubscriptionsCheck))
+	mux.HandleFunc("GET /1.0/knowledge-subscriptions/{name}", s.requireAuth(s.handleSubscriptionGet))
+	mux.HandleFunc("POST /1.0/knowledge-subscriptions/{name}/sync", s.requireAuth(s.handleSubscriptionSync))
+	mux.HandleFunc("DELETE /1.0/knowledge-subscriptions/{name}", s.requireAuth(s.handleSubscriptionDelete))
 
 	// Sources.
 	mux.HandleFunc("POST /1.0/knowledge/repo-preview", s.requireAuth(s.handleRepoPreview))

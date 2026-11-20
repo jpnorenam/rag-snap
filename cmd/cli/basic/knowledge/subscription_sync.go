@@ -81,30 +81,93 @@ var replaceArchive = (*OpenSearchClient).replaceFromArchive
 // previous content and keeps the previously synced fields; the error is
 // recorded in last_error. Errors before the lock is taken (listing the
 // folder, a missing archive, a sync already running) do not change the
-// record's state.
+// record's state. It is BeginSync followed by Run.
 func (c *OpenSearchClient) SyncSubscription(ctx context.Context, kb string, opts SyncOptions) (SyncResult, error) {
+	p, err := c.BeginSync(ctx, kb, opts)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	return p.Run(ctx)
+}
+
+// PendingSync is a sync that has passed its checks and holds kb's rebuild
+// lock (unless there is nothing to sync), so a caller such as the daemon can
+// refuse a request synchronously and run the sync as an operation. Exactly
+// one of Run or Release must be called.
+type PendingSync struct {
+	c        *OpenSearchClient
+	kb       string
+	lock     *baseLock
+	archives []DriveArchive
+	newest   DriveArchive
+	opts     SyncOptions
+	// upToDate is the result when nothing is to be synced (no lock held).
+	upToDate *SyncResult
+	// first marks the first sync of a new subscription.
+	first bool
+}
+
+// KB is the subscription's name, as recorded.
+func (p *PendingSync) KB() string { return p.kb }
+
+// UpToDate reports that the sync has nothing to do.
+func (p *PendingSync) UpToDate() bool { return p.upToDate != nil }
+
+// Archive is the newest matching archive the sync is about.
+func (p *PendingSync) Archive() DriveArchive { return p.newest }
+
+// Run runs the sync and releases the lock.
+func (p *PendingSync) Run(ctx context.Context) (SyncResult, error) {
+	if p.upToDate != nil {
+		return *p.upToDate, nil
+	}
+	defer p.Release()
+	res, err := p.c.syncHeld(ctx, p.lock, p.kb, p.archives, p.opts)
+	if err != nil && p.first {
+		return res, fmt.Errorf("subscribed as '%s', but the first sync failed: %w", p.kb, err)
+	}
+	return res, err
+}
+
+// Release gives up the lock without syncing. A new subscription released
+// this way stays recorded and reads as an interrupted sync.
+func (p *PendingSync) Release() {
+	if p.lock != nil {
+		_ = p.c.releaseLock(context.Background(), p.lock)
+		p.lock = nil
+	}
+}
+
+// BeginSync checks kb's subscription against its folder and, when there is
+// something to sync (or opts.Force), takes the rebuild lock. A sync already
+// running is refused with an error saying so (matching
+// ErrRebuildInProgress); a missing archive with ErrArchiveMissing. An
+// up-to-date check is recorded and returned as a PendingSync with nothing to
+// do.
+func (c *OpenSearchClient) BeginSync(ctx context.Context, kb string, opts SyncOptions) (*PendingSync, error) {
 	if opts.Drive == nil {
-		return SyncResult{}, errors.New("sync: no Drive connection")
+		return nil, errors.New("sync: no Drive connection")
 	}
 	sub, err := c.GetSubscription(ctx, kb)
 	if err != nil {
-		return SyncResult{}, err
+		return nil, err
 	}
 	kb = sub.KB // the recorded spelling
 	archives, err := opts.Drive.ListArchives(ctx, sub.FolderID)
 	if err != nil {
-		return SyncResult{}, fmt.Errorf("listing the Drive folder of '%s': %w", kb, err)
+		return nil, fmt.Errorf("listing the Drive folder of '%s': %w", kb, err)
 	}
 	check, newest := CheckSubscription(*sub, archives)
-	result := SyncResult{Archive: newest}
 	switch {
 	case check == CheckArchiveMissing:
 		_, _ = c.RecordCheck(ctx, kb, check)
-		return result, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, sub.ArchiveName, sub.FolderURL)
+		return nil, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, sub.ArchiveName, sub.FolderURL)
 	case check == CheckUpToDate && !opts.Force:
-		result.UpToDate = true
-		result.Subscription, err = c.RecordCheck(ctx, kb, check)
-		return result, err
+		recorded, err := c.RecordCheck(ctx, kb, check)
+		if err != nil {
+			return nil, err
+		}
+		return &PendingSync{c: c, kb: kb, newest: newest, upToDate: &SyncResult{UpToDate: true, Archive: newest, Subscription: recorded}}, nil
 	}
 
 	owner := opts.Owner
@@ -114,13 +177,11 @@ func (c *OpenSearchClient) SyncSubscription(ctx context.Context, kb string, opts
 	lock, err := c.acquireLock(ctx, kb, owner, time.Now())
 	if err != nil {
 		if errors.Is(err, ErrRebuildInProgress) {
-			return result, fmt.Errorf("'%s' is already syncing: %w", kb, err)
+			return nil, fmt.Errorf("'%s' is already syncing: %w", kb, err)
 		}
-		return result, err
+		return nil, err
 	}
-	// Release must run even when ctx is cancelled.
-	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
-	return c.syncHeld(ctx, lock, kb, archives, opts)
+	return &PendingSync{c: c, kb: kb, lock: lock, archives: archives, newest: newest, opts: opts}, nil
 }
 
 // syncHeld runs a sync of kb under its rebuild lock, which the caller holds

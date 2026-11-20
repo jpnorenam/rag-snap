@@ -36,8 +36,8 @@
 
 ## 6. REST API and daemon mode
 
-- [ ] 6.1 Add the `/1.0/knowledge-subscriptions` handlers (list, get, add as operation, check, sync as operation, delete) and routes; map `ErrSubscribed` and `ErrRebuildInProgress` to `409`, Drive errors as in resolve; handler tests for each status in the spec
-- [ ] 6.2 Add `subscription` to the knowledge list and detail responses and `409` on deleting a subscribed base; handler tests
+- [x] 6.1 Add the `/1.0/knowledge-subscriptions` handlers (list, get, add as operation, check, sync as operation, delete) and routes; map `ErrSubscribed` and `ErrRebuildInProgress` to `409`, Drive errors as in resolve; handler tests for each status in the spec
+- [x] 6.2 Add `subscription` to the knowledge list and detail responses and `409` on deleting a subscribed base; handler tests
 - [ ] 6.3 Add the apiclient methods and route `knowledge subscription` through the daemon when one runs (waiting on operations with `waitWithProgress`); verify each subcommand gives the same output in direct and daemon mode
 - [ ] 6.4 Add swagger annotations, regenerate `rest-api.yaml` (`make spec`, `make spec-check`), and document the endpoints in `docs/rest-api.md`; verify with `swagger validate`
 

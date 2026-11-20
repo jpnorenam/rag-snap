@@ -26,6 +26,9 @@ type knowledgeBaseSummary struct {
 	// ReadOnly marks a base whose sources, labels and existence cannot be
 	// changed through the API (409); it can still be searched and exported.
 	ReadOnly bool `json:"read_only"`
+	// Subscription is set for a base subscribed to a Drive archive: its
+	// state, last sync time and synced archive modified time.
+	Subscription *knowledge.SubscriptionSummary `json:"subscription,omitempty"`
 }
 
 // createKnowledgeRequest is the body of POST /1.0/knowledge.
@@ -85,8 +88,9 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 			DocsCount:   idx.DocsCount,
 			StoreSize:   idx.StoreSize,
 			SourceCount: sourceCounts[idx.Name],
-			Legacy:      idx.Legacy,
-			ReadOnly:    idx.ReadOnly,
+			Legacy:       idx.Legacy,
+			ReadOnly:     idx.ReadOnly,
+			Subscription: idx.Subscription,
 		})
 	}
 	respondSync(w, bases)
@@ -292,7 +296,7 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	respondSync(w, map[string]any{
+	view := map[string]any{
 		"name":                 name,
 		"index":                index,
 		"chunk_count":          count,
@@ -301,7 +305,15 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 		"default_label_stored": labelStored,
 		"legacy":               legacy,
 		"read_only":            readOnly,
-	})
+	}
+	switch sub, err := client.GetSubscription(r.Context(), name); {
+	case err == nil:
+		view["subscription"] = sub.Summary()
+	case !errors.Is(err, knowledge.ErrSubscriptionNotFound):
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondSync(w, view)
 }
 
 // swagger:route DELETE /1.0/knowledge/{name} knowledge knowledgeDelete

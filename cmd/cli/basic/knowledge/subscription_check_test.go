@@ -1,6 +1,11 @@
 package knowledge
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
 
 // Archives modelled on the Drive spike (design.md, "Newest archive").
 var (
@@ -95,5 +100,86 @@ func TestDriveTimeToDateFormat(t *testing.T) {
 	}
 	if got := DriveTimeToDateFormat("not a time"); got != "" {
 		t.Errorf("got %q for a bad time", got)
+	}
+}
+
+// folderDrive lists archives per folder, failing for folders in fail, and
+// counts listings.
+type folderDrive struct {
+	folders map[string][]DriveArchive
+	fail    map[string]error
+	lists   map[string]int
+}
+
+func (d *folderDrive) ListArchives(_ context.Context, folder string) ([]DriveArchive, error) {
+	d.lists[folder]++
+	return d.folders[folder], d.fail[folder]
+}
+
+func (d *folderDrive) Download(context.Context, DriveArchive) (string, func(), error) {
+	return "", func() {}, errors.New("not used")
+}
+
+func TestCheckSubscriptions(t *testing.T) {
+	c, _ := newLockTestClient(t)
+	ctx := context.Background()
+	mk := func(kb, folder string, synced DriveArchive) Subscription {
+		s := syncedSubscription(synced)
+		s.KB, s.FolderID = kb, folder
+		return s
+	}
+	for _, s := range []Subscription{
+		mk("a-current", "f1", freshNew),
+		mk("b-stale", "f1", freshNew),
+		mk("c-unshared", "f2", freshNew),
+	} {
+		if err := c.CreateSubscription(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// b-stale follows another archive name in the same folder.
+	if _, err := c.UpdateSubscription(ctx, "b-stale", func(s *Subscription) { s.ArchiveName = "b-export.tar.gz" }); err != nil {
+		t.Fatal(err)
+	}
+	b := DriveArchive{ID: "b1", Name: "b-export.tar.gz", Created: "2026-11-21T00:00:00Z", MD5: "new"}
+	drive := &folderDrive{
+		folders: map[string][]DriveArchive{"f1": {freshNew, b}},
+		fail:    map[string]error{"f2": errors.New("Drive returned HTTP 404")},
+		lists:   map[string]int{},
+	}
+
+	outcomes, err := c.CheckSubscriptions(ctx, nil, drive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]CheckOutcome{}
+	for _, o := range outcomes {
+		got[o.KB] = o
+	}
+	if o := got["a-current"]; o.Result != CheckUpToDate || o.Err != nil {
+		t.Errorf("a-current: %+v", o)
+	}
+	if o := got["b-stale"]; o.Result != CheckUpdateAvailable || o.Archive.ID != "b1" || o.Err != nil {
+		t.Errorf("b-stale: %+v", o)
+	}
+	if o := got["c-unshared"]; o.Err == nil || !strings.Contains(o.Err.Error(), "HTTP 404") || o.Result != "" {
+		t.Errorf("c-unshared: %+v, want the listing error", o)
+	}
+	if drive.lists["f1"] != 1 {
+		t.Errorf("folder f1 listed %d times, want once", drive.lists["f1"])
+	}
+	if sub, _ := c.GetSubscription(ctx, "b-stale"); sub.LastCheckResult != CheckUpdateAvailable || sub.LastCheckedAt == "" {
+		t.Errorf("b-stale check not recorded: %+v", sub)
+	}
+
+	// Named checks; an unknown name carries its error.
+	outcomes, err = c.CheckSubscriptions(ctx, []string{"a-current", "nope"}, drive)
+	if err != nil || len(outcomes) != 2 {
+		t.Fatalf("named check: %v, %+v", err, outcomes)
+	}
+	for _, o := range outcomes {
+		if o.KB == "nope" && !errors.Is(o.Err, ErrSubscriptionNotFound) {
+			t.Errorf("unknown name: %+v", o)
+		}
 	}
 }

@@ -1,6 +1,8 @@
 package knowledge
 
 import (
+	"context"
+	"fmt"
 	"time"
 )
 
@@ -77,4 +79,63 @@ func DriveTimeToDateFormat(s string) string {
 		return ""
 	}
 	return t.UTC().Format(DateFormat)
+}
+
+// CheckOutcome is one subscription's check: Result is a Check* value, unset
+// when Err is set.
+type CheckOutcome struct {
+	KB      string
+	Result  string
+	Archive DriveArchive // the newest matching archive (unset when missing)
+	Err     error
+}
+
+// CheckSubscriptions checks the named subscriptions (all when names is
+// empty) against Drive and records each result. Each folder is listed once.
+// A subscription that cannot be checked (unknown, or its folder cannot be
+// listed) carries the error in its outcome and the others are still
+// checked; the error return is only for failing to list the subscriptions.
+func (c *OpenSearchClient) CheckSubscriptions(ctx context.Context, names []string, drive DriveSource) ([]CheckOutcome, error) {
+	var subs []Subscription
+	var outcomes []CheckOutcome
+	if len(names) == 0 {
+		all, err := c.ListSubscriptions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		subs = all
+	} else {
+		for _, name := range names {
+			sub, err := c.GetSubscription(ctx, name)
+			if err != nil {
+				outcomes = append(outcomes, CheckOutcome{KB: name, Err: err})
+				continue
+			}
+			subs = append(subs, *sub)
+		}
+	}
+
+	type listing struct {
+		archives []DriveArchive
+		err      error
+	}
+	folders := map[string]listing{}
+	for _, sub := range subs {
+		l, ok := folders[sub.FolderID]
+		if !ok {
+			l.archives, l.err = drive.ListArchives(ctx, sub.FolderID)
+			folders[sub.FolderID] = l
+		}
+		if l.err != nil {
+			outcomes = append(outcomes, CheckOutcome{KB: sub.KB, Err: fmt.Errorf("listing the Drive folder of '%s': %w", sub.KB, l.err)})
+			continue
+		}
+		result, newest := CheckSubscription(sub, l.archives)
+		if _, err := c.RecordCheck(ctx, sub.KB, result); err != nil {
+			outcomes = append(outcomes, CheckOutcome{KB: sub.KB, Result: result, Archive: newest, Err: fmt.Errorf("recording the check: %w", err)})
+			continue
+		}
+		outcomes = append(outcomes, CheckOutcome{KB: sub.KB, Result: result, Archive: newest})
+	}
+	return outcomes, nil
 }
