@@ -100,8 +100,8 @@ it`, and creating a base with a legacy base's name is refused until it is delete
 
 <a id="read-only-bases"></a>
 **Read-only bases.** A base can be read-only. A read-only base is maintained by the feature
-that owns it, which replaces its content as a whole. You cannot mark a base read-only yourself;
-no command sets it. For a read-only base:
+that owns it, which replaces its content as a whole: today, a [Drive subscription](#knowledge-subscription).
+You cannot mark a base read-only yourself; no command sets it. For a read-only base:
 
 | Still works | Refused |
 |---|---|
@@ -150,6 +150,11 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge delete <name>` | Delete an entire knowledge base |
 | `knowledge export <name>` | Back up a knowledge base to a directory or `.tar.gz` archive |
 | `knowledge import [name]` | Restore a knowledge base from a local export or a Google Drive folder/file |
+| `knowledge subscription list` | List Drive subscriptions (alias `sub`) |
+| `knowledge subscription add <folder-url> <archive>` | Keep a read-only base in step with an archive in a Drive folder |
+| `knowledge subscription check [name]` | Check subscriptions for newer archives |
+| `knowledge subscription sync <name>` | Replace a subscribed base with the newest archive |
+| `knowledge subscription remove <name>` | Remove a subscription and delete its base |
 
 ---
 
@@ -283,7 +288,8 @@ wiki-rag                       green      open       318          9.1mb
 ```
 
 A base created before v1 is shown as `<name> (legacy)`, followed by a reminder to delete and
-re-create it.
+re-create it. A [subscribed base](#knowledge-subscription) is shown as `<name> (subscribed)`, or
+`(subscribed, syncing)` / `(subscribed, sync failed)` while a sync runs or after one failed.
 
 **Example — list sources within a specific base**
 
@@ -1020,10 +1026,10 @@ rag-cli.rag knowledge import project-docs-staging \
 
 > **Browser UI:** the local UI's **Import** dialog can also import from Google Drive (choose
 > **From Google Drive**), reaching parity with `import --url`. There, the daemon mediates the OAuth
-> consent (it opens Google's consent screen in a new tab and stores the token on the machine), so the
-> UI's Drive connection is **independent of the CLI's** cached token — connecting in one does not
-> connect the other. The daemon path requires `gdrive.client.id` and `gdrive.client.secret` to be set
-> in package config.
+> consent (it opens Google's consent screen in a new tab and stores the token on the machine). When
+> the daemon is running, `import --url` uses that same daemon connection, so the CLI and the UI share
+> one Drive login; without a daemon, the CLI uses its own cached token. The daemon path requires
+> `gdrive.client.id` and `gdrive.client.secret` to be set in package config.
 
 > **Note on authentication:** `knowledge import --url` requires a Google account that has at least
 > viewer access to the Drive resource. The OAuth token is cached at
@@ -1052,7 +1058,9 @@ rag-cli.rag knowledge import project-docs-staging \
 Delete an entire knowledge base: its generation index, its name, and all associated source
 metadata. Legacy (pre-v1) bases are deleted the same way. This operation is **irreversible**.
 You will be prompted to type the knowledge base name to confirm. A
-[read-only base](#read-only-bases) cannot be deleted.
+[read-only base](#read-only-bases) cannot be deleted. A subscribed base is deleted by removing its
+subscription with [`knowledge subscription remove`](#knowledge-subscription); `knowledge delete`
+refuses it and says so.
 
 ```
 rag-cli.rag knowledge delete <knowledge_base_name>
@@ -1073,6 +1081,107 @@ This will permanently delete the knowledge base 'docs' and all its data.
 Type the knowledge base name to confirm: docs
 Deleted knowledge base 'docs' and 2 source metadata record(s).
 ```
+
+---
+
+### `knowledge subscription`
+
+A subscription keeps a local, read-only knowledge base in step with an archive that a maintainer
+publishes in a shared Google Drive folder. Use it when a team keeps exported bases (see
+[`knowledge export`](#knowledge-export)) in one Drive folder and re-uploads them as they change.
+The alias is `sub`.
+
+```
+rag-cli.rag knowledge subscription list
+rag-cli.rag knowledge subscription add <folder-url> <archive-name> [--name <name>]
+rag-cli.rag knowledge subscription check [name]
+rag-cli.rag knowledge subscription sync <name> [--force]
+rag-cli.rag knowledge subscription remove <name>
+```
+
+| Flag | Short | Command | Description |
+|---|---|---|---|
+| `--name` | `-n` | `add` | Knowledge base name; defaults to the archive name without `-export.tar.gz` |
+| `--force` | `-f` | `sync` | Sync even when the newest archive is already synced |
+
+How subscriptions behave:
+
+- **Matched by folder and name.** A subscription follows an archive *name* in a folder, not one
+  file. The maintainer can upload a new `lxd-export.tar.gz` next to the old one, or replace it, and
+  the subscription picks it up. Names are matched exactly.
+- **The latest upload wins.** When the folder holds several archives with the name, the one
+  uploaded or changed last is used. Uploading an older archive after a newer one therefore takes
+  the base back to the older content; `list` and `sync` show the synced archive's export date.
+- **Read-only.** A subscribed base can be searched, used in chat and `answer`, and exported, but
+  not changed: see [read-only bases](#read-only-bases). Its name is reserved from the moment you
+  subscribe, even if the first sync fails, so `create` and `import` refuse it.
+- **A sync never leaves a half-updated base.** `sync` downloads the archive, checks it, builds the
+  new content beside the old and switches over at the end. Until then the base keeps serving its
+  previous content, and it keeps it if the sync fails. One sync of a base runs at a time.
+- **Removing a subscription deletes its base.** `remove` asks you to type the name to confirm. It is
+  refused while the base syncs.
+- **Which Drive login is used.** With the RAG daemon running, these commands use the daemon's
+  Google Drive connection, the same one as the browser UI; if it is not connected yet, the CLI shows
+  the consent URL and waits. Without a daemon, the CLI uses its own Drive login, as
+  `knowledge import --url` does. A "no access" error means that account cannot open the folder.
+- **Nothing syncs on its own.** Run `check` to see whether a newer archive is available, and `sync`
+  to apply it.
+
+**Example — subscribe to an archive**
+
+```bash
+$ rag-cli.rag knowledge subscription add "https://drive.google.com/drive/folders/FOLDER_ID" maas-export.tar.gz
+Subscribed to maas-export.tar.gz as knowledge base 'maas' (322 source(s), 2554 chunk(s)).
+```
+
+If the name is already used by a knowledge base or another subscription, subscribe under another
+one with `--name`:
+
+```bash
+$ rag-cli.rag knowledge subscription add "https://drive.google.com/drive/folders/FOLDER_ID" maas-export.tar.gz
+Error: the name 'maas' is already used by a knowledge base; choose another name or remove the existing 'maas' first
+Pass --name to subscribe under another name
+
+$ rag-cli.rag knowledge subscription add "https://drive.google.com/drive/folders/FOLDER_ID" maas-export.tar.gz --name maas-shared
+```
+
+**Example — list, check and sync**
+
+```bash
+$ rag-cli.rag knowledge subscription list
+SUBSCRIPTION                 STATE        ARCHIVE                              SYNCED AT            LAST CHECK
+maas                         synced       maas-export.tar.gz                   2026-11-20 21:23:55  up to date (2026-11-20 21:23:55)
+
+$ rag-cli.rag knowledge subscription check
+SUBSCRIPTION                 RESULT             NEWEST ARCHIVE MODIFIED
+maas                         update available   2026-11-21 09:12:40
+
+Sync with 'knowledge subscription sync <name>': maas
+
+$ rag-cli.rag knowledge subscription sync maas
+Synced 'maas' from maas-export.tar.gz (modified 2026-11-21 09:12:40, exported 2026-11-21 09:05:02): 322 source(s), 2554 chunk(s).
+```
+
+`check` with no name checks every subscription; one that cannot be checked is reported in the
+table and makes the command fail after the others are checked. `RESULT` is `up to date`,
+`update available` or `archive missing` (no archive with the name is left in the folder). Times
+are UTC. A failed sync is listed as `sync failed`, followed by its error and whether the base still
+serves an earlier archive.
+
+**Example — remove a subscription**
+
+```bash
+$ rag-cli.rag knowledge subscription remove maas
+'maas' follows maas-export.tar.gz in https://drive.google.com/drive/folders/FOLDER_ID.
+Removing the subscription also deletes the knowledge base. It can be subscribed to again later.
+
+This will permanently delete the knowledge base 'maas' and all its data.
+Type the knowledge base name to confirm: maas
+Removed the subscription 'maas' and deleted its knowledge base (322 source record(s)).
+```
+
+> **Before downgrading `rag-cli`:** remove your subscriptions first. A release without
+> subscriptions sees a subscribed base as an ordinary read-only base, which it cannot delete.
 
 ---
 
