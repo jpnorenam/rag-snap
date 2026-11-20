@@ -169,6 +169,8 @@ type gdriveArchiveView struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Modified string `json:"modified,omitempty"`
+	// MD5 is Drive's content checksum for the file, when Drive reports one.
+	MD5 string `json:"md5,omitempty"`
 }
 
 // gdriveResolveView is the body returned by resolve.
@@ -241,7 +243,7 @@ func (s *Server) handleGdriveResolve(w http.ResponseWriter, r *http.Request) {
 func toArchiveViews(archives []knowledge.DriveArchive) []gdriveArchiveView {
 	views := make([]gdriveArchiveView, 0, len(archives))
 	for _, a := range archives {
-		views = append(views, gdriveArchiveView{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified})
+		views = append(views, gdriveArchiveView{ID: a.ID, Name: a.Name, Size: a.Size, Modified: a.Modified, MD5: a.MD5})
 	}
 	return views
 }

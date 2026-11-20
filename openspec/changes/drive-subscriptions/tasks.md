@@ -7,7 +7,7 @@
 
 ## 2. Subscription records and matching
 
-- [ ] 2.0 Add `supportsAllDrives=true` to `ListDriveArchives`, `GetDriveFile` and `DownloadDriveArchive`, plus `includeItemsFromAllDrives=true` to the listing, and request `md5Checksum` in the listing fields; return `modified` and `md5` from `gdrive/resolve` (handler test); unit-test the request parameters against a fake Drive server
+- [x] 2.0 Add `supportsAllDrives=true` to `ListDriveArchives`, `GetDriveFile` and `DownloadDriveArchive`, plus `includeItemsFromAllDrives=true` to the listing, and request `md5Checksum` in the listing fields; return `modified` and `md5` from `gdrive/resolve` (handler test); unit-test the request parameters against a fake Drive server
 - [ ] 2.1 Add the subscription fields to `buildSourcesIndexBody` and an additive `PUT _mapping` run by init and before the first subscription write; verify with `GET rag-snap-sources/_mapping` on a sources index created before the change
 - [ ] 2.2 Add the subscription record type with create/get/list/update/delete keyed by `recordID("", "subscription", lower(kb))`, created with `_create` so a second subscribe to the same name gets the name-taken error; unit-test against the fake OpenSearch and verify export and generation cleanup leave subscription records alone (test)
 - [ ] 2.3 Add newest-archive selection (exact name, latest `modifiedTime`, tie broken by file ID) and the check result (`up_to_date`, `update_available`, `archive_missing`) comparing `md5Checksum` with `synced_md5`, falling back to `(file ID, modifiedTime)` without a checksum; unit-test each case, including two files with one name, an identical re-upload and a missing checksum

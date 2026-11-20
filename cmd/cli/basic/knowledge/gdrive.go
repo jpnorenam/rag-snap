@@ -13,7 +13,19 @@ import (
 	"time"
 )
 
-const driveAPIBase = "https://www.googleapis.com/drive/v3/files"
+// driveAPIBase is the Drive files endpoint; a variable so tests can point it at
+// a fake server.
+var driveAPIBase = "https://www.googleapis.com/drive/v3/files"
+
+// setAllDrives adds the parameters Drive needs to see files on Shared Drives:
+// without them files.get returns 404 for such files and files.list leaves
+// them out.
+func setAllDrives(q url.Values, listing bool) {
+	q.Set("supportsAllDrives", "true")
+	if listing {
+		q.Set("includeItemsFromAllDrives", "true")
+	}
+}
 
 // ArchiveStem derives a knowledge-base name from an archive filename by
 // stripping the archive extension and any "-export" suffix, mirroring the name
@@ -34,6 +46,9 @@ type DriveArchive struct {
 	// Modified is the file's last-modified time (RFC 3339) as reported by the
 	// Drive API, or "" when unavailable.
 	Modified string
+	// MD5 is the content checksum Drive keeps for uploaded files, or "" when
+	// Drive reports none.
+	MD5 string
 }
 
 // DriveURLKind distinguishes a Drive folder URL from a single-file URL.
@@ -87,6 +102,7 @@ type driveFileMeta struct {
 	// The Drive API encodes file size as a decimal string, not a JSON number.
 	Size         string `json:"size"`
 	ModifiedTime string `json:"modifiedTime"`
+	MD5Checksum  string `json:"md5Checksum"`
 }
 
 // toArchive converts Drive file metadata into a DriveArchive, parsing the
@@ -94,7 +110,7 @@ type driveFileMeta struct {
 func (m driveFileMeta) toArchive() DriveArchive {
 	var size int64 = -1
 	fmt.Sscanf(m.Size, "%d", &size) //nolint:errcheck // size is best-effort
-	return DriveArchive{ID: m.ID, Name: m.Name, Size: size, Modified: m.ModifiedTime}
+	return DriveArchive{ID: m.ID, Name: m.Name, Size: size, Modified: m.ModifiedTime, MD5: m.MD5Checksum}
 }
 
 // driveGET performs an authenticated GET against the Drive API.
@@ -121,8 +137,9 @@ func ListDriveArchives(ctx context.Context, folderID, accessToken string) ([]Dri
 			"'%s' in parents and name contains '.tar.gz' and trashed = false",
 			folderID,
 		))
-		q.Set("fields", "nextPageToken,files(id,name,size,modifiedTime)")
+		q.Set("fields", "nextPageToken,files(id,name,size,modifiedTime,md5Checksum)")
 		q.Set("pageSize", "100")
+		setAllDrives(q, true)
 		if pageToken != "" {
 			q.Set("pageToken", pageToken)
 		}
@@ -165,6 +182,7 @@ func ListDriveArchives(ctx context.Context, folderID, accessToken string) ([]Dri
 func DownloadDriveArchive(ctx context.Context, archive DriveArchive, accessToken string) (path string, cleanup func(), err error) {
 	q := url.Values{}
 	q.Set("alt", "media")
+	setAllDrives(q, false)
 	apiURL := fmt.Sprintf("%s/%s?%s", driveAPIBase, archive.ID, q.Encode())
 
 	httpClient := &http.Client{Timeout: 30 * time.Minute}
@@ -197,7 +215,8 @@ func GetDriveFileName(ctx context.Context, fileID, accessToken string) (string, 
 // ID. accessToken must be a valid OAuth2 access token with drive.readonly scope.
 func GetDriveFile(ctx context.Context, fileID, accessToken string) (DriveArchive, error) {
 	q := url.Values{}
-	q.Set("fields", "id,name,size,modifiedTime")
+	q.Set("fields", "id,name,size,modifiedTime,md5Checksum")
+	setAllDrives(q, false)
 	apiURL := fmt.Sprintf("%s/%s?%s", driveAPIBase, fileID, q.Encode())
 
 	client := &http.Client{Timeout: 15 * time.Second}
