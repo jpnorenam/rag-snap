@@ -327,3 +327,41 @@ func TestIntegrationSubscriptionSync(t *testing.T) {
 		t.Errorf("an up-to-date sync replaced the base (%s, was %s)", gen, g2)
 	}
 }
+
+// TestIntegrationCreateRefusesSubscribedName checks that `knowledge create`
+// refuses a name held by a subscription whose first sync failed (so no base
+// exists), and creates nothing.
+func TestIntegrationCreateRefusesSubscribedName(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	kb := fmt.Sprintf("itest-subname-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	t.Cleanup(func() {
+		_ = c.DeleteSubscription(ctx, kb)
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+	})
+	if err := c.CreateSubscription(ctx, Subscription{KB: kb, FolderID: "f", FolderURL: "https://drive.google.com/drive/folders/f",
+		ArchiveName: kb + "-export.tar.gz", State: SubscriptionFailed, LastError: "download failed", CreatedAt: now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := c.CreateIndex(ctx, alias)
+	var taken *NameTakenError
+	if !errors.As(err, &taken) || taken.By != "a subscription" {
+		t.Fatalf("create: err = %v, want a NameTakenError by a subscription", err)
+	}
+	if exists, _ := c.IndexExists(ctx, alias); exists {
+		t.Error("the refused create made a base")
+	}
+
+	// Once the subscription is gone the name is free again.
+	if err := c.DeleteSubscription(ctx, kb); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateIndex(ctx, alias); err != nil {
+		t.Fatalf("create after unsubscribing: %v", err)
+	}
+}

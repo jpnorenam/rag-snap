@@ -858,8 +858,9 @@ paths:
                 - knowledge
         post:
             description: |-
-                Fails with 409 when the base exists, or when a legacy (pre-v1) base of the
-                same name exists: delete the legacy base first.
+                Fails with 409 when the base exists, when a legacy (pre-v1) base of the
+                same name exists (delete the legacy base first), or when a Drive
+                subscription uses the name.
             operationId: knowledgeCreate
             parameters:
                 - in: body

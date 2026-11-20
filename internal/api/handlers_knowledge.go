@@ -96,8 +96,9 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 //
 // Create a knowledge base.
 //
-// Fails with 409 when the base exists, or when a legacy (pre-v1) base of the
-// same name exists: delete the legacy base first.
+// Fails with 409 when the base exists, when a legacy (pre-v1) base of the
+// same name exists (delete the legacy base first), or when a Drive
+// subscription uses the name.
 //
 //	Responses:
 //	  200: syncResponse
@@ -144,7 +145,11 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := client.CreateIndex(r.Context(), index); err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
+		status := http.StatusInternalServerError
+		if errors.Is(err, knowledge.ErrNameTaken) {
+			status = http.StatusConflict
+		}
+		respondError(w, status, err.Error())
 		return
 	}
 	if req.DefaultLabel != "" {

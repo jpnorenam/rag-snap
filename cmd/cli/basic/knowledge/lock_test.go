@@ -25,6 +25,9 @@ type fakeDocStore struct {
 	seqs  map[string]int64
 	nextS int64
 
+	// bases holds the index names a HEAD request finds, besides the sources
+	// index.
+	bases map[string]bool
 	// mappingPuts holds the bodies of PUT _mapping requests.
 	mappingPuts []map[string]any
 	// beforeWrite, when set, runs (unlocked) before each conditional _doc
@@ -33,7 +36,7 @@ type fakeDocStore struct {
 }
 
 func newFakeDocStore() *fakeDocStore {
-	return &fakeDocStore{docs: map[string]json.RawMessage{}, seqs: map[string]int64{}}
+	return &fakeDocStore{docs: map[string]json.RawMessage{}, seqs: map[string]int64{}, bases: map[string]bool{}}
 }
 
 func (f *fakeDocStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +47,12 @@ func (f *fakeDocStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK) // the sources index exists
+		// The sources index exists, and so do the bases a test adds.
+		if r.URL.Path == "/"+sourcesIndexName || f.bases[strings.TrimPrefix(r.URL.Path, "/")] {
+			w.WriteHeader(http.StatusOK)
+		} else {
+			w.WriteHeader(http.StatusNotFound)
+		}
 		return
 	}
 	switch r.URL.Path {

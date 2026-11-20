@@ -120,20 +120,27 @@ func (c *OpenSearchClient) SyncSubscription(ctx context.Context, kb string, opts
 	}
 	// Release must run even when ctx is cancelled.
 	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+	return c.syncHeld(ctx, lock, kb, archives, opts)
+}
 
-	// Read the record again under the lock: it may have been removed, or
-	// synced to this archive by a sync that finished before ours took the
-	// lock.
-	sub, err = c.GetSubscription(ctx, kb)
+// syncHeld runs a sync of kb under its rebuild lock, which the caller holds
+// and releases: it reads the record again (it may have been removed, or
+// synced to the newest archive by a sync that finished before ours took the
+// lock), records syncing, replaces the base and records the outcome.
+func (c *OpenSearchClient) syncHeld(ctx context.Context, lock *baseLock, kb string, archives []DriveArchive, opts SyncOptions) (SyncResult, error) {
+	sub, err := c.GetSubscription(ctx, kb)
 	if err != nil {
-		return result, err
+		return SyncResult{}, err
 	}
-	if !opts.Force {
-		if again, _ := CheckSubscription(*sub, archives); again == CheckUpToDate {
-			result.UpToDate = true
-			result.Subscription = sub
-			return result, nil
-		}
+	check, newest := CheckSubscription(*sub, archives)
+	result := SyncResult{Archive: newest}
+	switch {
+	case check == CheckArchiveMissing:
+		return result, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, sub.ArchiveName, sub.FolderURL)
+	case check == CheckUpToDate && !opts.Force:
+		result.UpToDate = true
+		result.Subscription = sub
+		return result, nil
 	}
 	if _, err := c.UpdateSubscription(ctx, kb, func(s *Subscription) {
 		s.State = SubscriptionSyncing

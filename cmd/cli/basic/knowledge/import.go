@@ -298,6 +298,11 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	}
 	targetIndex := FullIndexName(kbName)
 
+	// A subscribed name is replaced only by its sync, and is taken even
+	// before its first sync creates the base.
+	if err := client.refuseSubscribedName(ctx, kbName); err != nil {
+		return err
+	}
 	// A read-only base is replaced only by the feature that owns it.
 	if err := client.CheckWritable(ctx, targetIndex); err != nil {
 		return err

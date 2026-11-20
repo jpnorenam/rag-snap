@@ -1,0 +1,118 @@
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// SubscribeOptions describes a new subscription.
+type SubscribeOptions struct {
+	// FolderID and FolderURL name the Drive folder.
+	FolderID  string
+	FolderURL string
+	// ArchiveName is the archive file name to follow, matched exactly.
+	ArchiveName string
+	// Name is the local knowledge base name; it defaults to the archive's
+	// stem (ArchiveStem).
+	Name string
+	// Drive lists the folder and downloads the archive.
+	Drive DriveSource
+	// Owner names the caller in the rebuild lock.
+	Owner string
+}
+
+// Subscribe records a subscription to an archive in a Drive folder and runs
+// its first sync, which creates the base, read-only. It is refused, with
+// nothing recorded, when the name is taken by a base or a subscription
+// (NameTakenError) or when no archive in the folder has the name
+// (ErrArchiveMissing). The record is created under the rebuild lock that the
+// first sync holds, so it is never reported as an interrupted sync. When the
+// first sync fails, the subscription stays recorded as failed, keeping its
+// name, and the error is returned; sync it again to retry.
+func (c *OpenSearchClient) Subscribe(ctx context.Context, opts SubscribeOptions) (SyncResult, error) {
+	if opts.Drive == nil {
+		return SyncResult{}, errors.New("subscribe: no Drive connection")
+	}
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = ArchiveStem(opts.ArchiveName)
+	}
+	if name == "" {
+		return SyncResult{}, errors.New("a knowledge base name is required")
+	}
+	if err := c.checkNameFree(ctx, name); err != nil {
+		return SyncResult{}, err
+	}
+	archives, err := opts.Drive.ListArchives(ctx, opts.FolderID)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("listing the Drive folder: %w", err)
+	}
+	if _, ok := NewestArchive(archives, opts.ArchiveName); !ok {
+		return SyncResult{}, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, opts.ArchiveName, opts.FolderURL)
+	}
+
+	owner := opts.Owner
+	if owner == "" {
+		owner = processOwner()
+	}
+	lock, err := c.acquireLock(ctx, name, owner, time.Now())
+	if errors.Is(err, ErrRebuildInProgress) {
+		// Another subscribe or import is creating a base of this name.
+		return SyncResult{}, &NameTakenError{Name: name, By: "a knowledge base being created or rebuilt"}
+	}
+	if err != nil {
+		return SyncResult{}, err
+	}
+	// Release must run even when ctx is cancelled.
+	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+
+	// An import may have created the base before we took the lock.
+	if err := c.checkNameFree(ctx, name); err != nil {
+		return SyncResult{}, err
+	}
+	if err := c.CreateSubscription(ctx, Subscription{
+		KB:          name,
+		FolderID:    opts.FolderID,
+		FolderURL:   opts.FolderURL,
+		ArchiveName: opts.ArchiveName,
+		State:       SubscriptionSyncing,
+		CreatedAt:   time.Now().UTC().Format(DateFormat),
+	}); err != nil {
+		return SyncResult{}, err
+	}
+	res, err := c.syncHeld(ctx, lock, name, archives, SyncOptions{Drive: opts.Drive, Owner: owner})
+	if err != nil {
+		return res, fmt.Errorf("subscribed as '%s', but the first sync failed: %w", name, err)
+	}
+	return res, nil
+}
+
+// checkNameFree returns a NameTakenError when a base (v1 or legacy) or a
+// subscription already uses name.
+func (c *OpenSearchClient) checkNameFree(ctx context.Context, name string) error {
+	exists, err := c.IndexExists(ctx, FullIndexName(name))
+	if err != nil {
+		return err
+	}
+	if exists {
+		return &NameTakenError{Name: name, By: "a knowledge base"}
+	}
+	return c.refuseSubscribedName(ctx, name)
+}
+
+// refuseSubscribedName returns a NameTakenError when a subscription uses
+// name, even one whose first sync failed and so has no base yet.
+func (c *OpenSearchClient) refuseSubscribedName(ctx context.Context, name string) error {
+	_, _, err := c.readSubscription(ctx, name)
+	switch {
+	case err == nil:
+		return &NameTakenError{Name: name, By: "a subscription"}
+	case errors.Is(err, ErrSubscriptionNotFound):
+		return nil
+	default:
+		return err
+	}
+}

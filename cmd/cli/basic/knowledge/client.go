@@ -91,7 +91,8 @@ func (c *OpenSearchClient) ListIndexes(ctx context.Context) ([]IndexInfo, error)
 }
 
 // CreateIndex ensures the named base exists. A legacy (v0) base of the same
-// name is refused: it must be deleted first.
+// name is refused: it must be deleted first. A name used by a subscription is
+// refused with a NameTakenError.
 func (c *OpenSearchClient) CreateIndex(ctx context.Context, indexName string) error {
 	legacy, err := c.IsLegacy(ctx, indexName)
 	if err != nil {
@@ -99,6 +100,14 @@ func (c *OpenSearchClient) CreateIndex(ctx context.Context, indexName string) er
 	}
 	if legacy {
 		return LegacyError(indexName)
+	}
+	// A subscribed name is taken even before its first sync creates the base.
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return err
+	}
+	if err := c.refuseSubscribedName(ctx, kb); err != nil {
+		return err
 	}
 	return c.getOrCreateIndex(ctx, indexName)
 }
