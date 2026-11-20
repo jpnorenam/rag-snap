@@ -365,3 +365,106 @@ func TestIntegrationCreateRefusesSubscribedName(t *testing.T) {
 		t.Fatalf("create after unsubscribing: %v", err)
 	}
 }
+
+// TestIntegrationSubscribeUnsubscribe subscribes for real (first sync from a
+// local archive), checks the base cannot be deleted directly or unsubscribed
+// during a sync, then unsubscribes: the base, its generations and records,
+// and the subscription are gone, and the name is free.
+func TestIntegrationSubscribeUnsubscribe(t *testing.T) {
+	c := integrationClient(t)
+	requireElasticdump(t)
+	ctx := context.Background()
+	swapGrace = 200 * time.Millisecond
+	t.Cleanup(func() { swapGrace = 5 * time.Second })
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stamp := time.Now().UnixNano()
+	srcKB, kb := fmt.Sprintf("itest-unsrc-%d", stamp), fmt.Sprintf("itest-unsub-%d", stamp)
+	src, alias := FullIndexName(srcKB), FullIndexName(kb)
+	t.Cleanup(func() {
+		_ = c.DeleteSubscription(ctx, kb)
+		_ = c.SetReadOnly(ctx, alias, false)
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_, _ = c.DeleteKnowledgeBase(ctx, src)
+		_, _ = c.SweepGenerations(ctx)
+	})
+	if _, err := c.Rebuild(ctx, src, RebuildOptions{Load: loadDocs(t, c, srcKB, "doc", 2)}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), srcKB+"-export")
+	if err := ExportKnowledgeBase(ctx, c, srcKB, ExportOptions{OutputDir: dir, Compress: true}); err != nil {
+		t.Fatal(err)
+	}
+	archive := DriveArchive{ID: "file-1", Name: kb + "-export.tar.gz", Created: "2026-11-20T10:00:00.000Z", MD5: "md5-1"}
+	drive := &localDrive{archives: []DriveArchive{archive}, paths: map[string]string{archive.ID: dir + ".tar.gz"}}
+
+	// Subscribe: the name comes from the archive, and the first sync builds
+	// the base read-only.
+	res, err := c.Subscribe(ctx, SubscribeOptions{FolderID: "folder", FolderURL: "https://drive.google.com/drive/folders/folder",
+		ArchiveName: archive.Name, Drive: drive})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	gen, chunks, sources := baseState(t, c, alias)
+	if res.Subscription.KB != kb || gen != res.Rebuild.Generation || chunks != 2 || strings.Join(sources, ",") != "doc" {
+		t.Fatalf("after subscribing: %+v, gen %s, %d chunks, sources %v", res.Subscription, gen, chunks, sources)
+	}
+	if ro, _ := c.IsReadOnly(ctx, alias); !ro {
+		t.Error("the subscribed base is not read-only")
+	}
+	// Subscribing again under the same name is refused.
+	if _, err := c.Subscribe(ctx, SubscribeOptions{FolderID: "folder", ArchiveName: archive.Name, Drive: drive}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("second subscribe: %v, want ErrNameTaken", err)
+	}
+
+	// The base cannot be deleted directly.
+	if _, err := c.DeleteKnowledgeBase(ctx, alias); !errors.Is(err, ErrSubscribed) {
+		t.Errorf("delete: %v, want ErrSubscribed", err)
+	}
+
+	// Nor unsubscribed while a sync holds the lock.
+	held, err := c.acquireLock(ctx, kb, "a sync", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Unsubscribe(ctx, kb, ""); !errors.Is(err, ErrRebuildInProgress) {
+		t.Errorf("unsubscribe during a sync: %v, want ErrRebuildInProgress", err)
+	}
+	if exists, _ := c.IndexExists(ctx, alias); !exists {
+		t.Error("the refused unsubscribe deleted the base")
+	}
+	if err := c.releaseLock(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unsubscribe removes the base, its records and the subscription.
+	removed, err := c.Unsubscribe(ctx, kb, "")
+	if err != nil {
+		t.Fatalf("unsubscribe: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d source records, want 1", removed)
+	}
+	if exists, _ := c.IndexExists(ctx, alias); exists {
+		t.Error("the base still exists")
+	}
+	if exists, _ := c.IndexExists(ctx, gen); exists {
+		t.Errorf("generation %s still exists", gen)
+	}
+	refreshSources(t, c)
+	if n, _ := c.countRecords(ctx, []map[string]any{termFilter("kb", kb)}); n != 0 {
+		t.Errorf("%d records of the base remain (including its subscription and lock)", n)
+	}
+	if _, err := c.GetSubscription(ctx, kb); !errors.Is(err, ErrSubscriptionNotFound) {
+		t.Errorf("subscription still there: %v", err)
+	}
+	// The name is free again.
+	if err := c.CreateIndex(ctx, alias); err != nil {
+		t.Errorf("create after unsubscribing: %v", err)
+	}
+}

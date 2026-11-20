@@ -116,3 +116,49 @@ func (c *OpenSearchClient) refuseSubscribedName(ctx context.Context, name string
 		return err
 	}
 }
+
+// Unsubscribe removes kb's subscription and deletes its base, returning the
+// number of source records removed. It runs under the rebuild lock, so it is
+// refused with ErrRebuildInProgress while a sync runs, and a sync cannot
+// start half-way through. The base is deleted first (it is read-only, which
+// does not stop deleting it); if that fails the subscription stays, so the
+// unsubscribe can be retried. A subscription whose first sync failed has no
+// base, and only its record is removed.
+func (c *OpenSearchClient) Unsubscribe(ctx context.Context, kb, owner string) (int, error) {
+	if _, err := c.GetSubscription(ctx, kb); err != nil {
+		return 0, err
+	}
+	if owner == "" {
+		owner = processOwner()
+	}
+	lock, err := c.acquireLock(ctx, kb, owner, time.Now())
+	if err != nil {
+		if errors.Is(err, ErrRebuildInProgress) {
+			return 0, fmt.Errorf("'%s' cannot be removed while it syncs: %w", kb, err)
+		}
+		return 0, err
+	}
+	// Release must run even when ctx is cancelled.
+	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+
+	// Read again under the lock: another unsubscribe may have finished.
+	sub, err := c.GetSubscription(ctx, kb)
+	if err != nil {
+		return 0, err
+	}
+	index := FullIndexName(sub.KB)
+	exists, err := c.IndexExists(ctx, index)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	if exists {
+		if removed, err = c.deleteBase(ctx, index); err != nil {
+			return removed, fmt.Errorf("deleting the base '%s' failed, so its subscription is kept; try again: %w", sub.KB, err)
+		}
+	}
+	if err := c.DeleteSubscription(ctx, sub.KB); err != nil {
+		return removed, fmt.Errorf("the base '%s' was deleted, but removing its subscription failed; try again: %w", sub.KB, err)
+	}
+	return removed, nil
+}

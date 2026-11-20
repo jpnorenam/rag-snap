@@ -141,3 +141,63 @@ func TestSubscribeWhoseFirstSyncFailsKeepsTheName(t *testing.T) {
 		t.Errorf("import with the manifest's name: %v, want ErrNameTaken", err)
 	}
 }
+
+func TestUnsubscribe(t *testing.T) {
+	failedFirst := testSubscription(roBase)
+	failedFirst.State = SubscriptionFailed
+
+	t.Run("a subscription with no base removes only its record", func(t *testing.T) {
+		c, _ := newLockTestClient(t)
+		if err := c.CreateSubscription(context.Background(), failedFirst); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Unsubscribe(context.Background(), roBase, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.GetSubscription(context.Background(), roBase); !errors.Is(err, ErrSubscriptionNotFound) {
+			t.Errorf("subscription still there: %v", err)
+		}
+		assertUnlocked(t, c, roBase)
+	})
+
+	t.Run("refused while a sync holds the lock", func(t *testing.T) {
+		c, _ := newLockTestClient(t)
+		if err := c.CreateSubscription(context.Background(), syncedSubscription(freshNew)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.acquireLock(context.Background(), roBase, "ragd (pid 1 on host)", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.Unsubscribe(context.Background(), roBase, "")
+		if !errors.Is(err, ErrRebuildInProgress) || !strings.Contains(err.Error(), "cannot be removed while it syncs") {
+			t.Fatalf("err = %v, want ErrRebuildInProgress", err)
+		}
+		if _, err := c.GetSubscription(context.Background(), roBase); err != nil {
+			t.Errorf("the refused unsubscribe removed the subscription: %v", err)
+		}
+	})
+
+	t.Run("a failed base delete keeps the subscription", func(t *testing.T) {
+		c, store := newLockTestClient(t)
+		if err := c.CreateSubscription(context.Background(), syncedSubscription(freshNew)); err != nil {
+			t.Fatal(err)
+		}
+		// The base exists, but the fake store cannot delete it.
+		store.bases[FullIndexName(roBase)] = true
+		_, err := c.Unsubscribe(context.Background(), roBase, "")
+		if err == nil || !strings.Contains(err.Error(), "its subscription is kept") {
+			t.Fatalf("err = %v", err)
+		}
+		if _, err := c.GetSubscription(context.Background(), roBase); err != nil {
+			t.Errorf("subscription removed although the base was not: %v", err)
+		}
+		assertUnlocked(t, c, roBase)
+	})
+
+	t.Run("no subscription", func(t *testing.T) {
+		c, _ := newLockTestClient(t)
+		if _, err := c.Unsubscribe(context.Background(), roBase, ""); !errors.Is(err, ErrSubscriptionNotFound) {
+			t.Errorf("err = %v, want ErrSubscriptionNotFound", err)
+		}
+	})
+}
