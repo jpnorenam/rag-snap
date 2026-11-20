@@ -27,6 +27,9 @@ func (cmd *knowledgeCommand) listIndexesAPI(ctx context.Context, dc *apiclient.C
 			Name: b.Name, Health: b.Health, Status: b.Status, Docs: b.DocsCount, Size: b.StoreSize,
 			Legacy: b.Legacy, ReadOnly: b.ReadOnly,
 		})
+		if b.Subscription != nil {
+			rows[len(rows)-1].Subscription = b.Subscription.State
+		}
 	}
 	printBaseList(rows)
 	return nil

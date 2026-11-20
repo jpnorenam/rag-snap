@@ -73,6 +73,7 @@ func KnowledgeCommand(ctx *common.Context) *cobra.Command {
 		cmd.deleteCommand(),
 		cmd.exportCommand(),
 		cmd.importCommand(),
+		cmd.subscriptionCommand(),
 	)
 
 	return cobraCmd
@@ -800,11 +801,14 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 			// prompt stays client-side (the API has no interactive confirm).
 			if dc := daemonClient(cmd.Context); dc != nil {
 				ctx := context.Background()
-				// Refuse a read-only base before asking for confirmation; the
-				// daemon would refuse the delete itself.
+				// Refuse a subscribed or read-only base before asking for
+				// confirmation; the daemon would refuse the delete itself.
 				kb, err := dc.GetKnowledge(ctx, knowledgeBaseName)
 				if err != nil {
 					return err
+				}
+				if kb.Subscription != nil {
+					return &knowledge.SubscribedError{KB: knowledgeBaseName}
 				}
 				if kb.ReadOnly {
 					return &knowledge.ReadOnlyError{KB: knowledgeBaseName}
@@ -834,8 +838,9 @@ func (cmd *knowledgeCommand) deleteCommand() *cobra.Command {
 
 			ctx := context.Background()
 
-			// Refuse a read-only base before asking for confirmation.
-			if err := client.CheckWritable(ctx, indexName); err != nil {
+			// Refuse a subscribed or read-only base before asking for
+			// confirmation.
+			if err := client.CheckDeletable(ctx, indexName); err != nil {
 				return err
 			}
 
@@ -892,6 +897,9 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 			Name: name, Health: idx.Health, Status: idx.Status, Docs: idx.DocsCount, Size: idx.StoreSize,
 			Legacy: idx.Legacy, ReadOnly: idx.ReadOnly,
 		})
+		if idx.Subscription != nil {
+			rows[len(rows)-1].Subscription = idx.Subscription.State
+		}
 	}
 	printBaseList(rows)
 	return nil
@@ -901,6 +909,9 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 type baseListRow struct {
 	Name, Health, Status, Docs, Size string
 	Legacy, ReadOnly                 bool
+	// Subscription is the subscription state ("synced", "syncing",
+	// "failed") of a subscribed base, and empty otherwise.
+	Subscription string
 }
 
 // printBaseList prints the knowledge base table shared by direct and daemon
@@ -915,6 +926,8 @@ func printBaseList(rows []baseListRow) {
 		case r.Legacy:
 			name += " (legacy)"
 			legacy++
+		case r.Subscription != "":
+			name += subscribedMarker(r.Subscription)
 		case r.ReadOnly:
 			name += " (read-only)"
 		}

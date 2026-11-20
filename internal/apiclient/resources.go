@@ -23,6 +23,8 @@ type KnowledgeBase struct {
 	DefaultLabel string `json:"default_label,omitempty"`
 	Legacy       bool   `json:"legacy"`
 	ReadOnly     bool   `json:"read_only"`
+	// Subscription is set for a base kept in step with a Drive archive.
+	Subscription *SubscriptionSummary `json:"subscription,omitempty"`
 }
 
 // SourceOrigin is where a source's content came from.

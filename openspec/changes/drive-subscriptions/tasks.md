@@ -31,7 +31,7 @@
 ## 5. CLI
 
 - [ ] 5.1 Add `knowledge subscription` (alias `sub`) with `list`, `add`, `check`, `sync`, `remove` in direct mode, after the existing `knowledge` subcommands in their fixed order; `remove` uses the type-to-confirm prompt; mark subscribed bases "(subscribed)" in `knowledge list`; verify each command against the live cluster
-- [ ] 5.2 Map `ErrSubscribed`, `ErrRebuildInProgress` and Drive errors to actionable CLI messages; verify the delete-refusal and already-syncing messages by running them
+- [x] 5.2 Map `ErrSubscribed`, `ErrRebuildInProgress` and Drive errors to actionable CLI messages; verify the delete-refusal and already-syncing messages by running them
 - [ ] 5.3 Document the commands in `docs/usage.md` (subscriptions section: matching by folder and name, newest wins, read-only, unsubscribe deletes, the CLI uses the daemon's Drive connection when one runs and its own login otherwise, unsubscribe before downgrading), update `--help` text and `apps/completion.bash`; verify the documented commands run as written
 
 ## 6. REST API and daemon mode

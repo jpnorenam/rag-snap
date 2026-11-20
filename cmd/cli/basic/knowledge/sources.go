@@ -766,17 +766,24 @@ func (c *OpenSearchClient) deleteGenerationRecords(ctx context.Context, generati
 // base is deleted with its v0 records; the v0 records index goes once no
 // legacy base remains.
 func (c *OpenSearchClient) DeleteKnowledgeBase(ctx context.Context, indexName string) (int, error) {
-	kb, err := KnowledgeBaseNameFromIndex(indexName)
-	if err != nil {
-		return 0, err
-	}
-	if err := c.refuseSubscribed(ctx, kb); err != nil {
-		return 0, err
-	}
-	if err := c.CheckWritable(ctx, indexName); err != nil {
+	if err := c.CheckDeletable(ctx, indexName); err != nil {
 		return 0, err
 	}
 	return c.deleteBase(ctx, indexName)
+}
+
+// CheckDeletable runs DeleteKnowledgeBase's checks without deleting, so a
+// caller can refuse before asking for confirmation: a subscribed base is
+// refused with a SubscribedError, then a read-only one with a ReadOnlyError.
+func (c *OpenSearchClient) CheckDeletable(ctx context.Context, indexName string) error {
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return err
+	}
+	if err := c.refuseSubscribed(ctx, kb); err != nil {
+		return err
+	}
+	return c.CheckWritable(ctx, indexName)
 }
 
 // deleteBase is DeleteKnowledgeBase without its checks, for unsubscribe,
