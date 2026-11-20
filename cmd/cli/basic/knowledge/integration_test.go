@@ -947,6 +947,15 @@ func TestIntegrationLegacyBase(t *testing.T) {
 	}
 	rawRequest(t, c, http.MethodPut, "/"+index+"/_doc/1?refresh=true", `{"content":"old","source_id":"old.md"}`)
 	metadataExisted, _ := c.IndexExists(ctx, legacyMetadataIndex)
+	if !metadataExisted {
+		// A cluster with no v0 bases left has no v0 records index. Create it
+		// with v0's keyword mapping; a dynamic one would map index_name as
+		// text, which the delete's term query cannot match.
+		if code := rawRequest(t, c, http.MethodPut, "/"+legacyMetadataIndex,
+			`{"mappings":{"properties":{"source_id":{"type":"keyword"},"index_name":{"type":"keyword"},"status":{"type":"keyword"}}}}`); code != http.StatusOK {
+			t.Fatalf("creating the v0 records index: HTTP %d", code)
+		}
+	}
 	for i, id := range []string{"old.md", "older.md"} {
 		doc := fmt.Sprintf(`{"source_id":%q,"index_name":%q,"status":"completed"}`, id, index)
 		if code := rawRequest(t, c, http.MethodPut, fmt.Sprintf("/%s/_doc/%s-%d?refresh=true", legacyMetadataIndex, kb, i), doc); code != http.StatusCreated && code != http.StatusOK {
