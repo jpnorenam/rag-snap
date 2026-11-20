@@ -197,6 +197,33 @@ type gdriveImportBody struct {
 	Body gdriveImportRequest
 }
 
+// swagger:parameters subscriptionGet subscriptionSync subscriptionDelete
+type subscriptionNameParam struct {
+	// The subscription's (and its knowledge base's) name.
+	//
+	// in: path
+	// required: true
+	Name string `json:"name"`
+}
+
+// swagger:parameters subscriptionAdd
+type subscriptionAddBody struct {
+	// in: body
+	Body subscriptionAddRequest
+}
+
+// swagger:parameters subscriptionsCheck
+type subscriptionsCheckBody struct {
+	// in: body
+	Body subscriptionCheckRequest
+}
+
+// swagger:parameters subscriptionSync
+type subscriptionSyncBody struct {
+	// in: body
+	Body subscriptionSyncRequest
+}
+
 // swagger:parameters sourcesIngest
 type sourcesIngestBody struct {
 	// in: body

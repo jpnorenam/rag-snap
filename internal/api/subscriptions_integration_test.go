@@ -223,6 +223,7 @@ func TestIntegrationSubscriptionEndpoints(t *testing.T) {
 		{"name taken", http.MethodPost, "/1.0/knowledge-subscriptions", fmt.Sprintf(`{"url":%q,"archive":%q}`, folder, archive.Name), http.StatusConflict, "already used by a knowledge base"},
 		{"archive missing", http.MethodPost, "/1.0/knowledge-subscriptions", fmt.Sprintf(`{"url":%q,"archive":"nope-export.tar.gz","name":%q}`, folder, kb+"-other"), http.StatusNotFound, "no archive named 'nope-export.tar.gz' in " + folder},
 		{"delete the base", http.MethodDelete, "/1.0/knowledge/" + kb, "", http.StatusConflict, "knowledge subscription remove " + kb},
+		{"import into the subscribed name", http.MethodPost, "/1.0/knowledge/import", fmt.Sprintf(`{"name":%q,"input_dir":"/nonexistent","force":true}`, kb), http.StatusConflict, "already used by a subscription"},
 		{"unknown subscription", http.MethodGet, "/1.0/knowledge-subscriptions/nope", "", http.StatusNotFound, "subscription not found"},
 		{"sync an unknown subscription", http.MethodPost, "/1.0/knowledge-subscriptions/nope/sync", "", http.StatusNotFound, "subscription not found"},
 	}

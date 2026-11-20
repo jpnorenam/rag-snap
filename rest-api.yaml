@@ -327,6 +327,45 @@ definitions:
         title: searchRequest is the body of POST /1.0/search.
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
+    subscriptionAddRequest:
+        properties:
+            archive:
+                description: Archive is the archive file name to follow, matched exactly.
+                type: string
+                x-go-name: Archive
+            name:
+                description: |-
+                    Name is the local knowledge base name; it defaults to the archive name
+                    without its -export.tar.gz suffix.
+                type: string
+                x-go-name: Name
+            url:
+                description: URL is the Drive folder's URL.
+                type: string
+                x-go-name: URL
+        title: subscriptionAddRequest is the body of POST /1.0/knowledge-subscriptions.
+        type: object
+        x-go-package: github.com/jpnorenam/rag-snap/internal/api
+    subscriptionCheckRequest:
+        properties:
+            names:
+                description: Names are the subscriptions to check; all when empty.
+                items:
+                    type: string
+                type: array
+                x-go-name: Names
+        title: subscriptionCheckRequest is the body of POST /1.0/knowledge-subscriptions/check.
+        type: object
+        x-go-package: github.com/jpnorenam/rag-snap/internal/api
+    subscriptionSyncRequest:
+        properties:
+            force:
+                description: Force syncs even when the newest archive is already synced.
+                type: boolean
+                x-go-name: Force
+        title: subscriptionSyncRequest is the body of POST /1.0/knowledge-subscriptions/{name}/sync.
+        type: object
+        x-go-package: github.com/jpnorenam/rag-snap/internal/api
     syncResponse:
         properties:
             metadata:
@@ -964,6 +1003,11 @@ paths:
                 first sync, which creates the base read-only, as an async operation. A
                 failed first sync keeps the subscription, recorded as failed.
             operationId: subscriptionAdd
+            parameters:
+                - in: body
+                  name: Body
+                  schema:
+                    $ref: '#/definitions/subscriptionAddRequest'
             responses:
                 "202":
                     $ref: '#/responses/asyncResponse'
@@ -991,6 +1035,13 @@ paths:
                 the subscription syncs. If the base cannot be deleted the subscription is
                 kept, so the request can be retried.
             operationId: subscriptionDelete
+            parameters:
+                - description: The subscription's (and its knowledge base's) name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1007,6 +1058,13 @@ paths:
                 - knowledge-subscriptions
         get:
             operationId: subscriptionGet
+            parameters:
+                - description: The subscription's (and its knowledge base's) name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1025,6 +1083,17 @@ paths:
                 newest archive is already synced the operation succeeds without
                 downloading, unless force is set. A sync already running answers 409.
             operationId: subscriptionSync
+            parameters:
+                - description: The subscription's (and its knowledge base's) name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - in: body
+                  name: Body
+                  schema:
+                    $ref: '#/definitions/subscriptionSyncRequest'
             responses:
                 "202":
                     $ref: '#/responses/asyncResponse'
@@ -1052,6 +1121,11 @@ paths:
                 records each result and returns it. A subscription that cannot be checked
                 carries its error and the others are still checked.
             operationId: subscriptionsCheck
+            parameters:
+                - in: body
+                  name: Body
+                  schema:
+                    $ref: '#/definitions/subscriptionCheckRequest'
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
@@ -1389,8 +1463,8 @@ paths:
                 Downloads a single Drive archive and imports it as a tracked async operation.
                 The UI issues one call per selected archive so each is tracked independently.
                 The import follows the same replace semantics and archive checks as
-                POST /1.0/knowledge/import; a read-only target fails with 409 before the
-                operation starts.
+                POST /1.0/knowledge/import; a read-only target, or a name used by a Drive
+                subscription, fails with 409 before the operation starts.
             operationId: gdriveImport
             parameters:
                 - in: body
@@ -1469,9 +1543,9 @@ paths:
                 the import fails) it keeps serving its previous content. Before anything is
                 written, the operation fails when the archive is not format version 2, was
                 built with a different embedding model (the error names both), or holds
-                different counts than its manifest records. A read-only target fails with 409
-                before the operation starts when the name is given; a legacy target fails
-                the operation.
+                different counts than its manifest records. A read-only target, or a name
+                used by a Drive subscription, fails with 409 before the operation starts
+                when the name is given; a legacy target fails the operation.
             operationId: knowledgeImport
             parameters:
                 - in: body

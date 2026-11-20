@@ -294,8 +294,8 @@ type gdriveImportRequest struct {
 // Downloads a single Drive archive and imports it as a tracked async operation.
 // The UI issues one call per selected archive so each is tracked independently.
 // The import follows the same replace semantics and archive checks as
-// POST /1.0/knowledge/import; a read-only target fails with 409 before the
-// operation starts.
+// POST /1.0/knowledge/import; a read-only target, or a name used by a Drive
+// subscription, fails with 409 before the operation starts.
 //
 //	Responses:
 //	  202: asyncResponse
@@ -338,7 +338,7 @@ func (s *Server) handleGdriveImport(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = knowledge.ArchiveStem(req.Name)
 	}
-	if err := client.CheckWritable(r.Context(), knowledge.FullIndexName(target)); err != nil {
+	if err := client.CheckImportTarget(r.Context(), target); err != nil {
 		respondError(w, sourceErrorStatus(err), err.Error())
 		return
 	}

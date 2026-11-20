@@ -475,13 +475,14 @@ func (s *Server) handleSourceDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // sourceErrorStatus maps a knowledge error to an HTTP status: a missing base
-// or source is 404, a legacy (pre-v1), read-only or subscribed base is 409,
-// anything else 500.
+// or source is 404, a legacy (pre-v1), read-only or subscribed base, or a
+// name used by a subscription, is 409, anything else 500.
 func sourceErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, knowledge.ErrKnowledgeBaseNotFound), errors.Is(err, knowledge.ErrSourceNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly), errors.Is(err, knowledge.ErrSubscribed):
+	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly), errors.Is(err, knowledge.ErrSubscribed),
+		errors.Is(err, knowledge.ErrNameTaken):
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

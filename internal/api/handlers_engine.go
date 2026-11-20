@@ -320,9 +320,9 @@ type importRequest struct {
 // the import fails) it keeps serving its previous content. Before anything is
 // written, the operation fails when the archive is not format version 2, was
 // built with a different embedding model (the error names both), or holds
-// different counts than its manifest records. A read-only target fails with 409
-// before the operation starts when the name is given; a legacy target fails
-// the operation.
+// different counts than its manifest records. A read-only target, or a name
+// used by a Drive subscription, fails with 409 before the operation starts
+// when the name is given; a legacy target fails the operation.
 //
 //	Responses:
 //	  202: asyncResponse
@@ -367,10 +367,11 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Refuse a read-only target before starting an operation. Without a name
-	// the target comes from the archive's manifest and the import checks it.
+	// Refuse a subscribed or read-only target before starting an operation.
+	// Without a name the target comes from the archive's manifest and the
+	// import checks it.
 	if name != "" {
-		if err := client.CheckWritable(r.Context(), knowledge.FullIndexName(name)); err != nil {
+		if err := client.CheckImportTarget(r.Context(), name); err != nil {
 			if uploadClean != nil {
 				uploadClean()
 			}

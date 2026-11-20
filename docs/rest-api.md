@@ -349,6 +349,10 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `POST /1.0/knowledge/{name}/sources` | async | Ingest (file/URL/batch) |
 | `POST /1.0/knowledge/{name}/export` | async | Export a base |
 | `POST /1.0/knowledge/import` | async | Import a base |
+| `GET`/`POST /1.0/knowledge-subscriptions` | sync / async | List Drive subscriptions / subscribe (first sync as an operation) |
+| `POST /1.0/knowledge-subscriptions/check` | sync | Check subscriptions for a newer archive |
+| `GET`/`DELETE /1.0/knowledge-subscriptions/{name}` | sync | Inspect / remove a subscription (removing deletes its base) |
+| `POST /1.0/knowledge-subscriptions/{name}/sync` | async | Sync a subscription from Drive |
 | `POST /1.0/knowledge-engine` | async | Initialise models/pipelines/indexes |
 | `GET /1.0/knowledge-engine/models` | sync | List registered models with state, size, and role |
 | `DELETE /1.0/knowledge-engine/models/{id}` | sync | Undeploy and delete a model (`?force=true` if in use) |
@@ -378,7 +382,8 @@ OpenAPI specification at the repository root.
 
 ### Base flags
 
-`GET /1.0/knowledge` and `GET /1.0/knowledge/{name}` report two flags per base:
+`GET /1.0/knowledge` and `GET /1.0/knowledge/{name}` report two flags per base, and a
+`subscription` object for a base kept in step with a Drive archive:
 
 ```json
 { "name": "partner-docs", "index": "rag-snap-context-partner-docs", "health": "yellow", "status": "open",
@@ -394,6 +399,15 @@ OpenAPI specification at the repository root.
 - **`read_only`** — the base is maintained by the feature that owns it. It can be searched, used
   in chat and exported; ingest, forget, label changes, delete and import into it fail with `409`.
   OpenSearch itself also rejects document writes to it.
+- **`subscription`** — present only for a subscribed base (see
+  [Drive subscriptions](#drive-subscriptions)): its `state` (`synced`, `syncing` or `failed`),
+  `synced_at` (the last sync) and `synced_modified_at` (the synced archive's modified time in
+  Drive). A subscribed base is always `read_only`.
+
+  ```json
+  { "name": "maas", "read_only": true, …,
+    "subscription": { "state": "synced", "synced_at": "2026-11-20 18:02:11", "synced_modified_at": "2026-11-20 16:29:31" } }
+  ```
 
 ### Source records
 
@@ -448,13 +462,16 @@ Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `orig
 
 | Request | When |
 |---|---|
-| `POST /1.0/knowledge` | The base exists, or a legacy base of that name exists (delete it first) |
+| `POST /1.0/knowledge` | The base exists, a legacy base of that name exists (delete it first), or a Drive subscription uses the name |
 | `POST /1.0/knowledge/{name}/sources` | The base is read-only or legacy; or a single file/URL source already exists and `force` is not set |
 | `DELETE /1.0/knowledge/{name}/sources/{id}` | The base is read-only or legacy |
 | `PATCH /1.0/knowledge/{name}` | The base is read-only or legacy |
-| `DELETE /1.0/knowledge/{name}` | The base is read-only |
+| `DELETE /1.0/knowledge/{name}` | The base is subscribed to a Drive archive (remove the subscription instead), or read-only |
 | `GET /1.0/knowledge/{name}/sources/{id}` | The base is legacy |
-| `POST /1.0/knowledge/import`, `POST /1.0/knowledge/gdrive/import` | The named target base is read-only |
+| `POST /1.0/knowledge/import`, `POST /1.0/knowledge/gdrive/import` | The named target base is read-only, or a Drive subscription uses the name |
+| `POST /1.0/knowledge-subscriptions` | The name is used by a base or another subscription |
+| `POST /1.0/knowledge-subscriptions/{name}/sync` | A sync of the subscription is running |
+| `DELETE /1.0/knowledge-subscriptions/{name}` | A sync of the subscription is running |
 | `POST /1.0/search` | One of `bases` is legacy (checked before anything is searched) |
 
 These conflicts are returned before any operation starts. The error names the base and what to do:
@@ -494,6 +511,108 @@ with `incompatible archive:`:
 
 Only one import or other rebuild of a base runs at a time. A second one fails, naming the process
 that holds the base and since when.
+
+---
+
+## Drive subscriptions
+
+A subscription keeps a local base in step with an archive in a Google Drive folder, so a team can
+publish a pre-built knowledge base (a `knowledge export` archive) and everyone syncs it instead of
+building it. The daemon uses its own Drive connection (made with
+`POST /1.0/knowledge/gdrive/connect`, or from the UI); every endpoint that talks to Drive
+answers `412` with `not connected to Google Drive: connect a Google account first` until it has
+one.
+
+- **Matching:** a subscription follows a folder and an exact archive file name. When the folder
+  holds several files with that name, the one uploaded last wins, whether it was uploaded as a new
+  file or as a new version of the old one.
+- **Updates:** an archive counts as new when its Drive checksum differs from the one last synced,
+  so uploading the same archive again is not an update.
+- **Read-only:** a subscribed base is read-only. It can be searched, used in chat and exported,
+  and only its sync changes it. `DELETE /1.0/knowledge/{name}` refuses it with `409`; remove the
+  subscription instead, which deletes the base.
+- **Names:** a subscription's name and the base names share one namespace. Creating, importing
+  into or subscribing under a name used by a base or a subscription is refused with `409`, even
+  when that subscription's first sync failed and no base exists yet.
+
+### Subscribe
+
+```bash
+curl --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge-subscriptions \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://drive.google.com/drive/folders/1HQn…", "archive": "maas-export.tar.gz"}'
+```
+
+`name` is optional and defaults to the archive name without `-export.tar.gz` (`maas` above). The
+request is checked before anything is recorded: a taken name is `409`, a folder holding no archive
+of that name is `404` (the error names the folder and the archive), and Drive access errors are
+reported as for resolve (`404` not found, `403` no access, `502` otherwise). The response is an
+operation running the first sync, which creates the base. If the first sync fails, the
+subscription stays, in state `failed` with its error, and keeps the name; sync it again to retry.
+
+### List and inspect
+
+`GET /1.0/knowledge-subscriptions` lists every subscription, and
+`GET /1.0/knowledge-subscriptions/{name}` returns one (`404` for an unknown name):
+
+```json
+{
+  "name": "maas",
+  "folder_id": "1HQn…",
+  "folder_url": "https://drive.google.com/drive/folders/1HQn…",
+  "archive_name": "maas-export.tar.gz",
+  "state": "synced",
+  "synced_file_id": "15lH…",
+  "synced_md5": "9c050883…",
+  "synced_modified_at": "2026-11-20 16:29:31",
+  "synced_exported_at": "2026-11-20 16:25:02",
+  "synced_at": "2026-11-20 18:02:11",
+  "last_check_result": "up_to_date",
+  "last_checked_at": "2026-11-20 18:02:11",
+  "created_at": "2026-11-20 18:01:40"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `synced`, `syncing` (a sync holds the base) or `failed` (see `last_error`) |
+| `synced_*` | The archive last synced: its Drive file ID, checksum and modified time, and when it was exported (from its manifest); absent until a sync succeeds |
+| `synced_at` | When the last sync succeeded |
+| `last_check_result` | `up_to_date`, `update_available` or `archive_missing`, from the last check or sync |
+| `last_error` | Why the last sync failed; the base keeps its previous content |
+
+A sync that stopped without recording its outcome (the daemon was killed mid-sync) is reported as
+`failed` with `the last sync was interrupted`.
+
+### Check
+
+`POST /1.0/knowledge-subscriptions/check` checks the subscriptions named in `names` (all when the
+body is empty) against Drive, records each result and returns it. A subscription that cannot be
+checked carries its `error`, and the others are still checked:
+
+```json
+[
+  { "name": "maas", "result": "update_available",
+    "archive": { "id": "1Abc…", "name": "maas-export.tar.gz", "size": 52428800,
+                 "modified": "2026-11-27T09:12:00.000Z", "md5": "4f1e…", "created": "2026-11-27T09:12:03.000Z" } },
+  { "name": "lxd", "error": "the connected Google account cannot access this URL — reconnect with an account that has access" }
+]
+```
+
+### Sync
+
+`POST /1.0/knowledge-subscriptions/{name}/sync` (body `{"force": true}` optional) returns an
+operation that downloads the newest archive, checks it as an import does, and switches the base to
+it in one step: until then searches use the previous content, and a failed sync leaves it in
+place. When the newest archive is the one already synced, the operation succeeds at once with
+`"up_to_date": true` in its metadata and downloads nothing, unless `force` is set. A second sync,
+or a remove, while one runs is refused with `409` (`'maas' is already syncing: …`).
+
+### Remove
+
+`DELETE /1.0/knowledge-subscriptions/{name}` deletes the base and then the subscription, and
+returns `{"name": …, "sources_removed": …}`. If the base cannot be deleted, the subscription is
+kept so the request can be retried.
 
 ---
 

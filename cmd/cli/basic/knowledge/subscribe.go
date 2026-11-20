@@ -172,3 +172,14 @@ func (c *OpenSearchClient) Unsubscribe(ctx context.Context, kb, owner string) (i
 	}
 	return removed, nil
 }
+
+// CheckImportTarget runs the checks an import makes on its target before it
+// reads the archive: a name used by a subscription (NameTakenError), then a
+// read-only base. Callers that start the import later, such as the daemon,
+// use it to refuse the request up front.
+func (c *OpenSearchClient) CheckImportTarget(ctx context.Context, kb string) error {
+	if err := c.refuseSubscribedName(ctx, kb); err != nil {
+		return err
+	}
+	return c.CheckWritable(ctx, FullIndexName(kb))
+}
