@@ -17,7 +17,7 @@
 ## 3. Sync
 
 - [x] 3.1 Split `Rebuild` into `acquireLock` plus an internal `rebuildLocked(ctx, lock, …)`, with `Rebuild` keeping its behaviour; extract `replaceFromArchive` (read, validate, `rebuildLocked` with load and counts) from `ImportKnowledgeBase` and make import call it under a lock it takes; verify the existing rebuild, lock, archive and import tests still pass unchanged
-- [ ] 3.2 Implement sync holding the lock throughout: skip when up to date unless forced, take the lock, record `syncing`, download, `replaceFromArchive` with `ReadOnly: true`, record `synced` (with `synced_md5` and the manifest's `exported_at`) or `failed` with the error, release the lock, always remove the temp file; unit-test the state transitions with a fake download, and that a second sync during the download gets `ErrRebuildInProgress`
+- [x] 3.2 Implement sync holding the lock throughout: skip when up to date unless forced, take the lock, record `syncing`, download, `replaceFromArchive` with `ReadOnly: true`, record `synced` (with `synced_md5` and the manifest's `exported_at`) or `failed` with the error, release the lock, always remove the temp file; unit-test the state transitions with a fake download, and that a second sync during the download gets `ErrRebuildInProgress`
 - [ ] 3.3 Report a `syncing` record with no live rebuild lock as `failed` ("the last sync was interrupted"); unit-test with a stale and a live lock
 - [ ] 3.4 Integration test against the live cluster with a local archive standing in for Drive: first sync creates a read-only base, a second sync while the first holds the lock is refused, and a search loop during a sync never errors or returns mixed results
 

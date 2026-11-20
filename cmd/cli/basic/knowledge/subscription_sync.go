@@ -1,0 +1,228 @@
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// ErrArchiveMissing reports that no archive in a subscription's folder has its
+// archive name.
+var ErrArchiveMissing = errors.New("archive not found in the Drive folder")
+
+// DriveSource lists and downloads archives through one Drive connection: the
+// daemon's, or the CLI's own login when no daemon runs.
+type DriveSource interface {
+	// ListArchives returns the archives in a folder.
+	ListArchives(ctx context.Context, folderID string) ([]DriveArchive, error)
+	// Download fetches an archive to a local .tar.gz file (or export
+	// directory). cleanup removes it and is never nil.
+	Download(ctx context.Context, archive DriveArchive) (path string, cleanup func(), err error)
+}
+
+// TokenDrive is a DriveSource calling the Drive API with an access token.
+type TokenDrive struct {
+	AccessToken string
+}
+
+// ListArchives implements DriveSource.
+func (d TokenDrive) ListArchives(ctx context.Context, folderID string) ([]DriveArchive, error) {
+	return ListDriveArchives(ctx, folderID, d.AccessToken)
+}
+
+// Download implements DriveSource.
+func (d TokenDrive) Download(ctx context.Context, archive DriveArchive) (string, func(), error) {
+	return DownloadDriveArchive(ctx, archive, d.AccessToken)
+}
+
+// SyncOptions configures one sync of a subscription.
+type SyncOptions struct {
+	// Drive lists the folder and downloads the archive.
+	Drive DriveSource
+	// Force syncs even when the newest archive is the one already synced.
+	Force bool
+	// Owner names the caller in the rebuild lock. Defaults to this program,
+	// pid and host.
+	Owner string
+}
+
+// SyncResult reports a sync.
+type SyncResult struct {
+	// UpToDate is set when nothing was synced: the newest archive was already
+	// synced and the sync was not forced.
+	UpToDate bool
+	// Archive is the newest matching archive in the folder.
+	Archive DriveArchive
+	// Subscription is the record as written by the sync.
+	Subscription *Subscription
+	// Rebuild, Sources and Chunks describe the replacement (unset when
+	// UpToDate).
+	Rebuild RebuildResult
+	Sources int
+	Chunks  int
+}
+
+// replaceArchive is the archive-replacement step of a sync; tests swap it to
+// run a sync without a cluster or elasticdump.
+var replaceArchive = (*OpenSearchClient).replaceFromArchive
+
+// SyncSubscription brings kb's base in step with the newest matching archive
+// in its Drive folder:
+//
+//	list → check (up to date: stop unless forced) → lock → record syncing
+//	→ download → validate → rebuild read-only → record synced or failed
+//	→ unlock → remove the download
+//
+// The rebuild lock is held from before the download to after the final
+// record write, so a second sync (or an unsubscribe) is refused with
+// ErrRebuildInProgress for the whole sync, and the record says syncing only
+// while a live lock exists. A failed sync leaves the base serving its
+// previous content and keeps the previously synced fields; the error is
+// recorded in last_error. Errors before the lock is taken (listing the
+// folder, a missing archive, a sync already running) do not change the
+// record's state.
+func (c *OpenSearchClient) SyncSubscription(ctx context.Context, kb string, opts SyncOptions) (SyncResult, error) {
+	if opts.Drive == nil {
+		return SyncResult{}, errors.New("sync: no Drive connection")
+	}
+	sub, err := c.GetSubscription(ctx, kb)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	kb = sub.KB // the recorded spelling
+	archives, err := opts.Drive.ListArchives(ctx, sub.FolderID)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("listing the Drive folder of '%s': %w", kb, err)
+	}
+	check, newest := CheckSubscription(*sub, archives)
+	result := SyncResult{Archive: newest}
+	switch {
+	case check == CheckArchiveMissing:
+		_, _ = c.RecordCheck(ctx, kb, check)
+		return result, fmt.Errorf("%w: no archive named '%s' in %s", ErrArchiveMissing, sub.ArchiveName, sub.FolderURL)
+	case check == CheckUpToDate && !opts.Force:
+		result.UpToDate = true
+		result.Subscription, err = c.RecordCheck(ctx, kb, check)
+		return result, err
+	}
+
+	owner := opts.Owner
+	if owner == "" {
+		owner = processOwner()
+	}
+	lock, err := c.acquireLock(ctx, kb, owner, time.Now())
+	if err != nil {
+		if errors.Is(err, ErrRebuildInProgress) {
+			return result, fmt.Errorf("'%s' is already syncing: %w", kb, err)
+		}
+		return result, err
+	}
+	// Release must run even when ctx is cancelled.
+	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+
+	// Read the record again under the lock: it may have been removed, or
+	// synced to this archive by a sync that finished before ours took the
+	// lock.
+	sub, err = c.GetSubscription(ctx, kb)
+	if err != nil {
+		return result, err
+	}
+	if !opts.Force {
+		if again, _ := CheckSubscription(*sub, archives); again == CheckUpToDate {
+			result.UpToDate = true
+			result.Subscription = sub
+			return result, nil
+		}
+	}
+	if _, err := c.UpdateSubscription(ctx, kb, func(s *Subscription) {
+		s.State = SubscriptionSyncing
+		s.SyncStartedAt = time.Now().UTC().Format(DateFormat)
+	}); err != nil {
+		return result, err
+	}
+
+	manifest, err := c.syncLocked(ctx, lock, kb, newest, opts.Drive, &result)
+	// The outcome is recorded even when ctx was cancelled.
+	recordCtx := context.WithoutCancel(ctx)
+	if err != nil {
+		syncErr := fmt.Errorf("syncing '%s' failed; it still serves its previous content: %w", kb, err)
+		if _, uerr := c.UpdateSubscription(recordCtx, kb, func(s *Subscription) {
+			s.State = SubscriptionFailed
+			s.SyncStartedAt = ""
+			s.LastError = err.Error()
+		}); uerr != nil {
+			return result, errors.Join(syncErr, fmt.Errorf("recording the failure: %w", uerr))
+		}
+		return result, syncErr
+	}
+
+	now := time.Now().UTC().Format(DateFormat)
+	result.Subscription, err = c.UpdateSubscription(recordCtx, kb, func(s *Subscription) {
+		s.SyncedFileID = newest.ID
+		s.SyncedMD5 = newest.MD5
+		s.SyncedModifiedAt = DriveTimeToDateFormat(newest.Modified)
+		s.SyncedExportedAt = exportedAt(manifest)
+		s.SyncedAt = now
+		s.State = SubscriptionSynced
+		s.SyncStartedAt = ""
+		s.LastError = ""
+		s.LastCheckResult = CheckUpToDate
+		s.LastCheckedAt = now
+	})
+	if err != nil {
+		return result, fmt.Errorf("'%s' was synced, but recording it failed: %w", kb, err)
+	}
+	return result, nil
+}
+
+// syncLocked downloads archive, validates it and replaces kb's base with it,
+// read-only, under lock. The download is always removed.
+func (c *OpenSearchClient) syncLocked(ctx context.Context, lock *baseLock, kb string, archive DriveArchive, drive DriveSource, result *SyncResult) (ExportManifest, error) {
+	path, removeDownload, err := drive.Download(ctx, archive)
+	if removeDownload != nil {
+		defer removeDownload()
+	}
+	if err != nil {
+		return ExportManifest{}, err
+	}
+	dir, removeDir, err := resolveInputDir(path)
+	if err != nil {
+		return ExportManifest{}, err
+	}
+	defer removeDir()
+	manifest, err := readArchive(dir)
+	if err != nil {
+		return manifest, err
+	}
+	readOnly := true
+	res, sources, err := replaceArchive(c, ctx, lock, FullIndexName(kb), dir, manifest, &readOnly)
+	if err != nil {
+		return manifest, err
+	}
+	result.Rebuild, result.Sources, result.Chunks = res, sources, manifest.ChunkCount
+	return manifest, nil
+}
+
+// exportedAt returns the manifest's export time when it is in DateFormat
+// (the sources index maps it as a date), and "" otherwise.
+func exportedAt(m ExportManifest) string {
+	if _, err := time.Parse(DateFormat, m.ExportedAt); err != nil {
+		return ""
+	}
+	return m.ExportedAt
+}
+
+// RecordCheck records a check result on kb's subscription. A failed
+// subscription found up to date is marked synced again: its base serves the
+// newest archive, since a failed sync keeps the previous content.
+func (c *OpenSearchClient) RecordCheck(ctx context.Context, kb, result string) (*Subscription, error) {
+	return c.UpdateSubscription(ctx, kb, func(s *Subscription) {
+		s.LastCheckResult = result
+		s.LastCheckedAt = time.Now().UTC().Format(DateFormat)
+		if result == CheckUpToDate && s.State == SubscriptionFailed {
+			s.State = SubscriptionSynced
+			s.LastError = ""
+		}
+	})
+}
