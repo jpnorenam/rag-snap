@@ -143,6 +143,12 @@ export default function SourcePicker({
               {status === "connected" ? "Connected" : "Knowledge store unavailable"}
             </span>
           )}
+          {kapa && (
+            <span className="source-picker__status">
+              <span className={["app-status-dot", kapa.selected.length > 0 ? "is-connected" : ""].filter(Boolean).join(" ")} />
+              {kapa.selected.length > 0 ? "kapa.ai active" : "kapa.ai not queried"}
+            </span>
+          )}
           {collapsible && (
             <span className="source-picker__summary" aria-live="polite">
               {summary}
@@ -161,7 +167,13 @@ export default function SourcePicker({
             <ChipRow label="Google Drive" bases={drive} selected={selected} onToggle={onToggle} disabled={disabled} />
           )}
           {kapa && (
-            <KapaSourcePicker selected={kapa.selected} onChange={kapa.onChange} disabled={kapa.disabled} label="kapa.ai" />
+            <KapaSourcePicker
+              selected={kapa.selected}
+              onChange={kapa.onChange}
+              disabled={kapa.disabled}
+              label="kapa.ai"
+              hideNoneHint
+            />
           )}
         </div>
       )}

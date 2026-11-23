@@ -195,7 +195,9 @@ the CLI.
 **Choosing sources.** Chat and Search pick their sources in labelled rows: **Custom sources** (the
 bases built here), **Google Drive** (subscribed bases, shown when there are any) and **kapa.ai**.
 The **Sources** button above them collapses the rows once you have chosen; a one-line summary
-beside it names what is selected by kind, and the knowledge store's status is shown in words. The
+beside it names what is selected by kind, and the bar says in words whether the knowledge store is
+connected and whether kapa.ai is **active** or **not queried**. In Search the sources sit above
+the search box, as in Chat. The
 browser remembers whether the rows are collapsed. Answer RFPs' build wizard uses the same rows.
 
 ### Search

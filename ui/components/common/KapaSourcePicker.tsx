@@ -15,6 +15,9 @@ interface Props {
   // label precedes the chips (the row's own label keeps it distinct from the
   // knowledge-base chips beside it).
   label?: string;
+  // hideNoneHint drops the "None selected" note, for a picker whose bar
+  // already says whether kapa.ai is queried.
+  hideNoneHint?: boolean;
 }
 
 type Listing =
@@ -26,7 +29,13 @@ type Listing =
 // daemon. It is shared by the answer-batch, chat, and Search screens, and
 // distinguishes loading, error, unconfigured (credentials hint, not an error),
 // empty, and loaded.
-export default function KapaSourcePicker({ selected, onChange, disabled, label = "Kapa.ai source groups:" }: Props) {
+export default function KapaSourcePicker({
+  selected,
+  onChange,
+  disabled,
+  label = "Kapa.ai source groups:",
+  hideNoneHint,
+}: Props) {
   const labelId = useId();
   const [listing, setListing] = useState<Listing>({ state: "loading" });
 
@@ -137,7 +146,7 @@ export default function KapaSourcePicker({ selected, onChange, disabled, label =
                 onToggle={() => toggle(id)}
               />
             ))}
-          {selected.length === 0 && (
+          {selected.length === 0 && !hideNoneHint && (
             <span className="u-text--muted p-text--small">None selected: kapa.ai is not queried.</span>
           )}
         </div>

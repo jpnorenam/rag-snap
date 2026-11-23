@@ -210,6 +210,34 @@ export default function SearchScreen() {
 
   return (
     <main className="app-main search">
+      <SourcePicker
+        bases={shownBases}
+        selected={selected}
+        onToggle={toggleBase}
+        status={kbState === "connected" ? "connected" : kbState === "unavailable" ? "unavailable" : "unknown"}
+        empty={bases === null && !basesError ? <Spinner label="Loading knowledge bases…" /> : null}
+        kapa={{ selected: kapaGroups, onChange: setKapaGroups, disabled: searching }}
+        bar={
+          <label className="search__topk" htmlFor="search-topk">
+            <span className="search__scope-label">Results</span>
+            <select id="search-topk" value={topK} onChange={(e) => setTopK(Number(e.target.value))}>
+              {TOP_K_OPTIONS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+        }
+        hint={
+          bases !== null && bases.length > 0 && !hasSource ? (
+            <p className="p-text--small search__scope-hint">
+              Select at least one knowledge base or kapa.ai source group to search.
+            </p>
+          ) : null
+        }
+      />
+
       <form className="p-search-box search__bar" role="search" onSubmit={onSubmit}>
         <input
           ref={inputRef}
@@ -245,33 +273,6 @@ export default function SearchScreen() {
         </button>
       </form>
 
-      <SourcePicker
-        bases={shownBases}
-        selected={selected}
-        onToggle={toggleBase}
-        status={kbState === "connected" ? "connected" : kbState === "unavailable" ? "unavailable" : "unknown"}
-        empty={bases === null && !basesError ? <Spinner label="Loading knowledge bases…" /> : null}
-        kapa={{ selected: kapaGroups, onChange: setKapaGroups, disabled: searching }}
-        bar={
-          <label className="search__topk" htmlFor="search-topk">
-            <span className="search__scope-label">Results</span>
-            <select id="search-topk" value={topK} onChange={(e) => setTopK(Number(e.target.value))}>
-              {TOP_K_OPTIONS.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </label>
-        }
-        hint={
-          bases !== null && bases.length > 0 && !hasSource ? (
-            <p className="p-text--small search__scope-hint">
-              Select at least one knowledge base or kapa.ai source group to search.
-            </p>
-          ) : null
-        }
-      />
 
       <SubscriptionBanner warnings={baseWarnings(selected, shownBases ?? [])} output="results" />
 

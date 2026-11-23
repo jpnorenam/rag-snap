@@ -9,6 +9,7 @@ import { startChat, ChatConnection, type ChatFrame, type ChatStartOptions } from
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
 import SubscriptionBanner from "@/components/common/SubscriptionBanner";
 import SourcePicker from "@/components/common/SourcePicker";
+import EmptyState from "@/components/common/EmptyState";
 import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
 import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 import { listPrompts } from "@/lib/api/prompts";
@@ -550,9 +551,11 @@ export default function ChatScreen() {
 
         <div className="chat__messages">
           {messages.length === 0 && (
-            <p className="u-text--muted">
-              Ask a question to start chatting with your knowledge bases.
-            </p>
+            <EmptyState
+              headline="Chat with your knowledge bases."
+              guidance="Pick the sources above, then ask a question below. Answers are grounded in the selected sources and cite them; with none selected, the model answers on its own."
+              command="rag-cli.rag chat"
+            />
           )}
           {messages.map((m, i) => (
             <div key={i} className={`chat-message chat-message--${m.role}`}>
