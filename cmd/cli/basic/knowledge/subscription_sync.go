@@ -22,6 +22,28 @@ type DriveSource interface {
 	Download(ctx context.Context, archive DriveArchive) (path string, cleanup func(), err error)
 }
 
+// FolderNamer is implemented by a DriveSource that can name a Drive folder.
+// It is optional: without it, subscriptions are recorded without a folder
+// name.
+type FolderNamer interface {
+	FolderName(ctx context.Context, folderID string) (string, error)
+}
+
+// folderName names a folder through drive when it can, and returns "" when
+// it cannot: the name only helps people find where a base comes from, so
+// failing to read it never fails a subscribe or a check.
+func folderName(ctx context.Context, drive DriveSource, folderID string) string {
+	n, ok := drive.(FolderNamer)
+	if !ok {
+		return ""
+	}
+	name, err := n.FolderName(ctx, folderID)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
 // TokenDrive is a DriveSource calling the Drive API with an access token.
 type TokenDrive struct {
 	AccessToken string
@@ -30,6 +52,11 @@ type TokenDrive struct {
 // ListArchives implements DriveSource.
 func (d TokenDrive) ListArchives(ctx context.Context, folderID string) ([]DriveArchive, error) {
 	return ListDriveArchives(ctx, folderID, d.AccessToken)
+}
+
+// FolderName implements FolderNamer.
+func (d TokenDrive) FolderName(ctx context.Context, folderID string) (string, error) {
+	return GetDriveFileName(ctx, folderID, d.AccessToken)
 }
 
 // Download implements DriveSource.
@@ -288,7 +315,16 @@ func exportedAt(m ExportManifest) string {
 // subscription found up to date is marked synced again: its base serves the
 // newest archive, since a failed sync keeps the previous content.
 func (c *OpenSearchClient) RecordCheck(ctx context.Context, kb, result string) (*Subscription, error) {
+	return c.recordCheck(ctx, kb, result, "")
+}
+
+// recordCheck is RecordCheck that also records the folder's current name
+// when folder is not empty.
+func (c *OpenSearchClient) recordCheck(ctx context.Context, kb, result, folder string) (*Subscription, error) {
 	return c.UpdateSubscription(ctx, kb, func(s *Subscription) {
+		if folder != "" {
+			s.FolderName = folder
+		}
 		s.LastCheckResult = result
 		s.LastCheckedAt = time.Now().UTC().Format(DateFormat)
 		if result == CheckUpToDate && s.State == SubscriptionFailed {

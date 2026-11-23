@@ -90,6 +90,7 @@ func (c *OpenSearchClient) BeginSubscribe(ctx context.Context, opts SubscribeOpt
 		KB:          name,
 		FolderID:    opts.FolderID,
 		FolderURL:   opts.FolderURL,
+		FolderName:  folderName(ctx, opts.Drive, opts.FolderID),
 		ArchiveName: opts.ArchiveName,
 		State:       SubscriptionSyncing,
 		CreatedAt:   time.Now().UTC().Format(DateFormat),

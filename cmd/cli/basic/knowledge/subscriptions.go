@@ -84,10 +84,14 @@ func (e *NameTakenError) Is(target error) bool { return target == ErrNameTaken }
 // Subscription is a knowledge base kept in step with an archive in a Drive
 // folder, matched by folder and archive name. Times are in DateFormat (UTC).
 type Subscription struct {
-	RecordType  string `json:"record_type"`
-	KB          string `json:"kb"`
-	FolderID    string `json:"folder_id"`
-	FolderURL   string `json:"folder_url"`
+	RecordType string `json:"record_type"`
+	KB         string `json:"kb"`
+	FolderID   string `json:"folder_id"`
+	FolderURL  string `json:"folder_url"`
+	// FolderName is the folder's name in Drive, for showing where a base
+	// comes from. It is recorded when subscribing and refreshed by each
+	// check; empty when Drive could not name it.
+	FolderName  string `json:"folder_name,omitempty"`
 	ArchiveName string `json:"archive_name"`
 
 	// The archive last synced; empty until the first sync succeeds.
@@ -122,6 +126,7 @@ func subscriptionMappingProperties() map[string]any {
 	return map[string]any{
 		"folder_id":          keyword,
 		"folder_url":         keyword,
+		"folder_name":        keyword,
 		"archive_name":       keyword,
 		"synced_file_id":     keyword,
 		"synced_md5":         keyword,

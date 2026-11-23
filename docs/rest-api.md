@@ -560,6 +560,7 @@ subscription stays, in state `failed` with its error, and keeps the name; sync i
   "name": "maas",
   "folder_id": "1HQn…",
   "folder_url": "https://drive.google.com/drive/folders/1HQn…",
+  "folder_name": "Product archives",
   "archive_name": "maas-export.tar.gz",
   "state": "synced",
   "synced_file_id": "15lH…",
@@ -575,6 +576,7 @@ subscription stays, in state `failed` with its error, and keeps the name; sync i
 
 | Field | Meaning |
 |---|---|
+| `folder_name` | The folder's name in Drive, recorded when subscribing and refreshed by each check; absent when Drive could not name it |
 | `state` | `synced`, `syncing` (a sync holds the base) or `failed` (see `last_error`) |
 | `synced_*` | The archive last synced: its Drive file ID, checksum and modified time, and when it was exported (from its manifest); absent until a sync succeeds |
 | `synced_at` | When the last sync succeeded |

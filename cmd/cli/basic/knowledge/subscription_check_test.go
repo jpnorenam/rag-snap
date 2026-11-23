@@ -104,11 +104,19 @@ func TestDriveTimeToDateFormat(t *testing.T) {
 }
 
 // folderDrive lists archives per folder, failing for folders in fail, and
-// counts listings.
+// counts listings. It names the folders in names.
 type folderDrive struct {
 	folders map[string][]DriveArchive
 	fail    map[string]error
 	lists   map[string]int
+	names   map[string]string
+}
+
+func (d *folderDrive) FolderName(_ context.Context, folder string) (string, error) {
+	if n, ok := d.names[folder]; ok {
+		return n, nil
+	}
+	return "", errors.New("Drive API returned HTTP 404")
 }
 
 func (d *folderDrive) ListArchives(_ context.Context, folder string) ([]DriveArchive, error) {
@@ -146,6 +154,7 @@ func TestCheckSubscriptions(t *testing.T) {
 		folders: map[string][]DriveArchive{"f1": {freshNew, b}},
 		fail:    map[string]error{"f2": errors.New("Drive returned HTTP 404")},
 		lists:   map[string]int{},
+		names:   map[string]string{"f1": "General archives"},
 	}
 
 	outcomes, err := c.CheckSubscriptions(ctx, nil, drive)
@@ -170,6 +179,14 @@ func TestCheckSubscriptions(t *testing.T) {
 	}
 	if sub, _ := c.GetSubscription(ctx, "b-stale"); sub.LastCheckResult != CheckUpdateAvailable || sub.LastCheckedAt == "" {
 		t.Errorf("b-stale check not recorded: %+v", sub)
+	}
+	// A check records the folder's current name; a folder Drive cannot name
+	// keeps the name it had.
+	if sub, _ := c.GetSubscription(ctx, "a-current"); sub.FolderName != "General archives" {
+		t.Errorf("a-current folder name = %q, want it recorded by the check", sub.FolderName)
+	}
+	if sub, _ := c.GetSubscription(ctx, "c-unshared"); sub.FolderName != "" {
+		t.Errorf("c-unshared folder name = %q, want none", sub.FolderName)
 	}
 
 	// Named checks; an unknown name carries its error.

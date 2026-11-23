@@ -10,6 +10,7 @@ type Subscription struct {
 	Name             string `json:"name"`
 	FolderID         string `json:"folder_id"`
 	FolderURL        string `json:"folder_url"`
+	FolderName       string `json:"folder_name,omitempty"`
 	ArchiveName      string `json:"archive_name"`
 	State            string `json:"state"`
 	SyncedFileID     string `json:"synced_file_id,omitempty"`

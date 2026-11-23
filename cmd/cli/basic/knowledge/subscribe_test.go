@@ -21,10 +21,18 @@ func roArchive() DriveArchive {
 	return a
 }
 
+// namedDrive is a fakeSyncDrive that can name folders.
+type namedDrive struct {
+	*fakeSyncDrive
+	name string
+}
+
+func (d namedDrive) FolderName(context.Context, string) (string, error) { return d.name, nil }
+
 func TestSubscribeRecordsAndRunsTheFirstSync(t *testing.T) {
 	c, _ := newLockTestClient(t)
 	calls := fakeReplace(t, nil)
-	drive := &fakeSyncDrive{archives: []DriveArchive{roArchive()}, download: archiveDownload(t)}
+	drive := namedDrive{&fakeSyncDrive{archives: []DriveArchive{roArchive()}, download: archiveDownload(t)}, "General archives"}
 
 	res, err := c.Subscribe(context.Background(), subscribeOpts(drive)) // name from the archive
 	if err != nil {
@@ -37,7 +45,7 @@ func TestSubscribeRecordsAndRunsTheFirstSync(t *testing.T) {
 		t.Errorf("subscription = %+v", res.Subscription)
 	}
 	sub, err := c.GetSubscription(context.Background(), roBase)
-	if err != nil || sub.FolderID != "folder1" || sub.SyncedFileID != freshNew.ID || sub.CreatedAt == "" {
+	if err != nil || sub.FolderID != "folder1" || sub.FolderName != "General archives" || sub.SyncedFileID != freshNew.ID || sub.CreatedAt == "" {
 		t.Errorf("recorded %+v (%v)", sub, err)
 	}
 	assertUnlocked(t, c, roBase)

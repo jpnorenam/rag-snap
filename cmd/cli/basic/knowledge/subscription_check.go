@@ -118,12 +118,17 @@ func (c *OpenSearchClient) CheckSubscriptions(ctx context.Context, names []strin
 	type listing struct {
 		archives []DriveArchive
 		err      error
+		name     string
 	}
 	folders := map[string]listing{}
 	for _, sub := range subs {
 		l, ok := folders[sub.FolderID]
 		if !ok {
 			l.archives, l.err = drive.ListArchives(ctx, sub.FolderID)
+			if l.err == nil {
+				// Refresh the folder's name, which may have changed.
+				l.name = folderName(ctx, drive, sub.FolderID)
+			}
 			folders[sub.FolderID] = l
 		}
 		if l.err != nil {
@@ -131,7 +136,7 @@ func (c *OpenSearchClient) CheckSubscriptions(ctx context.Context, names []strin
 			continue
 		}
 		result, newest := CheckSubscription(sub, l.archives)
-		if _, err := c.RecordCheck(ctx, sub.KB, result); err != nil {
+		if _, err := c.recordCheck(ctx, sub.KB, result, l.name); err != nil {
 			outcomes = append(outcomes, CheckOutcome{KB: sub.KB, Result: result, Archive: newest, Err: fmt.Errorf("recording the check: %w", err)})
 			continue
 		}

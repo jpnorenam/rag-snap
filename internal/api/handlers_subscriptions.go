@@ -49,6 +49,7 @@ type subscriptionView struct {
 	Name             string `json:"name"`
 	FolderID         string `json:"folder_id"`
 	FolderURL        string `json:"folder_url"`
+	FolderName       string `json:"folder_name,omitempty"`
 	ArchiveName      string `json:"archive_name"`
 	State            string `json:"state"`
 	SyncedFileID     string `json:"synced_file_id,omitempty"`
@@ -65,7 +66,7 @@ type subscriptionView struct {
 
 func toSubscriptionView(s knowledge.Subscription) subscriptionView {
 	return subscriptionView{
-		Name: s.KB, FolderID: s.FolderID, FolderURL: s.FolderURL, ArchiveName: s.ArchiveName,
+		Name: s.KB, FolderID: s.FolderID, FolderURL: s.FolderURL, FolderName: s.FolderName, ArchiveName: s.ArchiveName,
 		State: s.State, SyncedFileID: s.SyncedFileID, SyncedMD5: s.SyncedMD5,
 		SyncedModifiedAt: s.SyncedModifiedAt, SyncedExportedAt: s.SyncedExportedAt, SyncedAt: s.SyncedAt,
 		SyncStartedAt: s.SyncStartedAt, LastCheckResult: s.LastCheckResult, LastCheckedAt: s.LastCheckedAt,
