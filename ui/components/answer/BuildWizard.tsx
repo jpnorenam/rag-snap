@@ -48,8 +48,8 @@ import {
 import { serializeManifest } from "@/lib/manifest";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
 import SubscriptionBanner from "@/components/common/SubscriptionBanner";
-import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
-import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import SourcePicker from "@/components/common/SourcePicker";
+import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
 import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 
 interface Props {
@@ -938,26 +938,14 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
       {step === "configure" && (
         <div className="answer-wizard__configure">
           {bases.length > 0 && (
-            <div className="kb-selector">
-              <span className="kb-selector__label">Knowledge bases:</span>
-              {shownBases.map((b) => (
-                <button
-                  key={b.name}
-                  type="button"
-                  className={`p-chip u-no-margin--bottom ${
-                    activeBases.includes(b.name) ? "p-chip--positive" : ""
-                  }`}
-                  onClick={() =>
-                    setActiveBases((prev) =>
-                      prev.includes(b.name) ? prev.filter((x) => x !== b.name) : [...prev, b.name]
-                    )
-                  }
-                >
-                  <span className="p-chip__value">{b.name}</span>
-                  {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
-                </button>
-              ))}
-            </div>
+            <SourcePicker
+              bases={shownBases}
+              selected={activeBases}
+              collapsible={false}
+              onToggle={(name) =>
+                setActiveBases((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]))
+              }
+            />
           )}
           <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
 

@@ -20,7 +20,7 @@ import {
   type Subscription,
 } from "@/lib/api/subscriptions";
 import { absoluteTime, relativeTime } from "@/lib/relativeTime";
-import { checkResultText } from "@/lib/subscriptionState";
+import { checkResultText, groupByFolder } from "@/lib/subscriptionState";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 import { useGdriveConnection } from "@/lib/useGdriveConnection";
 import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
@@ -28,6 +28,26 @@ import { useOperations } from "@/lib/useOperations";
 
 interface Props {
   notify: (n: Notice) => void;
+}
+
+// FolderIcon is a decorative line-icon for a Drive folder group.
+function FolderIcon() {
+  return (
+    <svg
+      className="drive-tab__folder-icon"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
+    </svg>
+  );
 }
 
 // Time renders a daemon timestamp relative, with the absolute time in title.
@@ -230,7 +250,7 @@ export default function DriveTab({ notify }: Props) {
 
       {subs && subs.length > 0 && (
         <div className="kb__table-wrap" aria-live="polite">
-          <table aria-label="Drive subscriptions">
+          <table aria-label="Google Drive subscriptions">
             <thead>
               <tr>
                 <th>Knowledge base</th>
@@ -241,8 +261,25 @@ export default function DriveTab({ notify }: Props) {
                 <th className="u-align--right kb__actions-col drive-tab__actions-col">Actions</th>
               </tr>
             </thead>
-            <tbody>
-              {subs.map((s) => {
+            {groupByFolder(subs).map((group) => (
+            <tbody key={group.folderId} className="drive-tab__group">
+              <tr className="drive-tab__folder-row">
+                <th colSpan={6} scope="rowgroup">
+                  <span className="drive-tab__folder-heading">
+                    <FolderIcon />
+                    <span className={group.named ? "drive-tab__folder-name" : "drive-tab__folder-name u-text--muted"}>
+                      {group.label}
+                    </span>
+                    <span className="drive-tab__folder-count">
+                      {group.subs.length} knowledge base{group.subs.length === 1 ? "" : "s"}
+                    </span>
+                    <a className="drive-tab__folder-link" href={group.folderUrl} target="_blank" rel="noopener noreferrer">
+                      Open in Google Drive<span className="u-off-screen"> ({group.label})</span>
+                    </a>
+                  </span>
+                </th>
+              </tr>
+              {group.subs.map((s) => {
                 const busy = s.state === "syncing" || syncing.has(s.name) || runningSyncs.includes(s.name);
                 const canSync = !busy && (s.last_check_result === "update_available" || s.state === "failed");
                 const checkError = checkErrors[s.name];
@@ -257,9 +294,6 @@ export default function DriveTab({ notify }: Props) {
                     </td>
                     <td>
                       <span className="drive-tab__archive">{s.archive_name}</span>
-                      <a className="p-text--small drive-tab__folder" href={s.folder_url} target="_blank" rel="noopener noreferrer">
-                        Open folder<span className="u-off-screen"> of {s.archive_name} in Google Drive</span>
-                      </a>
                     </td>
                     <td>
                       <SubscriptionStateLabel state={busy ? "syncing" : s.state} />
@@ -317,6 +351,7 @@ export default function DriveTab({ notify }: Props) {
                 );
               })}
             </tbody>
+            ))}
           </table>
         </div>
       )}

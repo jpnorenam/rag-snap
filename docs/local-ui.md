@@ -82,9 +82,9 @@ driven from commands like `rag-cli.rag k ingest …`.
 
 ### Knowledge bases: ingesting sources
 
-The **Knowledge bases** section has two tabs: **Local**, the bases you build and change here, and
-**Drive**, the bases kept in step with archives in a shared Google Drive folder (see
-[Drive subscriptions](#knowledge-bases-drive-subscriptions)). Local is the default; the selected tab
+The **Knowledge bases** section has two tabs: **Custom sources**, the bases you build and change
+here, and **Google Drive**, the bases kept in step with archives in a shared Google Drive folder
+(see [Drive subscriptions](#knowledge-bases-drive-subscriptions)). Custom sources is the default; the selected tab
 is in the address (`?tab=drive`), so it can be linked to and survives a reload. The arrow keys move
 between the tabs. Opening a base shows its sources; **Ingest document** ingests a single source, with four modes:
 
@@ -151,7 +151,7 @@ badge carries the state in words and by its icon, not by colour alone:
 
 ### Knowledge bases: Drive subscriptions
 
-The **Drive** tab lists subscriptions: knowledge bases kept in step with an archive that a
+The **Google Drive** tab lists subscriptions: knowledge bases kept in step with an archive that a
 maintainer publishes in a shared Google Drive folder, the browser side of
 `rag-cli.rag k subscription`. A subscription follows an archive *name* in a folder; when a newer
 archive with that name is uploaded, syncing replaces the base with it. The latest upload wins.
@@ -165,9 +165,13 @@ archive with that name is uploaded, syncing replaces the base with it. The lates
   under which name. Each subscription's first sync runs as a background operation. If a name is
   already used by a base or another subscription, that archive stays in the dialog with the error
   and an editable name, while the others go ahead.
-- **The table** shows each base, its archive (with a link to the folder), its state in words and
-  by icon (**Synced**, **Syncing**, **Sync failed** with the error), when the synced archive was
-  uploaded and when it was synced, and the last check.
+- **The table** groups subscriptions by Drive folder: each group starts with a row naming the
+  folder, how many bases come from it, and **Open in Google Drive**. Each base's row shows its
+  archive, its state in words and by icon (**Synced**, **Syncing**, **Sync failed** with the
+  error), when the synced archive was uploaded and when it was synced, and the last check. The
+  folder's name is recorded when you subscribe and refreshed by each check; until then (for
+  example, for a subscription made before this was recorded) the group shows the start of the
+  folder's ID.
 - **Checking.** The tab checks every subscription for a newer archive when it opens, and again on
   **Check for updates**; nothing is downloaded and nothing runs on a timer. A subscription that
   could not be checked shows why.
@@ -177,16 +181,22 @@ archive with that name is uploaded, syncing replaces the base with it. The lates
 - **Unsubscribing.** **Unsubscribe** asks you to type the base's name, then removes the
   subscription and deletes the base. It is not offered while the base syncs.
 
-Subscribed bases are listed on the Drive tab only, not on Local. A subscribed base's page shows it
-as read-only, with its last sync and a link to the Drive tab, and offers search, chat and export
+Subscribed bases are listed on the Google Drive tab only, not on Custom sources. A subscribed base's page shows it
+as read-only, with its last sync and a link to the Google Drive tab, and offers search, chat and export
 but no changes.
 
 **While a base syncs, or after a sync failed.** Chat, Search and Answer RFPs mark a subscribed
 base's chip **syncing** or **sync failed**, in words and with an icon. When such a base is
 selected, a caution banner names it and says which version answers or results still come from,
-the one synced on its last sync date; for a failed sync it links to the Drive tab. The screens
+the one synced on its last sync date; for a failed sync it links to the Google Drive tab. The screens
 update when a sync starts or ends, whether it was started in this browser, another one, or with
 the CLI.
+
+**Choosing sources.** Chat and Search pick their sources in labelled rows: **Custom sources** (the
+bases built here), **Google Drive** (subscribed bases, shown when there are any) and **kapa.ai**.
+The **Sources** button above them collapses the rows once you have chosen; a one-line summary
+beside it names what is selected by kind, and the knowledge store's status is shown in words. The
+browser remembers whether the rows are collapsed. Answer RFPs' build wizard uses the same rows.
 
 ### Search
 
@@ -271,7 +281,7 @@ the daemon — it renders as `••••` and can be written but never read ba
 
 When kapa.ai is configured on the daemon (`kapa.project.id` plus `KAPA_API_KEY`, see
 [below](#configuring-the-chat-backend-and-api-key)), the **Chat** screen, the **Search** page and
-**Run a manifest** each show a **Kapa.ai sources** row of chips under the knowledge-base chips.
+**Run a manifest** each show a **kapa.ai** row of chips under the knowledge-base rows.
 
 - **Chat:** chips can be toggled mid-conversation and apply from the next question, like
   `/use-kapa`. A new chat starts with none selected. Saved chats remember the selection, and resuming

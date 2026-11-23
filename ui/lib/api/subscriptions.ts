@@ -14,6 +14,9 @@ export interface Subscription {
   name: string;
   folder_id: string;
   folder_url: string;
+  // folder_name is the folder's name in Drive, absent when Drive could not
+  // name it (or before the first check of an older subscription).
+  folder_name?: string;
   archive_name: string;
   state: SubscriptionState;
   synced_file_id?: string;

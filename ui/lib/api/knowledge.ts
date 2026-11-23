@@ -27,7 +27,7 @@ export interface KnowledgeBase {
   // exported, but not changed or deleted.
   read_only?: boolean;
   // subscription: set for a base kept in step with a Drive archive; it is
-  // listed on the Drive tab, not the Local one.
+  // listed on the Google Drive tab, not the Custom sources one.
   subscription?: SubscriptionSummary;
 }
 

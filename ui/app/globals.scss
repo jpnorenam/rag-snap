@@ -1540,8 +1540,42 @@ $sidebar-accent: #e95420; // Ubuntu orange
   word-break: break-word;
 }
 
-.drive-tab__folder {
-  display: inline-block;
+// One group per Drive folder: a full-width header row naming the folder,
+// with its base count and a link to it, then the folder's subscriptions.
+.drive-tab__folder-row th {
+  padding-top: 1.25rem;
+  background-color: var(--vf-color-background-alt);
+  border-top: 1px solid var(--vf-color-border-default);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.drive-tab__folder-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.drive-tab__folder-icon {
+  flex: none;
+  color: var(--vf-color-text-muted);
+}
+
+.drive-tab__folder-name {
+  font-weight: 550;
+}
+
+.drive-tab__folder-count {
+  font-size: 0.875rem;
+  color: var(--vf-color-text-muted);
+}
+
+.drive-tab__folder-link {
+  margin-left: auto;
+  font-size: 0.875rem;
 }
 
 .drive-tab__error {
@@ -1593,6 +1627,116 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
   input {
     margin-bottom: 0.25rem;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Source picker (chat, search, answer)  --- source picker ---
+// ---------------------------------------------------------------------------
+
+// A bar (toggle, store status, selection summary, extra controls) above
+// labelled rows of chips: Custom sources, Google Drive, kapa.ai. The labels
+// share one column so the rows line up; at 620px they stack.
+.source-picker {
+  margin-bottom: 1rem;
+}
+
+.source-picker__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.source-picker__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0;
+  font-weight: 550;
+
+  // The chevron shows the state; no "pressed" fill when expanded.
+  &[aria-expanded="true"]:not(:hover) {
+    background-color: transparent;
+  }
+}
+
+.source-picker__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  color: var(--vf-color-text-muted);
+}
+
+.source-picker__summary {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--vf-color-text-muted);
+  overflow-wrap: break-word;
+}
+
+.source-picker__extra {
+  margin-left: auto;
+}
+
+.source-picker__rows {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--vf-color-border-default);
+  border-radius: 0.125rem;
+}
+
+.source-picker__row,
+.source-picker .kapa-picker {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.source-picker__label,
+.source-picker .kapa-picker > .kb-selector__label {
+  padding-top: 0.3rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--vf-color-text-muted);
+}
+
+.source-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.source-picker .kapa-picker__notice,
+.source-picker .kapa-picker__empty,
+.source-picker .kapa-picker > .p-text--small,
+.source-picker .kapa-picker > p {
+  grid-column: 2;
+}
+
+@media (max-width: 620px) {
+  .source-picker__row,
+  .source-picker .kapa-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .source-picker .kapa-picker__notice,
+  .source-picker .kapa-picker__empty,
+  .source-picker .kapa-picker > .p-text--small,
+  .source-picker .kapa-picker > p {
+    grid-column: 1;
+  }
+
+  .source-picker__extra {
+    margin-left: 0;
   }
 }
 
@@ -1816,15 +1960,6 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 .search__bar {
   margin-bottom: 1rem;
-}
-
-// Scope row: KB chips + the Results (top-k) select, wrapping on narrow widths.
-.search__scope {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 1.5rem;
 }
 
 .search__scope-label {
@@ -2447,10 +2582,6 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 .kapa-picker__empty {
   flex-basis: 100%;
-}
-
-.search__kapa {
-  margin-bottom: 0.5rem;
 }
 
 // Several warnings from one batch run, listed inside a single caution notice.

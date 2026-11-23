@@ -56,7 +56,7 @@ export default function SubscriptionBanner({ warnings, output }: Props) {
         </ul>
         {failed && (
           <p className="p-notification__message">
-            <Link href={knowledgeTabHref("drive")}>See the error and retry on the Drive tab</Link>.
+            <Link href={knowledgeTabHref("drive")}>See the error and retry on the Google Drive tab</Link>.
           </p>
         )}
       </div>

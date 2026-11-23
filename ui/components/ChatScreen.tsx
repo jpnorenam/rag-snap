@@ -8,10 +8,9 @@ import { ApiError, errorMessage } from "@/lib/api/envelope";
 import { startChat, ChatConnection, type ChatFrame, type ChatStartOptions } from "@/lib/api/chat";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
 import SubscriptionBanner from "@/components/common/SubscriptionBanner";
-import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
-import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import SourcePicker from "@/components/common/SourcePicker";
+import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
 import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
-import KapaSourcePicker from "@/components/common/KapaSourcePicker";
 import { listPrompts } from "@/lib/api/prompts";
 
 // DEFAULT_PROMPT is the dropdown value that forces the built-in chat_system_prompt
@@ -472,48 +471,26 @@ export default function ChatScreen() {
       </Header>
 
       <main className="app-main chat">
-        <div className="kb-selector">
-          <span className="kb-selector__label">
-            <span
-              className={`app-status-dot ${
-                kbState === "connected" ? "is-connected" : kbState === "unavailable" ? "is-error" : ""
-              }`}
-            />
-            {kbState === "connected"
-              ? "Connected · Knowledge bases:"
-              : kbState === "unavailable"
-                ? "Unavailable · Knowledge bases:"
-                : "Knowledge bases:"}
-          </span>
-          {kbState === "connected" && bases.length === 0 && (
-            <span className="u-text--muted p-text--small u-no-margin--bottom">
-              None yet — create one with <code>rag-cli.rag k create &lt;name&gt;</code>
-            </span>
-          )}
-          {kbState === "unavailable" && (
-            <span className="u-text--muted p-text--small u-no-margin--bottom">
-              OpenSearch is not reachable. Check that the knowledge store is running.
-            </span>
-          )}
-          {shownBases.map((b) => (
-            <button
-              key={b.name}
-              onClick={() => toggleBase(b.name)}
-              className={`p-chip u-no-margin--bottom ${
-                activeBases.includes(b.name) ? "p-chip--positive" : ""
-              }`}
-            >
-              <span className="p-chip__value">{b.name}</span>
-              {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
-            </button>
-          ))}
-        </div>
+        <SourcePicker
+          bases={kbState === "unavailable" ? [] : shownBases}
+          selected={activeBases}
+          onToggle={toggleBase}
+          status={kbState === "connected" ? "connected" : kbState === "unavailable" ? "unavailable" : "unknown"}
+          empty={
+            kbState === "unavailable" ? (
+              <span className="u-text--muted p-text--small">
+                OpenSearch is not reachable. Check that the knowledge store is running.
+              </span>
+            ) : kbState === "connected" ? (
+              <span className="u-text--muted p-text--small">
+                None yet — create one with <code>rag-cli.rag k create &lt;name&gt;</code>
+              </span>
+            ) : null
+          }
+          kapa={{ selected: kapaGroups, onChange: changeKapaGroups }}
+        />
 
         <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
-
-        {/* kapa.ai gets its own row and label, so a chip is never ambiguous
-            about which retrieval source it scopes. */}
-        <KapaSourcePicker selected={kapaGroups} onChange={changeKapaGroups} label="Kapa.ai sources:" />
 
         {/* System-prompt selector. Only shown when the slot has stored variants
             to choose between. The prompt is fixed for the whole session (the

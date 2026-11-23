@@ -55,7 +55,7 @@ export function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () 
   );
 }
 
-// KnowledgeTabs is the Local / Drive tab strip (WAI-ARIA tabs: the arrow
+// KnowledgeTabs is the Custom sources / Google Drive tab strip (WAI-ARIA tabs: the arrow
 // keys, Home and End move focus and selection; only the selected tab is in
 // the Tab order). The selected tab lives in the URL (?tab=).
 function KnowledgeTabs({ tab, onSelect }: { tab: KnowledgeTab; onSelect: (t: KnowledgeTab) => void }) {
@@ -94,7 +94,7 @@ function KnowledgeTabs({ tab, onSelect }: { tab: KnowledgeTab; onSelect: (t: Kno
   );
 }
 
-// KnowledgeScreen is the /knowledge/ section: Local and Drive tabs (?tab=), or
+// KnowledgeScreen is the /knowledge/ section: Custom sources and Google Drive tabs (?tab=), or
 // a KB's detail when ?kb=<name> is present (query-param routing for the static
 // export), outside the tabs so links into a base keep working. It also owns
 // the engine-init gate and the shared notice banner.

@@ -5,6 +5,7 @@ import {
   baseWarnings,
   checkResultText,
   chipSuffixText,
+  groupByFolder,
   isDriveFolderUrl,
   newestByName,
   subscriptionOpName,
@@ -84,4 +85,25 @@ test("a base with a running sync shows as syncing before its record says so", ()
   assert.equal(shown[1].subscription, undefined, "an unsubscribed base is left alone");
   assert.equal(withRunningSyncs(bases, []), bases);
   assert.equal(bases[0].subscription?.state, "synced", "the input is not changed");
+});
+
+test("subscriptions group by folder, named folders first", () => {
+  const sub = (name: string, folder_id: string, folder_name?: string) => ({
+    name, folder_id, folder_name, folder_url: `https://drive.google.com/drive/folders/${folder_id}`,
+  });
+  const groups = groupByFolder([
+    sub("maas", "general1234567", "General"),
+    sub("partner", "abcdefghijkl"),
+    sub("lxd", "general1234567", "General"),
+    sub("juju", "specific", "Canonical specific"),
+  ]);
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.subs.map((s) => s.name)]),
+    [
+      ["Canonical specific", ["juju"]],
+      ["General", ["lxd", "maas"]],
+      ["Drive folder abcdefgh…", ["partner"]],
+    ]
+  );
+  assert.equal(groups[1].folderUrl, "https://drive.google.com/drive/folders/general1234567");
 });

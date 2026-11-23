@@ -270,7 +270,7 @@ export default function KbDetail({ name, notify }: Props) {
                   .{" "}
                 </>
               )}
-              <Link href={knowledgeTabHref("drive")}>Manage it on the Drive tab</Link>.
+              <Link href={knowledgeTabHref("drive")}>Manage it on the Google Drive tab</Link>.
             </p>
           </div>
         </div>

@@ -121,3 +121,39 @@ export function withRunningSyncs<T extends { name: string; subscription?: Subscr
     b.subscription && syncing.includes(b.name) ? { ...b, subscription: { ...b.subscription, state: "syncing" } } : b
   );
 }
+
+// FolderGroup is the subscriptions that follow archives in one Drive folder.
+export interface FolderGroup<T> {
+  folderId: string;
+  folderUrl: string;
+  // label names the folder: its Drive name, or a stand-in from its id.
+  label: string;
+  named: boolean;
+  subs: T[];
+}
+
+// groupByFolder groups subscriptions by their Drive folder, named folders
+// first in name order, each group's subscriptions in name order.
+export function groupByFolder<T extends { name: string; folder_id: string; folder_url: string; folder_name?: string }>(
+  subs: T[]
+): FolderGroup<T>[] {
+  const groups = new Map<string, FolderGroup<T>>();
+  for (const s of subs) {
+    let g = groups.get(s.folder_id);
+    if (!g) {
+      g = { folderId: s.folder_id, folderUrl: s.folder_url, label: "", named: false, subs: [] };
+      groups.set(s.folder_id, g);
+    }
+    if (!g.named && s.folder_name) {
+      g.label = s.folder_name;
+      g.named = true;
+    }
+    g.subs.push(s);
+  }
+  const out = [...groups.values()];
+  for (const g of out) {
+    if (!g.named) g.label = `Drive folder ${g.folderId.slice(0, 8)}…`;
+    g.subs.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return out.sort((a, b) => Number(b.named) - Number(a.named) || a.label.localeCompare(b.label));
+}

@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import EmptyState from "@/components/common/EmptyState";
-import KapaSourcePicker from "@/components/common/KapaSourcePicker";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
 import SubscriptionBanner from "@/components/common/SubscriptionBanner";
-import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
-import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import SourcePicker from "@/components/common/SourcePicker";
+import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
 import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 import { search, type SearchResult } from "@/lib/api/search";
 import { DEFAULT_K, parseSearchQuery, searchQuery, TOP_K_OPTIONS } from "@/lib/searchUrl";
@@ -246,59 +245,33 @@ export default function SearchScreen() {
         </button>
       </form>
 
-      <div className="search__scope">
-        <span className="search__scope-label" id="search-bases-label">
-          <span
-            className={`app-status-dot ${
-              kbState === "connected" ? "is-connected" : kbState === "unavailable" ? "is-error" : ""
-            }`}
-          />
-          {kbState === "connected"
-            ? "Connected · Knowledge bases:"
-            : kbState === "unavailable"
-              ? "Unavailable · Knowledge bases:"
-              : "Knowledge bases:"}
-        </span>
-        {bases === null && !basesError && <Spinner label="Loading knowledge bases…" />}
-        {shownBases?.map((b) => (
-          <button
-            key={b.name}
-            type="button"
-            onClick={() => toggleBase(b.name)}
-            className={`p-chip u-no-margin--bottom ${
-              selected.includes(b.name) ? "p-chip--positive" : ""
-            }`}
-          >
-            <span className="p-chip__value">{b.name}</span>
-            {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
-          </button>
-        ))}
-        {bases !== null && bases.length > 0 && !hasSource && (
-          <span className="p-text--small search__scope-hint">
-            Select at least one knowledge base or kapa.ai source group to search.
-          </span>
-        )}
-        <label className="search__topk" htmlFor="search-topk">
-          <span className="search__scope-label">Results</span>
-          <select
-            id="search-topk"
-            value={topK}
-            onChange={(e) => setTopK(Number(e.target.value))}
-          >
-            {TOP_K_OPTIONS.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      {/* kapa.ai sits in its own row with its own label, so a chip is never
-          ambiguous about which retrieval source it scopes. */}
-      <div className="search__kapa">
-        <KapaSourcePicker selected={kapaGroups} onChange={setKapaGroups} disabled={searching} />
-      </div>
+      <SourcePicker
+        bases={shownBases}
+        selected={selected}
+        onToggle={toggleBase}
+        status={kbState === "connected" ? "connected" : kbState === "unavailable" ? "unavailable" : "unknown"}
+        empty={bases === null && !basesError ? <Spinner label="Loading knowledge bases…" /> : null}
+        kapa={{ selected: kapaGroups, onChange: setKapaGroups, disabled: searching }}
+        bar={
+          <label className="search__topk" htmlFor="search-topk">
+            <span className="search__scope-label">Results</span>
+            <select id="search-topk" value={topK} onChange={(e) => setTopK(Number(e.target.value))}>
+              {TOP_K_OPTIONS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+        }
+        hint={
+          bases !== null && bases.length > 0 && !hasSource ? (
+            <p className="p-text--small search__scope-hint">
+              Select at least one knowledge base or kapa.ai source group to search.
+            </p>
+          ) : null
+        }
+      />
 
       <SubscriptionBanner warnings={baseWarnings(selected, shownBases ?? [])} output="results" />
 

@@ -6,8 +6,8 @@ export type KnowledgeTab = "local" | "drive";
 export const KNOWLEDGE_TABS: readonly KnowledgeTab[] = ["local", "drive"];
 
 export const KNOWLEDGE_TAB_LABEL: Record<KnowledgeTab, string> = {
-  local: "Local",
-  drive: "Drive",
+  local: "Custom sources",
+  drive: "Google Drive",
 };
 
 // parseKnowledgeTab reads ?tab=; anything but a known tab is Local.

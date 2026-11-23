@@ -206,6 +206,15 @@ own token. `knowledge subscription` follows the same rule.
   (`?kb=<name>`) stays outside the tabs, so links into a base keep working. source-health-ui
   extends the Local tab's table and adds no new tab; Kapa will be a third tab. The pattern is
   added to the `ui-conventions` table.
+- **Names:** the tabs are labelled **Custom sources** and **Google Drive** (`?tab=drive`); the
+  keys stay `local` and `drive` so links keep working.
+- **Folder groups:** the Google Drive tab groups subscriptions by folder under a header row with
+  the folder's name. Records carry `folder_name`, fetched through an optional `FolderNamer` on the
+  Drive source when subscribing and refreshed by each check (one call per folder), best-effort: a
+  folder Drive cannot name keeps its old name or shows the start of its ID.
+- **Source picker:** chat, search and the answer wizard pick sources with one `SourcePicker`:
+  labelled rows for Custom sources, Google Drive and kapa.ai, under a collapsible bar with the
+  store status and a summary of the selection.
 - **Drive tab:** reuses `GdriveImport`'s connect, resolve and pick steps for subscribing, then a
   subscriptions table. Checks run when the tab opens and on "Check for updates", never on a
   timer.
