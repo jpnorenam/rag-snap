@@ -58,6 +58,8 @@
 - [x] 9.1 Verify `ui-conventions` compliance for the Knowledge tabs, Drive tab, chips and banners: both themes, 620px with no horizontal scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
 - [x] 9.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
 - [ ] 9.3 Build and install the snap, then end to end with a real Drive folder: subscribe from the CLI and the UI, upload a newer archive, check and sync while chatting and searching (chip and banner shown, no errors), force a failed sync and see the failed state, refuse `knowledge delete`, unsubscribe
+  - Done 2026-11-23 with the test folder: subscribe from the CLI (`fail-test`) and earlier from the UI (`drive-test`, with a refused `livepatch` row); upload a newer `drive-test-export.tar.gz`, check (update available), sync `drive-test-2` and `drive-test-3` from the Drive tab; chips and banners in chat, search and answer during a sync (verified with `maas-sub` on 11-23); `knowledge delete` refused for a subscribed base (CLI, both modes); unsubscribe from the CLI and the UI.
+  - Deferred: subscribe once more from the installed snap's UI; upload the truncated `fail-test-export.tar.gz` (scratchpad `e2e/broken/`, or any truncated copy of an export), check and sync `fail-test`, and see "Sync failed" on the Drive tab, its chip and banner while it keeps serving its previous content; then remove `fail-test`, `drive-test-2` and `drive-test-3`.
 
 ## Workflow follow-up
 
