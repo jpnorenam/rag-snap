@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -819,7 +820,7 @@ func TestIntegrationExportImport(t *testing.T) {
 		t.Fatalf("export: %v", err)
 	}
 	archive := exportDir + ".tar.gz"
-	unpacked, cleanup, err := resolveInputDir(archive)
+	unpacked, cleanup, err := resolveInputDir(archive, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

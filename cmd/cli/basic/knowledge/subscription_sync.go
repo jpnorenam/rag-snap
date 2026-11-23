@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -254,7 +255,7 @@ func (c *OpenSearchClient) syncLocked(ctx context.Context, lock *baseLock, kb st
 	if err != nil {
 		return ExportManifest{}, err
 	}
-	dir, removeDir, err := resolveInputDir(path)
+	dir, removeDir, err := resolveInputDir(path, io.Discard)
 	if err != nil {
 		return ExportManifest{}, err
 	}
@@ -264,7 +265,9 @@ func (c *OpenSearchClient) syncLocked(ctx context.Context, lock *baseLock, kb st
 		return manifest, err
 	}
 	readOnly := true
-	res, sources, err := replaceArchive(c, ctx, lock, FullIndexName(kb), dir, manifest, &readOnly)
+	// Quiet: the caller shows its own progress, and errors carry the
+	// elasticdump output that explains them.
+	res, sources, err := replaceArchive(c, ctx, lock, FullIndexName(kb), dir, manifest, &readOnly, io.Discard)
 	if err != nil {
 		return manifest, err
 	}

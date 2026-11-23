@@ -24,8 +24,8 @@ type ImportOptions struct {
 
 // resolveInputDir returns the directory to import from. If input is a .tar.gz
 // file it is extracted into a temporary directory; the caller must remove it
-// via the returned cleanup function.
-func resolveInputDir(input string) (dir string, cleanup func(), err error) {
+// via the returned cleanup function. Progress is written to out.
+func resolveInputDir(input string, out io.Writer) (dir string, cleanup func(), err error) {
 	info, err := os.Stat(input)
 	if err != nil {
 		return "", nil, fmt.Errorf("accessing input path: %w", err)
@@ -45,7 +45,7 @@ func resolveInputDir(input string) (dir string, cleanup func(), err error) {
 	}
 	cleanup = func() { _ = os.RemoveAll(tmp) }
 
-	fmt.Printf("Extracting %s...\n", input)
+	_, _ = fmt.Fprintf(out, "Extracting %s...\n", input)
 	if err := extractTarGz(input, tmp); err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("extracting archive: %w", err)
@@ -277,7 +277,7 @@ func importRecords(ctx context.Context, client *OpenSearchClient, sourcesPath, t
 // content, a failed import leaves it unchanged, and afterwards it holds
 // exactly the archive's sources and chunks. A read-only base is refused.
 func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName string, opts ImportOptions) error {
-	inputDir, cleanup, err := resolveInputDir(opts.InputDir)
+	inputDir, cleanup, err := resolveInputDir(opts.InputDir, os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -330,7 +330,7 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 			return RebuildResult{}, 0, err
 		}
 		defer func() { _ = client.releaseLock(context.WithoutCancel(ctx), lock) }()
-		return client.replaceFromArchive(ctx, lock, targetIndex, inputDir, manifest, nil)
+		return client.replaceFromArchive(ctx, lock, targetIndex, inputDir, manifest, nil, os.Stdout)
 	}()
 	if err != nil {
 		if previous != "" {
@@ -357,7 +357,7 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 // source counts against the manifest. readOnly sets the new generation's
 // read-only flag (nil carries the previous one over). It returns the rebuild
 // result and the number of source records imported.
-func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLock, targetIndex, inputDir string, manifest ExportManifest, readOnly *bool) (RebuildResult, int, error) {
+func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLock, targetIndex, inputDir string, manifest ExportManifest, readOnly *bool, out io.Writer) (RebuildResult, int, error) {
 	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
 		return RebuildResult{}, 0, fmt.Errorf("setting up index template: %w", err)
 	}
@@ -372,7 +372,14 @@ func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLoc
 	sourcesImported := 0
 	load := func(ctx context.Context, generation string) error {
 		// Embeddings are kept as exported: the generation has no ingest pipeline.
-		fmt.Println("Importing document data...")
+		_, _ = fmt.Fprintln(out, "Importing document data...")
+		// Quiet (io.Discard): elasticdump's log is dropped, and its stderr is
+		// kept for the error instead.
+		var dumpErr bytes.Buffer
+		stdout, stderr := out, io.Writer(os.Stderr)
+		if out == io.Discard {
+			stderr = &dumpErr
+		}
 		if err := runElasticdump(ctx, bin, nodeDir, []string{
 			"--input=" + filepath.Join(inputDir, "data.json"),
 			"--output=" + c.AuthenticatedURL("/"+generation),
@@ -380,10 +387,13 @@ func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLoc
 			"--limit=100",
 			"--tlsVerification=false",
 			"--noRefresh",
-		}, os.Stdout, os.Stderr); err != nil {
+		}, stdout, stderr); err != nil {
+			if tail := lastLines(dumpErr.String(), 5); tail != "" {
+				return fmt.Errorf("importing data: %w\n%s", err, tail)
+			}
 			return fmt.Errorf("importing data: %w", err)
 		}
-		fmt.Println("Importing source metadata...")
+		_, _ = fmt.Fprintln(out, "Importing source metadata...")
 		n, err := importRecords(ctx, c, filepath.Join(inputDir, "sources.json"), targetIndex, generation)
 		if err != nil {
 			return fmt.Errorf("importing sources: %w", err)
@@ -404,4 +414,13 @@ func (c *OpenSearchClient) replaceFromArchive(ctx context.Context, lock *baseLoc
 		ReadOnly:        readOnly,
 	})
 	return res, sourcesImported, err
+}
+
+// lastLines returns the last n non-empty lines of s.
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

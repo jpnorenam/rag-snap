@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -58,7 +59,7 @@ func fakeReplace(t *testing.T, err error) *[]replaceCall {
 	t.Helper()
 	calls := &[]replaceCall{}
 	old := replaceArchive
-	replaceArchive = func(c *OpenSearchClient, ctx context.Context, lock *baseLock, target, _ string, m ExportManifest, readOnly *bool) (RebuildResult, int, error) {
+	replaceArchive = func(c *OpenSearchClient, ctx context.Context, lock *baseLock, target, _ string, m ExportManifest, readOnly *bool, _ io.Writer) (RebuildResult, int, error) {
 		sub, gerr := c.GetSubscription(ctx, lock.kb)
 		if gerr != nil {
 			t.Errorf("reading the subscription during the replacement: %v", gerr)
