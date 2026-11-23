@@ -48,7 +48,8 @@ export default function KbList({ notify, onError }: Props) {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      setBases(await listKnowledge());
+      // Subscribed bases are listed on the Drive tab.
+      setBases((await listKnowledge()).filter((b) => !b.subscription));
     } catch (e) {
       setBases(null);
       setLoadError(errorMessage(e));
@@ -165,7 +166,7 @@ export default function KbList({ notify, onError }: Props) {
 
       {bases && bases.length === 0 && !loadError && (
         <EmptyState
-          headline="No knowledge bases yet."
+          headline="No local knowledge bases yet."
           guidance="Create one to start ingesting documents and chatting with them."
           command="rag-cli.rag k create <name>"
           action={

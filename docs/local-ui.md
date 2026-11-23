@@ -82,8 +82,11 @@ driven from commands like `rag-cli.rag k ingest …`.
 
 ### Knowledge bases: ingesting sources
 
-The **Knowledge bases** section manages bases and their sources in the browser. Opening a base
-shows its sources; **Ingest document** ingests a single source, with four modes:
+The **Knowledge bases** section has two tabs: **Local**, the bases you build and change here, and
+**Drive**, the bases kept in step with archives in a shared Google Drive folder (see
+[Drive subscriptions](#knowledge-bases-drive-subscriptions)). Local is the default; the selected tab
+is in the address (`?tab=drive`), so it can be linked to and survives a reload. The arrow keys move
+between the tabs. Opening a base shows its sources; **Ingest document** ingests a single source, with four modes:
 
 - **Upload file** / **From URL** — a document upload or a static page crawl, with a source
   identifier (prefilled from the filename) and an optional knowledge label.
@@ -145,6 +148,38 @@ badge carries the state in words and by its icon, not by colour alone:
   opened, searched, used in chat and exported, and its sources' metadata can be viewed, but
   **Delete**, **Ingest document**, **Batch ingest**, **Forget** and editing its label are not
   offered. Its page says why.
+
+### Knowledge bases: Drive subscriptions
+
+The **Drive** tab lists subscriptions: knowledge bases kept in step with an archive that a
+maintainer publishes in a shared Google Drive folder, the browser side of
+`rag-cli.rag k subscription`. A subscription follows an archive *name* in a folder; when a newer
+archive with that name is uploaded, syncing replaces the base with it. The latest upload wins.
+
+- **Connecting.** The tab uses the daemon's Google Drive connection, the same one as Drive import.
+  If it is not connected, the tab offers **Connect Google Drive** first; if `gdrive.client.id` and
+  `gdrive.client.secret` are not set, it says so.
+- **Subscribing.** **Subscribe to archives** asks for a Drive folder URL, lists its archives (each
+  name once, its newest upload) and lets you pick one or more. Each picked archive gets a base name,
+  prefilled from the archive name without `-export.tar.gz`; an archive you already follow says
+  under which name. Each subscription's first sync runs as a background operation. If a name is
+  already used by a base or another subscription, that archive stays in the dialog with the error
+  and an editable name, while the others go ahead.
+- **The table** shows each base, its archive (with a link to the folder), its state in words and
+  by icon (**Synced**, **Syncing**, **Sync failed** with the error), when the synced archive was
+  uploaded and when it was synced, and the last check.
+- **Checking.** The tab checks every subscription for a newer archive when it opens, and again on
+  **Check for updates**; nothing is downloaded and nothing runs on a timer. A subscription that
+  could not be checked shows why.
+- **Syncing.** **Sync** appears when an update is available or the last sync failed. It runs as a
+  background operation; until it finishes, the base keeps serving its previous content, and it
+  keeps it if the sync fails.
+- **Unsubscribing.** **Unsubscribe** asks you to type the base's name, then removes the
+  subscription and deletes the base. It is not offered while the base syncs.
+
+Subscribed bases are listed on the Drive tab only, not on Local. A subscribed base's page shows it
+as read-only, with its last sync and a link to the Drive tab, and offers search, chat and export
+but no changes.
 
 ### Search
 

@@ -1444,6 +1444,145 @@ $sidebar-accent: #e95420; // Ubuntu orange
   white-space: nowrap;
 }
 
+// Inline (non-modal) action row, e.g. Cancel while waiting for Drive consent
+// on the Drive tab.
+.gdrive-import__inline-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge tabs and Drive subscriptions  --- drive subscriptions ---
+// ---------------------------------------------------------------------------
+
+// Local / Drive tabs (Vanilla p-tabs); the panel takes keyboard focus but
+// shows no outline box of its own beyond the focus ring.
+.kb-tabs .p-tabs__list {
+  margin-bottom: 1.5rem;
+}
+
+.kb-tabs__panel:focus:not(:focus-visible) {
+  outline: none;
+}
+
+// Subscription state: icon shape and word carry the state; the border colour
+// only reinforces it.
+.sub-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--vf-color-border-default);
+  border-radius: 0.125rem;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  white-space: nowrap;
+}
+
+.sub-state--synced {
+  border-color: var(--vf-color-border-positive);
+}
+
+.sub-state--syncing {
+  border-color: var(--vf-color-border-information);
+}
+
+.sub-state--failed {
+  border-color: var(--vf-color-border-negative);
+}
+
+.sub-state__icon {
+  flex: none;
+}
+
+// The word after a base's name on a chip while its subscription syncs or
+// after a failed sync.
+.sub-chip-suffix {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: 0.375rem;
+  padding-left: 0.375rem;
+  border-left: 1px solid var(--vf-color-border-default);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.sub-chip-suffix--failed {
+  border-left-color: var(--vf-color-border-negative);
+}
+
+.sub-chip-suffix--syncing {
+  border-left-color: var(--vf-color-border-information);
+}
+
+// The subscriptions table keeps readable columns and scrolls inside its
+// wrapper on narrow screens.
+.drive-tab table {
+  min-width: 52rem;
+}
+
+.drive-tab__archive {
+  display: block;
+  word-break: break-word;
+}
+
+.drive-tab__folder {
+  display: inline-block;
+}
+
+.drive-tab__error {
+  margin: 0.25rem 0 0;
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--vf-color-border-negative);
+  max-width: 24rem;
+  word-break: break-word;
+}
+
+// Subscribe modal's archive list: each row is a checkbox, its meta and, once
+// picked, the base name field.
+.sub-pick {
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 1px solid var(--vf-color-border-default);
+  border-radius: 0.125rem;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.sub-pick__row {
+  padding: 0.5rem 0.75rem;
+
+  &:not(:last-child) {
+    border-bottom: 1px solid var(--vf-color-border-default);
+  }
+}
+
+.sub-pick__row--refused {
+  border-left: 3px solid var(--vf-color-border-negative);
+}
+
+.sub-pick__check {
+  margin: 0;
+
+  .p-checkbox__label {
+    word-break: break-word;
+  }
+}
+
+.sub-pick__meta {
+  display: block;
+  margin-left: 2rem;
+}
+
+.sub-pick__name {
+  margin: 0.5rem 0 0 2rem;
+
+  input {
+    margin-bottom: 0.25rem;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Status & configuration
 // ---------------------------------------------------------------------------

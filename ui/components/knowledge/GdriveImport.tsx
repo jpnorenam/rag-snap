@@ -1,19 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import { errorMessage } from "@/lib/api/envelope";
 import type { OperationView } from "@/lib/api/operations";
-import {
-  gdriveConnect,
-  gdriveDisconnect,
-  gdriveImport,
-  gdriveResolve,
-  gdriveStatus,
-  type GdriveArchive,
-  type GdriveStatus,
-} from "@/lib/api/gdrive";
+import { gdriveImport, gdriveResolve, type GdriveArchive, type GdriveStatus } from "@/lib/api/gdrive";
 import { absoluteTime, relativeTime } from "@/lib/relativeTime";
+import { useGdriveConnection } from "@/lib/useGdriveConnection";
 
 interface Props {
   onStarted: (op: OperationView) => void;
@@ -22,10 +15,8 @@ interface Props {
 
 type Step = "connect" | "locate" | "pick";
 
-const POLL_INTERVAL_MS = 1500;
-
 // formatBytes renders a byte count compactly (parity with the CLI's humanBytes).
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 0) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let n = bytes;
@@ -44,10 +35,8 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
   const urlFieldId = useId();
   const forceId = useId();
 
-  const [status, setStatus] = useState<GdriveStatus | null>(null);
+  const { status, waiting, error: connectError, connect, cancelWaiting, disconnect } = useGdriveConnection();
   const [step, setStep] = useState<Step>("connect");
-  const [waiting, setWaiting] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
 
   const [url, setUrl] = useState("");
   const [resolving, setResolving] = useState(false);
@@ -59,77 +48,18 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
   const [importing, setImporting] = useState(false);
   const [showDisconnect, setShowDisconnect] = useState(false);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stepRef = useRef<Step>(step);
-  stepRef.current = step;
-
-  const stopPolling = useCallback(() => {
-    if (pollRef.current !== null) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, []);
-
-  const refreshStatus = useCallback(async () => {
-    try {
-      const s = await gdriveStatus();
-      setStatus(s);
-      if (s.connected) {
-        setWaiting(false);
-        setConnectError(null);
-        stopPolling();
-        if (stepRef.current === "connect") setStep("locate");
-      } else if (s.error && !s.pending) {
-        setWaiting(false);
-        stopPolling();
-        setConnectError(s.error);
-      }
-    } catch (e) {
-      setConnectError(errorMessage(e));
-    }
-  }, [stopPolling]);
-
-  // Initial status check, and cleanup any polling on unmount.
+  // Move past the connect step once the daemon is connected, and back to it
+  // if the connection goes away.
   useEffect(() => {
-    void refreshStatus();
-    return stopPolling;
-  }, [refreshStatus, stopPolling]);
-
-  const startPolling = useCallback(() => {
-    stopPolling();
-    pollRef.current = setInterval(() => void refreshStatus(), POLL_INTERVAL_MS);
-  }, [refreshStatus, stopPolling]);
-
-  const onConnect = async () => {
-    setConnectError(null);
-    try {
-      const { consent_url } = await gdriveConnect();
-      // Open consent in a new tab — never navigate the SPA away.
-      window.open(consent_url, "_blank", "noopener,noreferrer");
-      setWaiting(true);
-      startPolling();
-    } catch (e) {
-      setConnectError(errorMessage(e));
-    }
-  };
-
-  const cancelWaiting = () => {
-    setWaiting(false);
-    stopPolling();
-  };
+    if (status?.connected && step === "connect") setStep("locate");
+    if (status && !status.connected && step !== "connect") setStep("connect");
+  }, [status, step]);
 
   const onDisconnect = async () => {
-    try {
-      await gdriveDisconnect();
-      setShowDisconnect(false);
-      setStep("connect");
-      setArchives([]);
-      setSelected(new Set());
-      await refreshStatus();
-    } catch (e) {
-      setShowDisconnect(false);
-      setConnectError(errorMessage(e));
-    }
+    setShowDisconnect(false);
+    setArchives([]);
+    setSelected(new Set());
+    await disconnect();
   };
 
   const onResolve = async () => {
@@ -230,7 +160,7 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
           status={status}
           waiting={waiting}
           error={connectError}
-          onConnect={() => void onConnect()}
+          onConnect={() => void connect()}
           onCancelWaiting={cancelWaiting}
           onClose={onClose}
         />
@@ -399,21 +329,27 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
 }
 
 // ConnectStep renders the first step: the not-configured info state, the connect
-// card, the waiting state, or a recoverable error.
-function ConnectStep({
+// card, the waiting state, or a recoverable error. The Drive tab reuses it
+// outside a modal: without onClose there is no Cancel footer, and purpose
+// says what the connection is for.
+export function ConnectStep({
   status,
   waiting,
   error,
   onConnect,
   onCancelWaiting,
   onClose,
+  purpose = "import knowledge-base archives from Drive",
+  reopenHint = "then reopen this modal",
 }: {
   status: GdriveStatus | null;
   waiting: boolean;
   error: string | null;
   onConnect: () => void;
   onCancelWaiting: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  purpose?: string;
+  reopenHint?: string;
 }) {
   if (status === null) {
     return (
@@ -427,10 +363,10 @@ function ConnectStep({
     return (
       <div className="p-notification--information">
         <div className="p-notification__content">
-          <h3 className="p-notification__title">Google Drive import isn’t configured</h3>
+          <h3 className="p-notification__title">Google Drive isn’t configured</h3>
           <p className="p-notification__message">
             Set <code>gdrive.client.id</code> and <code>gdrive.client.secret</code> (package config),
-            then reopen this modal. See the Status page for the current configuration.
+            {" "}{reopenHint}. See the Status page for the current configuration.
           </p>
         </div>
       </div>
@@ -444,11 +380,11 @@ function ConnectStep({
           <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Waiting for Google
           authorization… Complete the consent screen in the new tab.
         </p>
-        <footer className="p-modal__footer">
+        <div className={onClose ? "p-modal__footer" : "gdrive-import__inline-actions"}>
           <button type="button" className="p-button u-no-margin--bottom" onClick={onCancelWaiting}>
             Cancel
           </button>
-        </footer>
+        </div>
       </div>
     );
   }
@@ -464,7 +400,7 @@ function ConnectStep({
       )}
       <div className="gdrive-import__connect-card">
         <GoogleDriveIcon />
-        <p>Connect a Google account to import knowledge-base archives from Drive.</p>
+        <p>Connect a Google account to {purpose}.</p>
         <button type="button" className="p-button--positive u-no-margin--bottom" onClick={onConnect}>
           {error ? "Try again" : "Connect Google Drive"}
         </button>
@@ -473,11 +409,13 @@ function ConnectStep({
         The authorization token is stored by the daemon on this machine and used only to read the
         archives you select.
       </p>
-      <footer className="p-modal__footer">
-        <button type="button" className="p-button u-no-margin--bottom" onClick={onClose}>
-          Cancel
-        </button>
-      </footer>
+      {onClose && (
+        <footer className="p-modal__footer">
+          <button type="button" className="p-button u-no-margin--bottom" onClick={onClose}>
+            Cancel
+          </button>
+        </footer>
+      )}
     </div>
   );
 }

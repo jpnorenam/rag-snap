@@ -43,10 +43,10 @@
 
 ## 7. UI: Knowledge tabs and Drive tab
 
-- [ ] 7.1 Add Local and Drive tabs to `/knowledge/` (`p-tabs`, roles, arrow keys, `?tab=`), with subscribed bases moved out of the Local list; add the tabs pattern to the `ui-conventions` skill table; unit-test the tab/URL helper
-- [ ] 7.2 Add `ui/lib/api/subscriptions.ts` and the Drive tab: four view states, not-configured and not-connected states, subscriptions table with state in words, check on open and "Check for updates"
-- [ ] 7.3 Add subscribing (folder URL → pick archives → names, reusing `GdriveImport`'s steps) with per-row name-taken errors that keep the other choices, and Sync and Unsubscribe (type-to-confirm) actions tracked through operations
-- [ ] 7.4 Show subscribed bases' detail as read-only with a link to the Drive tab and no write actions; update `docs/local-ui.md`
+- [x] 7.1 Add Local and Drive tabs to `/knowledge/` (`p-tabs`, roles, arrow keys, `?tab=`), with subscribed bases moved out of the Local list; add the tabs pattern to the `ui-conventions` skill table; unit-test the tab/URL helper
+- [x] 7.2 Add `ui/lib/api/subscriptions.ts` and the Drive tab: four view states, not-configured and not-connected states, subscriptions table with state in words, check on open and "Check for updates"
+- [x] 7.3 Add subscribing (folder URL → pick archives → names, reusing `GdriveImport`'s steps) with per-row name-taken errors that keep the other choices, and Sync and Unsubscribe (type-to-confirm) actions tracked through operations
+- [x] 7.4 Show subscribed bases' detail as read-only with a link to the Drive tab and no write actions; update `docs/local-ui.md`
 
 ## 8. UI: syncing warnings
 

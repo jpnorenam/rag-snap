@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Header from "@/components/Header";
 import KbList from "@/components/knowledge/KbList";
 import KbDetail from "@/components/knowledge/KbDetail";
 import EngineGate from "@/components/knowledge/EngineGate";
+import DriveTab from "@/components/knowledge/DriveTab";
 import { errorMessage } from "@/lib/api/envelope";
 import { knowledgeInitialized } from "@/lib/api/server";
+import {
+  KNOWLEDGE_TABS,
+  KNOWLEDGE_TAB_LABEL,
+  knowledgeTabHref,
+  parseKnowledgeTab,
+  tabForKey,
+  type KnowledgeTab,
+} from "@/lib/knowledgeTabs";
 
 // Notice is a transient banner shown after a mutation or operation completes.
 export interface Notice {
@@ -46,12 +55,58 @@ export function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () 
   );
 }
 
-// KnowledgeScreen is the /knowledge/ section: it renders the KB list, or a KB's
-// detail when ?kb=<name> is present (query-param routing for the static export).
-// It also owns the engine-init gate and the shared notice banner.
+// KnowledgeTabs is the Local / Drive tab strip (WAI-ARIA tabs: the arrow
+// keys, Home and End move focus and selection; only the selected tab is in
+// the Tab order). The selected tab lives in the URL (?tab=).
+function KnowledgeTabs({ tab, onSelect }: { tab: KnowledgeTab; onSelect: (t: KnowledgeTab) => void }) {
+  const refs = useRef<Partial<Record<KnowledgeTab, HTMLButtonElement | null>>>({});
+  return (
+    <div className="p-tabs kb-tabs">
+      <div className="p-tabs__list" role="tablist" aria-label="Knowledge base sources">
+        {KNOWLEDGE_TABS.map((t) => (
+          <div className="p-tabs__item" key={t}>
+            <button
+              type="button"
+              role="tab"
+              className="p-tabs__link"
+              id={`kb-tab-${t}`}
+              aria-controls={`kb-panel-${t}`}
+              aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
+              ref={(el) => {
+                refs.current[t] = el;
+              }}
+              onClick={() => onSelect(t)}
+              onKeyDown={(e) => {
+                const next = tabForKey(t, e.key);
+                if (!next) return;
+                e.preventDefault();
+                onSelect(next);
+                refs.current[next]?.focus();
+              }}
+            >
+              {KNOWLEDGE_TAB_LABEL[t]}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// KnowledgeScreen is the /knowledge/ section: Local and Drive tabs (?tab=), or
+// a KB's detail when ?kb=<name> is present (query-param routing for the static
+// export), outside the tabs so links into a base keep working. It also owns
+// the engine-init gate and the shared notice banner.
 export default function KnowledgeScreen() {
   const params = useSearchParams();
+  const router = useRouter();
   const kb = params.get("kb");
+  const tab = parseKnowledgeTab(params.get("tab"));
+  const selectTab = useCallback(
+    (t: KnowledgeTab) => router.replace(knowledgeTabHref(t), { scroll: false }),
+    [router]
+  );
 
   const [initialized, setInitialized] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -88,7 +143,16 @@ export default function KnowledgeScreen() {
         {kb ? (
           <KbDetail name={kb} notify={notify} />
         ) : (
-          <KbList notify={notify} onError={(e) => notify({ kind: "negative", message: errorMessage(e) })} />
+          <>
+            <KnowledgeTabs tab={tab} onSelect={selectTab} />
+            <div role="tabpanel" id={`kb-panel-${tab}`} aria-labelledby={`kb-tab-${tab}`} tabIndex={0} className="kb-tabs__panel">
+              {tab === "drive" ? (
+                <DriveTab notify={notify} />
+              ) : (
+                <KbList notify={notify} onError={(e) => notify({ kind: "negative", message: errorMessage(e) })} />
+              )}
+            </div>
+          </>
         )}
       </main>
     </>

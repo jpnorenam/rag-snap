@@ -9,6 +9,7 @@ import {
   postSync,
 } from "./envelope";
 import type { OperationView } from "./operations";
+import type { SubscriptionSummary } from "./subscriptions";
 
 // KnowledgeBase is the API view of a knowledge base from GET /1.0/knowledge,
 // matching the daemon's knowledgeBaseSummary.
@@ -25,6 +26,9 @@ export interface KnowledgeBase {
   // read_only: maintained by the feature that owns it; it can be searched and
   // exported, but not changed or deleted.
   read_only?: boolean;
+  // subscription: set for a base kept in step with a Drive archive; it is
+  // listed on the Drive tab, not the Local one.
+  subscription?: SubscriptionSummary;
 }
 
 // KnowledgeBaseDetail is the view from GET /1.0/knowledge/{name}.
@@ -37,6 +41,7 @@ export interface KnowledgeBaseDetail {
   default_label_stored?: boolean;
   legacy?: boolean;
   read_only?: boolean;
+  subscription?: SubscriptionSummary;
 }
 
 // SourceOrigin is where a source's content came from: an uploaded file, a web

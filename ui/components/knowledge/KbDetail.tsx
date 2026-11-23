@@ -26,6 +26,7 @@ import {
   type SourceMetadata,
 } from "@/lib/api/knowledge";
 import { baseActions, baseState, type BaseActions } from "@/lib/kbState";
+import { knowledgeTabHref } from "@/lib/knowledgeTabs";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -188,7 +189,7 @@ export default function KbDetail({ name, notify }: Props) {
   return (
     <>
       <div className="kb-detail__breadcrumb">
-        <Link className="p-button--base u-no-margin--bottom" href="/knowledge/">
+        <Link className="p-button--base u-no-margin--bottom" href={detail?.subscription ? knowledgeTabHref("drive") : "/knowledge/"}>
           ← Knowledge bases
         </Link>
       </div>
@@ -250,7 +251,32 @@ export default function KbDetail({ name, notify }: Props) {
         </div>
       </div>
 
-      {state === "read-only" && (
+      {detail?.subscription && (
+        <div className="p-notification--information" role="status">
+          <div className="p-notification__content">
+            <h3 className="p-notification__title">Subscribed to a Drive archive</h3>
+            <p className="p-notification__message">
+              This base is kept in step with an archive in a shared Google Drive folder and is
+              read-only: you can search it, chat with it and export it, but not change or delete it
+              here.{" "}
+              {detail.subscription.state === "syncing" && "A sync is running; until it finishes the base serves its previous content. "}
+              {detail.subscription.state === "failed" && "The last sync failed; the base still serves its previous content. "}
+              {detail.subscription.synced_at && (
+                <>
+                  Last synced{" "}
+                  <time dateTime={detail.subscription.synced_at} title={absoluteTime(detail.subscription.synced_at)}>
+                    {relativeTime(detail.subscription.synced_at)}
+                  </time>
+                  .{" "}
+                </>
+              )}
+              <Link href={knowledgeTabHref("drive")}>Manage it on the Drive tab</Link>.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {state === "read-only" && !detail?.subscription && (
         <div className="p-notification--information" role="status">
           <div className="p-notification__content">
             <h3 className="p-notification__title">Read-only knowledge base</h3>
