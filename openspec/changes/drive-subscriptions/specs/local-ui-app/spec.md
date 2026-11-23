@@ -120,4 +120,4 @@ choice. The answer wizard SHALL use the same rows without collapsing.
 #### Scenario: Collapsing the picker
 
 - **WHEN** the user has chosen sources in chat and collapses the picker
-- **THEN** the rows are hidden, the summary names the selected bases by kind, and the picker stays collapsed on the next visit
+- **THEN** the rows are hidden, the summary counts the selected sources in each pool (custom, Google Drive, kapa.ai), and the picker stays collapsed on the next visit

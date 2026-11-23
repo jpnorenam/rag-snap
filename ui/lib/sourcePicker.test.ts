@@ -15,13 +15,13 @@ test("bases split into custom sources and Google Drive, in order", () => {
   assert.deepEqual(drive.map((b) => b.name), ["lxd", "maas"]);
 });
 
-test("the summary names the selection by kind", () => {
-  assert.equal(sourceSummary(["maas", "docs"], bases, 2), "Custom: docs · Google Drive: maas · kapa.ai: 2 groups");
-  assert.equal(sourceSummary(["lxd"], bases, 1), "Google Drive: lxd · kapa.ai: 1 group");
+test("the summary counts the selection per pool", () => {
+  assert.equal(sourceSummary(["maas", "docs"], bases, 2), "Custom: 1 · Google Drive: 1 · kapa.ai: 2");
+  assert.equal(sourceSummary(["lxd"], bases, 1), "Google Drive: 1 · kapa.ai: 1");
   assert.equal(sourceSummary([], bases, 0), "No sources selected");
 });
 
-test("the summary shortens long selections and skips unknown names", () => {
+test("the summary skips names no longer listed", () => {
   const many = ["a", "b", "c", "d", "e"].map((name) => ({ name }));
-  assert.equal(sourceSummary(["a", "b", "c", "d", "e", "gone"], many, 0), "Custom: a, b, c and 2 more");
+  assert.equal(sourceSummary(["a", "b", "c", "d", "e", "gone"], many, 0), "Custom: 5");
 });

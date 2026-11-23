@@ -17,23 +17,17 @@ export function splitBases<T extends Base>(bases: T[]): { custom: T[]; drive: T[
   };
 }
 
-// listNames joins up to max names, then says how many more.
-function listNames(names: string[], max = 3): string {
-  if (names.length <= max) return names.join(", ");
-  return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
-}
-
 // sourceSummary is the one-line summary shown beside the collapsed picker:
-// the selected bases by kind, and the kapa.ai group count. Selected names no
-// longer listed are left out.
+// how many sources are selected from each pool (custom bases, Google Drive
+// bases, kapa.ai groups). Selected names no longer listed are not counted.
 export function sourceSummary(selected: string[], bases: Base[], kapaGroups: number): string {
   const byName = new Map(bases.map((b) => [b.name, b]));
   const picked = selected.filter((n) => byName.has(n));
-  const custom = picked.filter((n) => !byName.get(n)?.subscription);
-  const drive = picked.filter((n) => byName.get(n)?.subscription);
+  const drive = picked.filter((n) => byName.get(n)?.subscription).length;
+  const custom = picked.length - drive;
   const parts: string[] = [];
-  if (custom.length) parts.push(`Custom: ${listNames(custom)}`);
-  if (drive.length) parts.push(`Google Drive: ${listNames(drive)}`);
-  if (kapaGroups) parts.push(`kapa.ai: ${kapaGroups} group${kapaGroups === 1 ? "" : "s"}`);
+  if (custom) parts.push(`Custom: ${custom}`);
+  if (drive) parts.push(`Google Drive: ${drive}`);
+  if (kapaGroups) parts.push(`kapa.ai: ${kapaGroups}`);
   return parts.length ? parts.join(" · ") : "No sources selected";
 }
