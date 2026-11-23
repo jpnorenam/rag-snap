@@ -213,8 +213,11 @@ own token. `knowledge subscription` follows the same rule.
   for a base with `subscription.state` `syncing` or `failed` gets the word ("syncing", "sync
   failed") and an icon whose shape differs per state. One `p-notification--caution` banner per
   screen lists the affected selected bases with their last sync date; for failures it links to
-  the Drive tab. The list is refetched through `useCompletedOps` when a sync operation ends,
-  plus on mount, with no polling.
+  the Drive tab. The list is refetched on mount and when a subscription operation starts or
+  ends (`useSubscriptionChanges`, over the shared operations feed), with no polling. A base
+  with a running sync operation shows as syncing even if the list says synced: the daemon
+  announces the operation before the sync records its state, so a list reloaded at that moment
+  still reads synced (found when verifying 8.2).
 
 ## Risks / Trade-offs
 

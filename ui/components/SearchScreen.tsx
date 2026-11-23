@@ -7,6 +7,10 @@ import KapaSourcePicker from "@/components/common/KapaSourcePicker";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
+import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
+import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 import { search, type SearchResult } from "@/lib/api/search";
 import { DEFAULT_K, parseSearchQuery, searchQuery, TOP_K_OPTIONS } from "@/lib/searchUrl";
 import { noMatchesMessage, resultCount, similarNotice, splitResults } from "@/lib/searchSplit";
@@ -142,6 +146,18 @@ export default function SearchScreen() {
     [runSearch]
   );
 
+  // Reload the chip list, keeping the selection, when a subscribed base starts
+  // or finishes syncing, so its chip and the banner show its state.
+  const refreshBases = useCallback(async () => {
+    try {
+      setBases(await listKnowledge());
+    } catch {
+      // Keep the current list; the next load reports errors.
+    }
+  }, []);
+  const syncingNow = useSubscriptionChanges(refreshBases);
+  const shownBases = bases ? withRunningSyncs(bases, syncingNow) : null;
+
   // Restore query/scope from the URL once and auto-run the search, so a
   // shared or reloaded /search/?q=… URL reproduces its results.
   useEffect(() => {
@@ -244,7 +260,7 @@ export default function SearchScreen() {
               : "Knowledge bases:"}
         </span>
         {bases === null && !basesError && <Spinner label="Loading knowledge bases…" />}
-        {bases?.map((b) => (
+        {shownBases?.map((b) => (
           <button
             key={b.name}
             type="button"
@@ -254,6 +270,7 @@ export default function SearchScreen() {
             }`}
           >
             <span className="p-chip__value">{b.name}</span>
+            {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
           </button>
         ))}
         {bases !== null && bases.length > 0 && !hasSource && (
@@ -282,6 +299,8 @@ export default function SearchScreen() {
       <div className="search__kapa">
         <KapaSourcePicker selected={kapaGroups} onChange={setKapaGroups} disabled={searching} />
       </div>
+
+      <SubscriptionBanner warnings={baseWarnings(selected, shownBases ?? [])} output="results" />
 
       {basesError && (
         <div className="p-notification--negative" role="alert">

@@ -1522,6 +1522,13 @@ $sidebar-accent: #e95420; // Ubuntu orange
   min-width: 52rem;
 }
 
+// The banner naming selected bases that are syncing or failed to sync.
+.sub-banner__list {
+  margin-bottom: 0.25rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
 .drive-tab__archive {
   display: block;
   word-break: break-word;

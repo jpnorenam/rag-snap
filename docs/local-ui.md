@@ -181,6 +181,13 @@ Subscribed bases are listed on the Drive tab only, not on Local. A subscribed ba
 as read-only, with its last sync and a link to the Drive tab, and offers search, chat and export
 but no changes.
 
+**While a base syncs, or after a sync failed.** Chat, Search and Answer RFPs mark a subscribed
+base's chip **syncing** or **sync failed**, in words and with an icon. When such a base is
+selected, a caution banner names it and says which version answers or results still come from,
+the one synced on its last sync date; for a failed sync it links to the Drive tab. The screens
+update when a sync starts or ends, whether it was started in this browser, another one, or with
+the CLI.
+
 ### Search
 
 **Search** runs the same retrieval as `rag-cli.rag k search`: hybrid semantic + lexical search

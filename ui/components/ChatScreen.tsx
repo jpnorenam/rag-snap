@@ -7,6 +7,10 @@ import Markdown from "@/components/common/Markdown";
 import { ApiError, errorMessage } from "@/lib/api/envelope";
 import { startChat, ChatConnection, type ChatFrame, type ChatStartOptions } from "@/lib/api/chat";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
+import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
+import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 import KapaSourcePicker from "@/components/common/KapaSourcePicker";
 import { listPrompts } from "@/lib/api/prompts";
 
@@ -98,7 +102,7 @@ export default function ChatScreen() {
   // OpenSearch is reachable; a non-zero-code error means the daemon is up but the
   // knowledge store is not, which we surface as an "Unavailable" indicator rather
   // than a fatal error.
-  useEffect(() => {
+  const loadBases = useCallback(() => {
     listKnowledge()
       .then((b) => {
         setBases(b);
@@ -111,6 +115,13 @@ export default function ChatScreen() {
         setKbState("unavailable");
       });
   }, []);
+  useEffect(() => {
+    loadBases();
+  }, [loadBases]);
+  // Reload when a subscribed base starts or finishes syncing, so its chip and
+  // the banner show its state.
+  const syncingNow = useSubscriptionChanges(loadBases);
+  const shownBases = withRunningSyncs(bases, syncingNow);
 
   // Load the chat_system_prompt variants for the session selector, pre-selecting
   // whatever the slot has active so the default behaviour matches the daemon's.
@@ -484,7 +495,7 @@ export default function ChatScreen() {
               OpenSearch is not reachable. Check that the knowledge store is running.
             </span>
           )}
-          {bases.map((b) => (
+          {shownBases.map((b) => (
             <button
               key={b.name}
               onClick={() => toggleBase(b.name)}
@@ -493,9 +504,12 @@ export default function ChatScreen() {
               }`}
             >
               <span className="p-chip__value">{b.name}</span>
+              {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
             </button>
           ))}
         </div>
+
+        <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
 
         {/* kapa.ai gets its own row and label, so a chip is never ambiguous
             about which retrieval source it scopes. */}

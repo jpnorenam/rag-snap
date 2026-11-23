@@ -47,6 +47,10 @@ import {
 } from "@/components/answer/AnalysisSteps";
 import { serializeManifest } from "@/lib/manifest";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
+import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
+import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 
 interface Props {
   onRun: (op: OperationView, manifest: BatchManifest, name?: string) => void;
@@ -217,12 +221,19 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
     return () => window.removeEventListener("beforeunload", handler);
   }, []);
 
-  // Load KBs for the configure step's selector.
-  useEffect(() => {
+  // Load KBs for the configure step's selector, and reload them when a
+  // subscribed base starts or finishes syncing so its chip and the banner
+  // show its state.
+  const loadBases = useCallback(() => {
     listKnowledge()
       .then(setBases)
       .catch(() => setBases([]));
   }, []);
+  useEffect(() => {
+    loadBases();
+  }, [loadBases]);
+  const syncingNow = useSubscriptionChanges(loadBases);
+  const shownBases = withRunningSyncs(bases, syncingNow);
 
   // Ask the daemon whether analysis can actually run. It advertises the capability
   // only when analysis is enabled with a Gemini model and an API key, so this is
@@ -929,7 +940,7 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
           {bases.length > 0 && (
             <div className="kb-selector">
               <span className="kb-selector__label">Knowledge bases:</span>
-              {bases.map((b) => (
+              {shownBases.map((b) => (
                 <button
                   key={b.name}
                   type="button"
@@ -943,10 +954,12 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
                   }
                 >
                   <span className="p-chip__value">{b.name}</span>
+                  {warnState(b.subscription) && <SubscriptionChipSuffix state={warnState(b.subscription)!} />}
                 </button>
               ))}
             </div>
           )}
+          <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
 
           <div className="p-form__group answer-flow__temp">
             <label htmlFor="build-temp">Temperature</label>

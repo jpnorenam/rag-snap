@@ -50,8 +50,8 @@
 
 ## 8. UI: syncing warnings
 
-- [ ] 8.1 Add a shared subscription-state chip suffix (word plus an icon whose shape differs per state) and a caution banner component naming the affected bases and their last sync date, linking failures to the Drive tab; unit-test the state-to-text helper
-- [ ] 8.2 Use them in chat, search and answer for the selected bases, refreshing the knowledge list on mount and through `useCompletedOps` when a sync operation ends; verify by syncing a base while each screen is open
+- [x] 8.1 Add a shared subscription-state chip suffix (word plus an icon whose shape differs per state) and a caution banner component naming the affected bases and their last sync date, linking failures to the Drive tab; unit-test the state-to-text helper
+- [x] 8.2 Use them in chat, search and answer for the selected bases, refreshing the knowledge list on mount and through `useCompletedOps` when a sync operation ends; verify by syncing a base while each screen is open
 
 ## 9. Integration
 

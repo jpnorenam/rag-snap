@@ -23,6 +23,7 @@ import { absoluteTime, relativeTime } from "@/lib/relativeTime";
 import { checkResultText } from "@/lib/subscriptionState";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 import { useGdriveConnection } from "@/lib/useGdriveConnection";
+import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 import { useOperations } from "@/lib/useOperations";
 
 interface Props {
@@ -121,6 +122,10 @@ export default function DriveTab({ notify }: Props) {
     [load, notify]
   );
   useCompletedOps(onComplete);
+  // A sync started elsewhere (another tab, or the CLI through the daemon)
+  // shows as syncing while its operation runs.
+  const reloadQuietly = useCallback(() => void load(), [load]);
+  const runningSyncs = useSubscriptionChanges(reloadQuietly);
 
   const onSync = async (name: string) => {
     setSyncing((prev) => new Set(prev).add(name));
@@ -237,7 +242,7 @@ export default function DriveTab({ notify }: Props) {
             </thead>
             <tbody>
               {subs.map((s) => {
-                const busy = s.state === "syncing" || syncing.has(s.name);
+                const busy = s.state === "syncing" || syncing.has(s.name) || runningSyncs.includes(s.name);
                 const canSync = !busy && (s.last_check_result === "update_available" || s.state === "failed");
                 const checkError = checkErrors[s.name];
                 return (

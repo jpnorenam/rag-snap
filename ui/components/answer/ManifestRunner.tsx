@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage } from "@/lib/api/envelope";
 import { parseManifest, ManifestParseError } from "@/lib/manifest";
 import { compileDomains, resolveDomain } from "@/lib/domains";
@@ -14,6 +14,11 @@ import {
 import CheckFindings from "@/components/answer/CheckFindings";
 import type { OperationView } from "@/lib/api/operations";
 import KapaSourcePicker from "@/components/common/KapaSourcePicker";
+import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
+import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
+import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
 
 interface Props {
   // onRun hands the started operation, the manifest, and a display name up to
@@ -80,6 +85,19 @@ export function routingPreview(manifest: BatchManifest): RoutingPreview | null {
 // parse), then run it as a tracked operation. Invalid YAML never reaches the API.
 export default function ManifestRunner({ onRun, onCancel, onError }: Props) {
   const [manifest, setManifest] = useState<BatchManifest | null>(null);
+  // bases carries the manifest's bases' subscription state for the preview;
+  // a failed load only loses the warnings.
+  const [bases, setBases] = useState<KnowledgeBase[]>([]);
+  const loadBases = useCallback(() => {
+    listKnowledge()
+      .then(setBases)
+      .catch(() => setBases([]));
+  }, []);
+  useEffect(() => {
+    loadBases();
+  }, [loadBases]);
+  const syncingNow = useSubscriptionChanges(loadBases);
+  const shownBases = withRunningSyncs(bases, syncingNow);
   const [fileName, setFileName] = useState<string>("");
   const [parseError, setParseError] = useState<string | null>(null);
   const [temperature, setTemperature] = useState<number>(DEFAULT_TEMPERATURE);
@@ -238,12 +256,19 @@ export default function ManifestRunner({ onRun, onCancel, onError }: Props) {
           {manifest.knowledge_bases && manifest.knowledge_bases.length > 0 && (
             <div className="answer-preview__kbs">
               <span className="kb-selector__label">Knowledge bases:</span>
-              {manifest.knowledge_bases.map((kb) => (
-                <span key={kb} className="p-chip">
-                  <span className="p-chip__value">{kb}</span>
-                </span>
-              ))}
+              {manifest.knowledge_bases.map((kb) => {
+                const state = warnState(shownBases.find((b) => b.name === kb)?.subscription);
+                return (
+                  <span key={kb} className="p-chip">
+                    <span className="p-chip__value">{kb}</span>
+                    {state && <SubscriptionChipSuffix state={state} />}
+                  </span>
+                );
+              })}
             </div>
+          )}
+          {manifest.knowledge_bases && (
+            <SubscriptionBanner warnings={baseWarnings(manifest.knowledge_bases, shownBases)} output="answers" />
           )}
 
           {/* The kapa.ai scope sits beside the knowledge bases so the preview

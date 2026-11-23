@@ -98,3 +98,26 @@ export function newestByName(archives: GdriveArchive[]): GdriveArchive[] {
 export function isDriveFolderUrl(url: string): boolean {
   return /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/[\w-]+/.test(url.trim());
 }
+
+// subscriptionOpName is the subscription an operation subscribes to or syncs,
+// from the resource the daemon attaches to it, or null.
+export function subscriptionOpName(resources: Record<string, string[]> | undefined): string | null {
+  const path = resources?.["knowledge-subscriptions"]?.[0];
+  if (!path) return null;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name ? decodeURIComponent(name) : null;
+}
+
+// withRunningSyncs marks bases with a running sync operation as syncing. The
+// daemon announces a sync's operation before the sync records its state, so
+// a list loaded at that moment still says synced; the running operation is
+// the earlier and surer signal.
+export function withRunningSyncs<T extends { name: string; subscription?: SubscriptionSummary }>(
+  bases: T[],
+  syncing: string[]
+): T[] {
+  if (syncing.length === 0) return bases;
+  return bases.map((b) =>
+    b.subscription && syncing.includes(b.name) ? { ...b, subscription: { ...b.subscription, state: "syncing" } } : b
+  );
+}

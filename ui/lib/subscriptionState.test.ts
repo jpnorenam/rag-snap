@@ -7,8 +7,10 @@ import {
   chipSuffixText,
   isDriveFolderUrl,
   newestByName,
+  subscriptionOpName,
   subscriptionStateText,
   warnState,
+  withRunningSyncs,
 } from "./subscriptionState";
 
 test("states and check results read in words", () => {
@@ -63,4 +65,23 @@ test("only folder links are accepted", () => {
   assert.ok(isDriveFolderUrl("https://drive.google.com/drive/u/0/folders/abc_D-1"));
   assert.ok(!isDriveFolderUrl("https://drive.google.com/file/d/abc/view"));
   assert.ok(!isDriveFolderUrl("https://example.com/folders/abc"));
+});
+
+test("a running sync operation names its subscription", () => {
+  assert.equal(subscriptionOpName({ "knowledge-subscriptions": ["/1.0/knowledge-subscriptions/maas%20sub"] }), "maas sub");
+  assert.equal(subscriptionOpName({ knowledge: ["/1.0/knowledge/maas"] }), null);
+  assert.equal(subscriptionOpName(undefined), null);
+});
+
+test("a base with a running sync shows as syncing before its record says so", () => {
+  const bases = [
+    { name: "maas", subscription: { state: "synced" as const, synced_at: "2026-11-19 10:00:00" } },
+    { name: "docs" },
+  ];
+  const shown = withRunningSyncs(bases, ["maas", "docs"]);
+  assert.equal(shown[0].subscription?.state, "syncing");
+  assert.equal(shown[0].subscription?.synced_at, "2026-11-19 10:00:00");
+  assert.equal(shown[1].subscription, undefined, "an unsubscribed base is left alone");
+  assert.equal(withRunningSyncs(bases, []), bases);
+  assert.equal(bases[0].subscription?.state, "synced", "the input is not changed");
 });
