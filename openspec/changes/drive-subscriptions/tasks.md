@@ -55,8 +55,8 @@
 
 ## 9. Integration
 
-- [ ] 9.1 Verify `ui-conventions` compliance for the Knowledge tabs, Drive tab, chips and banners: both themes, 620px with no horizontal scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
-- [ ] 9.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
+- [x] 9.1 Verify `ui-conventions` compliance for the Knowledge tabs, Drive tab, chips and banners: both themes, 620px with no horizontal scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
+- [x] 9.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
 - [ ] 9.3 Build and install the snap, then end to end with a real Drive folder: subscribe from the CLI and the UI, upload a newer archive, check and sync while chatting and searching (chip and banner shown, no errors), force a failed sync and see the failed state, refuse `knowledge delete`, unsubscribe
 
 ## Workflow follow-up

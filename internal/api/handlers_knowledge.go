@@ -81,13 +81,13 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 	for _, idx := range indexes {
 		name, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
 		bases = append(bases, knowledgeBaseSummary{
-			Name:        name,
-			Index:       idx.Name,
-			Health:      idx.Health,
-			Status:      idx.Status,
-			DocsCount:   idx.DocsCount,
-			StoreSize:   idx.StoreSize,
-			SourceCount: sourceCounts[idx.Name],
+			Name:         name,
+			Index:        idx.Name,
+			Health:       idx.Health,
+			Status:       idx.Status,
+			DocsCount:    idx.DocsCount,
+			StoreSize:    idx.StoreSize,
+			SourceCount:  sourceCounts[idx.Name],
 			Legacy:       idx.Legacy,
 			ReadOnly:     idx.ReadOnly,
 			Subscription: idx.Subscription,

@@ -175,6 +175,7 @@ export default function DriveTab({ notify }: Props) {
           error={drive.error}
           onConnect={() => void drive.connect()}
           onCancelWaiting={drive.cancelWaiting}
+          onRetry={() => void drive.refresh()}
           purpose="subscribe to knowledge-base archives in Drive"
           reopenHint="then reload this page"
         />

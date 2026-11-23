@@ -35,7 +35,7 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
   const urlFieldId = useId();
   const forceId = useId();
 
-  const { status, waiting, error: connectError, connect, cancelWaiting, disconnect } = useGdriveConnection();
+  const { status, waiting, error: connectError, connect, cancelWaiting, disconnect, refresh } = useGdriveConnection();
   const [step, setStep] = useState<Step>("connect");
 
   const [url, setUrl] = useState("");
@@ -161,6 +161,7 @@ export default function GdriveImport({ onStarted, onClose }: Props) {
           waiting={waiting}
           error={connectError}
           onConnect={() => void connect()}
+          onRetry={() => void refresh()}
           onCancelWaiting={cancelWaiting}
           onClose={onClose}
         />
@@ -339,6 +340,7 @@ export function ConnectStep({
   onConnect,
   onCancelWaiting,
   onClose,
+  onRetry,
   purpose = "import knowledge-base archives from Drive",
   reopenHint = "then reopen this modal",
 }: {
@@ -348,9 +350,28 @@ export function ConnectStep({
   onConnect: () => void;
   onCancelWaiting: () => void;
   onClose?: () => void;
+  // onRetry checks the status again after it could not be read.
+  onRetry?: () => void;
   purpose?: string;
   reopenHint?: string;
 }) {
+  // The status could not be read (e.g. the daemon is unreachable): say so
+  // instead of waiting forever.
+  if (status === null && error) {
+    return (
+      <div className="p-notification--negative" role="alert">
+        <div className="p-notification__content">
+          <p className="p-notification__message">{error}</p>
+          {onRetry && (
+            <button type="button" className="p-button u-no-margin--bottom" onClick={onRetry}>
+              Retry
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (status === null) {
     return (
       <p className="gdrive-import__loading">

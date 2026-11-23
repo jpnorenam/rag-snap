@@ -123,9 +123,6 @@ export default function SubscribeModal({ existing, onStarted, onClose }: Props) 
           <h2 className="p-modal__title" id={titleId}>
             Subscribe to Drive archives
           </h2>
-          <button type="button" className="p-modal__close" aria-label="Close dialog" onClick={onClose}>
-            Close
-          </button>
         </header>
 
         {step === "locate" && (

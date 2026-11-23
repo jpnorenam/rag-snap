@@ -48,6 +48,9 @@ export function useGdriveConnection(): GdriveConnection {
         setWaiting(false);
         stopPolling();
         setError(s.error);
+      } else {
+        // A successful read clears an earlier failure to read the status.
+        setError(null);
       }
     } catch (e) {
       setError(errorMessage(e));
