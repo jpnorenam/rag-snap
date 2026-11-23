@@ -238,7 +238,7 @@ export default function DriveTab({ notify }: Props) {
                 <th>State</th>
                 <th>Synced archive</th>
                 <th>Last check</th>
-                <th className="u-align--right kb__actions-col">Actions</th>
+                <th className="u-align--right kb__actions-col drive-tab__actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>

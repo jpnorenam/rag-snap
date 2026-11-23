@@ -1529,6 +1529,12 @@ $sidebar-accent: #e95420; // Ubuntu orange
   list-style: disc;
 }
 
+// Vanilla tables use a fixed layout, which splits columns evenly; the actions
+// column needs room for Sync and Unsubscribe side by side.
+.drive-tab th.drive-tab__actions-col {
+  width: 15rem;
+}
+
 .drive-tab__archive {
   display: block;
   word-break: break-word;
