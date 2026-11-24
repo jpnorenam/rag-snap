@@ -1,0 +1,153 @@
+# Spec Delta
+
+## Purpose
+
+Tell users how fresh each source in a custom knowledge base is, how healthy each base is as a
+whole, and let them confirm a source is still correct so its clock restarts.
+
+## ADDED Requirements
+
+### Requirement: Source health states
+
+Every completed source in a custom (non-subscribed) base SHALL have a health state: `fresh`,
+`aging` or `stale`, from its age against its base's review interval. A source whose ingest
+failed SHALL be `error`. A source still being ingested SHALL have no health state.
+
+#### Scenario: Fresh source
+
+- **GIVEN** a base with a 30-day review interval
+- **WHEN** a source last changed 10 days ago and was never verified
+- **THEN** its state is `fresh`
+
+#### Scenario: Failed ingest
+
+- **WHEN** a source's ingest failed
+- **THEN** its state is `error`, whatever its age
+
+#### Scenario: Ingest in progress
+
+- **WHEN** a source is still being ingested
+- **THEN** it has no health state and is not counted in its base's summary
+
+### Requirement: Age runs from the later of change and verification
+
+A source's age SHALL be measured from the later of its last-changed time and its last-verified
+time. A source with neither SHALL be measured from its ingested time.
+
+#### Scenario: Verified after the last change
+
+- **GIVEN** a source that last changed 40 days ago and was verified 5 days ago
+- **WHEN** its health is computed with a 30-day interval
+- **THEN** its age is 5 days and its state is `fresh`
+
+#### Scenario: Changed after verification
+
+- **GIVEN** a source verified 40 days ago whose content changed 3 days ago
+- **WHEN** its health is computed with a 30-day interval
+- **THEN** its age is 3 days
+
+### Requirement: Aging is the last quarter of the interval
+
+A source SHALL be `aging` once its age passes 75% of the review interval, and `stale` once its
+age passes the whole interval. Each source SHALL report the date it becomes due (its age
+reference plus the interval).
+
+#### Scenario: Thresholds for a 30-day interval
+
+- **GIVEN** a 30-day review interval
+- **WHEN** sources are 22, 23, 30 and 31 days old
+- **THEN** their states are `fresh`, `aging`, `aging` and `stale`
+
+#### Scenario: Due date reported
+
+- **WHEN** a source last changed on 2026-11-01 and its interval is 30 days
+- **THEN** it reports it is due on 2026-12-01
+
+### Requirement: Review interval resolution
+
+A base's review interval SHALL be its own override when set, otherwise the
+`knowledge.review.days` config value, whose package default is 30 days. The interval SHALL be a
+whole number of days from 1 to 3650; other values SHALL be refused.
+
+#### Scenario: Global default
+
+- **WHEN** neither the base nor the user sets an interval
+- **THEN** the base's interval is 30 days
+
+#### Scenario: Base override
+
+- **GIVEN** `knowledge.review.days` is 30 and base `pricing` overrides it with 14
+- **WHEN** health is computed for `pricing`
+- **THEN** its sources are judged against 14 days
+
+#### Scenario: Clearing an override
+
+- **WHEN** a user clears `pricing`'s override
+- **THEN** its sources are judged against `knowledge.review.days` again
+
+#### Scenario: Invalid interval
+
+- **WHEN** a user sets an interval of 0 or a non-number
+- **THEN** the request is refused with an error naming the allowed range
+
+### Requirement: Base health summary
+
+Every custom base SHALL report the number of its sources in each health state and its worst
+state, ordered `error`, `stale`, `aging`, `fresh`. A base with no sources that have a health
+state SHALL report no worst state.
+
+#### Scenario: Mixed base
+
+- **WHEN** a base has 12 fresh sources, 1 aging and 1 stale
+- **THEN** its summary reports 12 fresh, 1 aging, 1 stale, 0 error, and worst state `stale`
+
+#### Scenario: Empty base
+
+- **WHEN** a base has no completed or failed sources
+- **THEN** its summary reports zero counts and no worst state
+
+### Requirement: Subscribed bases report sync state, not content age
+
+A base subscribed from Google Drive SHALL NOT report source health states or a health summary.
+Its subscription sync state SHALL remain its only health signal.
+
+#### Scenario: Subscribed base
+
+- **WHEN** a client lists knowledge bases including a subscribed base
+- **THEN** the subscribed base carries its subscription state and no health summary
+
+### Requirement: Verifying a source
+
+A user SHALL be able to verify a source, which sets its last-verified time to the current time
+and leaves its verified-by value empty. Verifying SHALL be refused for a source in a read-only
+or legacy base, and for a source still being ingested.
+
+#### Scenario: Verifying a stale source
+
+- **GIVEN** a source that is `stale`
+- **WHEN** the user verifies it
+- **THEN** its last-verified time is now, its verified-by value is empty, and its state is
+  `fresh`
+
+#### Scenario: Read-only base
+
+- **WHEN** a user verifies a source in a subscribed (read-only) base
+- **THEN** the request is refused with an error stating the base is read-only
+
+### Requirement: Health from the command line
+
+`knowledge list` SHALL show each custom base's health summary. `knowledge list <base> --sources`
+and `knowledge metadata` SHALL show each source's state and due date. `knowledge verify <base>
+<source-id>...` SHALL verify one or more sources, and `knowledge review-interval <base>` SHALL
+show, set (`<days>`) or clear (`--clear`) a base's override. All SHALL work in direct and daemon
+mode with the same output.
+
+#### Scenario: Verifying several sources
+
+- **WHEN** a user runs `knowledge verify docs a.pdf b.pdf`
+- **THEN** both sources are verified and the command reports each one
+
+#### Scenario: Unknown source in a verify list
+
+- **WHEN** one of the named sources does not exist in the base
+- **THEN** the command verifies the others, reports the missing one, and exits non-zero
