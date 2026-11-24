@@ -18,6 +18,9 @@ type Document struct {
 	SourceID  string `json:"source_id"`
 	Label     string `json:"label,omitempty"`
 	CreatedAt string `json:"created_at"`
+	// Revision marks the chunks written by one ingest of the source, so a
+	// replacement can be committed after it is fully written (replace.go).
+	Revision string `json:"revision,omitempty"`
 }
 
 // BulkResult contains statistics about a completed bulk indexing operation.

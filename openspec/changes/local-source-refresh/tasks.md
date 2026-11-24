@@ -2,9 +2,9 @@
 
 ## 1. Storage: check fields and chunk revisions
 
-- [ ] 1.1 Add the check fields to source records (`check_result`, `check_error`, `check_at`) and repository groups (`added_upstream`, `check_error`, `check_at`), with their mappings added on first use; unit-test that records round-trip and that records without them read as never checked
-- [ ] 1.2 Add the `revision` keyword to chunks (index template plus `EnsureRevisionMapping` for existing generations) and a replace path: write new chunks with a new revision, then delete the source's other revisions, or delete the new ones on failure, writing the source record last; integration test that a bulk failure mid-way leaves the old chunks searchable and the record unchanged
-- [ ] 1.3 Move forced re-ingest (`IngestSource`) onto the replace path, skipping re-embedding when the checksum is unchanged (only the check, last-checked and verification times move); integration tests for an unchanged and a changed forced re-ingest, and for a pre-revision source being replaced
+- [x] 1.1 Add the check fields to source records (`check_result`, `check_error`, `check_at`) and repository groups (`added_upstream`, `check_error`, `check_at`), with their mappings added on first use; unit-test that records round-trip and that records without them read as never checked
+- [x] 1.2 Add the `revision` keyword to chunks (index template plus `EnsureRevisionMapping` for existing generations) and a replace path: write new chunks with a new revision, then delete the source's other revisions, or delete the new ones on failure, writing the source record last; integration test that a bulk failure mid-way leaves the old chunks searchable and the record unchanged
+- [x] 1.3 Move forced re-ingest (`IngestSource`) onto the replace path, skipping re-embedding when the checksum is unchanged (only the check, last-checked and verification times move); integration tests for an unchanged and a changed forced re-ingest, and for a pre-revision source being replaced
 
 ## 2. Health: update available
 

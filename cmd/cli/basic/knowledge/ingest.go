@@ -113,13 +113,29 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 		return nil, fmt.Errorf("ingest pipeline failed: %w", err)
 	}
 
-	// Replacing an existing source: remove its old chunks so the base ends up
-	// with only the new batch. Done after extraction succeeded, so a failed
-	// extraction leaves the old content in place.
-	if prev != nil {
-		if _, err := c.DeleteChunksBySourceID(ctx, opts.TargetIndex, opts.SourceID); err != nil {
-			return nil, fmt.Errorf("removing existing chunks: %w", err)
+	chunkOverlap := processing.DefaultChunkOverlap
+	if opts.RFP {
+		chunkOverlap = 0
+	}
+
+	// Re-ingesting unchanged content re-embeds nothing: the chunks would come
+	// out the same. Only the times the origin was read move, and any check
+	// result is cleared (the source matches its origin).
+	if prev != nil && sameContent(prev, result, label, chunkOverlap) {
+		ts := now()
+		if err := c.updateSourceFields(ctx, generation, opts.SourceID, map[string]any{
+			"last_checked_at": ts,
+			"updated_at":      ts,
+			"origin":          origin,
+			"check_result":    nil,
+			"check_error":     nil,
+		}); err != nil {
+			return nil, fmt.Errorf("updating source record: %w", err)
 		}
+		unchanged := *prev
+		unchanged.LastCheckedAt, unchanged.UpdatedAt, unchanged.Origin = ts, ts, origin
+		unchanged.CheckResult, unchanged.CheckError = "", ""
+		return &unchanged, nil
 	}
 
 	ts := now()
@@ -132,7 +148,7 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 		IndexName:     opts.TargetIndex,
 		ChunkCount:    len(result.Chunks),
 		ChunkSize:     processing.DefaultChunkSize,
-		ChunkOverlap:  processing.DefaultChunkOverlap,
+		ChunkOverlap:  chunkOverlap,
 		ContentLength: result.ContentLength,
 		Label:         label,
 		Status:        StatusProcessing,
@@ -143,7 +159,6 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 		LastChangedAt: ts,
 	}
 	if opts.RFP {
-		meta.ChunkOverlap = 0
 		meta.ContentType = "text/csv"
 	}
 	if result.TikaMetadata != nil {
@@ -162,29 +177,50 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 	}
 	meta = carryForward(prev, meta)
 
-	if err := c.IndexSourceMetadata(ctx, meta); err != nil {
-		return nil, fmt.Errorf("writing source metadata: %w", err)
-	}
-
 	docs := make([]Document, len(result.Chunks))
 	for i, chunk := range result.Chunks {
 		docs[i] = Document{Content: chunk.Content, SourceID: chunk.SourceID, Label: label, CreatedAt: chunk.CreatedAt}
 	}
 
-	indexResult, err := c.BulkIndex(ctx, opts.TargetIndex, docs)
-	if err != nil {
-		_ = c.UpdateSourceStatus(ctx, generation, opts.SourceID, StatusFailed)
-		return nil, fmt.Errorf("indexing failed: %w", err)
+	// Replacing an existing source: the new chunks replace the old ones only
+	// once all of them are written, and the record is written last, so a
+	// failure leaves the source serving its previous content with its
+	// previous record.
+	if prev != nil {
+		if err := c.replaceChunks(ctx, opts.TargetIndex, opts.SourceID, docs); err != nil {
+			return nil, err
+		}
+		meta.Status = StatusCompleted
+		if err := c.IndexSourceMetadata(ctx, meta); err != nil {
+			return nil, fmt.Errorf("writing source metadata: %w", err)
+		}
+		return &meta, nil
 	}
-	if indexResult.Errors > 0 {
+
+	// A new source: its record is visible as processing while it is indexed.
+	if err := c.IndexSourceMetadata(ctx, meta); err != nil {
+		return nil, fmt.Errorf("writing source metadata: %w", err)
+	}
+	if err := c.replaceChunks(ctx, opts.TargetIndex, opts.SourceID, docs); err != nil {
 		_ = c.UpdateSourceStatus(ctx, generation, opts.SourceID, StatusFailed)
-		return nil, fmt.Errorf("partial indexing failure: %d/%d documents failed: %s", indexResult.Errors, indexResult.Total, indexResult.FirstError)
+		return nil, err
 	}
 	if err := c.UpdateSourceStatus(ctx, generation, opts.SourceID, StatusCompleted); err != nil {
 		return nil, fmt.Errorf("updating source status: %w", err)
 	}
 	meta.Status = StatusCompleted
 	return &meta, nil
+}
+
+// sameContent reports whether re-ingesting would reproduce prev's chunks:
+// the same content (checksum), label and chunking, and prev completed.
+func sameContent(prev *SourceMetadata, result *processing.IngestResult, label string, chunkOverlap int) bool {
+	return prev.Status == StatusCompleted &&
+		prev.Checksum == result.Checksum &&
+		prev.Label == label &&
+		prev.ChunkSize == processing.DefaultChunkSize &&
+		prev.ChunkOverlap == chunkOverlap &&
+		prev.ChunkCount == len(result.Chunks)
 }
 
 // carryForward returns next with the fields a re-ingest keeps from the

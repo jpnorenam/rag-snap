@@ -120,6 +120,13 @@ type SourceMetadata struct {
 	ReviewIntervalDays *int    `json:"review_interval_days"`
 	Description        string  `json:"description"`
 	DescriptionSource  string  `json:"description_source"`
+
+	// Check fields: the last comparison with the origin (refresh.go). Empty
+	// until a URL or repository source is first checked or refreshed, and
+	// cleared when the source is re-ingested.
+	CheckResult string `json:"check_result,omitempty"`
+	CheckError  string `json:"check_error,omitempty"`
+	CheckAt     string `json:"check_at,omitempty"`
 }
 
 // RepoGroup records one repository ingest: the files it produced reference
@@ -138,6 +145,12 @@ type RepoGroup struct {
 	Extensions    []string `json:"extensions"`
 	IngestedAt    string   `json:"ingested_at"`
 	LastCheckedAt string   `json:"last_checked_at"`
+
+	// Check fields (refresh.go): how many files match the selection upstream
+	// but are not ingested yet, the last check's error and its time.
+	AddedUpstream int    `json:"added_upstream,omitempty"`
+	CheckError    string `json:"check_error,omitempty"`
+	CheckAt       string `json:"check_at,omitempty"`
 }
 
 // NewRepoGroup builds the group record for a repository ingest. Its id is
@@ -286,9 +299,12 @@ func buildSourcesIndexBody() map[string]any {
 			},
 		},
 	}
-	// Drive subscriptions (subscriptions.go).
+	// Drive subscriptions (subscriptions.go) and origin checks (refresh.go).
 	props := body["mappings"].(map[string]any)["properties"].(map[string]any)
 	for field, mapping := range subscriptionMappingProperties() {
+		props[field] = mapping
+	}
+	for field, mapping := range checkMappingProperties() {
 		props[field] = mapping
 	}
 	return body
@@ -818,20 +834,18 @@ func (c *OpenSearchClient) deleteBase(ctx context.Context, indexName string) (in
 // DeleteChunksBySourceID deletes all chunks with the given source_id from a KNN index.
 // Returns the number of deleted documents.
 func (c *OpenSearchClient) DeleteChunksBySourceID(ctx context.Context, indexName string, sourceID string) (int, error) {
-	query := map[string]any{
-		"query": map[string]any{
-			"term": map[string]any{
-				"source_id": sourceID,
-			},
-		},
-	}
+	return c.deleteChunks(ctx, indexName, map[string]any{"term": map[string]any{"source_id": sourceID}})
+}
 
-	bodyBytes, err := json.Marshal(query)
+// deleteChunks deletes the chunks of indexName matching query and returns how
+// many were deleted. Only documents visible to search (refreshed) match.
+func (c *OpenSearchClient) deleteChunks(ctx context.Context, indexName string, query map[string]any) (int, error) {
+	bodyBytes, err := json.Marshal(map[string]any{"query": query})
 	if err != nil {
 		return 0, fmt.Errorf("error marshaling delete query: %w", err)
 	}
 
-	path := fmt.Sprintf("/%s/_delete_by_query", indexName)
+	path := fmt.Sprintf("/%s/_delete_by_query?conflicts=proceed", indexName)
 	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, fmt.Errorf("error creating request: %w", err)

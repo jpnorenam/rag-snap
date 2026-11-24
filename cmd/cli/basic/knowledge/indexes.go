@@ -204,6 +204,11 @@ func buildIndexTemplateBody() map[string]any {
 					"label": map[string]any{
 						"type": "keyword",
 					},
+					// revision tells a source's chunks from the ones replacing
+					// them (replace.go).
+					"revision": map[string]any{
+						"type": "keyword",
+					},
 					"content": map[string]any{
 						"type": "text",
 					},

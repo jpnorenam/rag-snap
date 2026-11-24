@@ -43,6 +43,9 @@ type OpenSearchClient struct {
 	// subscriptionMappingReady records that EnsureSubscriptionMapping has
 	// added the subscription fields to the sources index.
 	subscriptionMappingReady atomic.Bool
+	// checkMappingReady records that EnsureCheckMapping has added the origin
+	// check fields to the sources index.
+	checkMappingReady atomic.Bool
 }
 
 // URL returns the OpenSearch server URL.
