@@ -17,7 +17,8 @@ modes render through shared printers. The UI follows `ui-conventions`.
 ## Goals / Non-Goals
 
 **Goals:**
-- One health rule in Go, used by the CLI, the REST API and (through the API) the UI.
+- One health rule in Go (with its age arithmetic mirrored in one aggregation script, see
+  decision 2), used by the CLI, the REST API and (through the API) the UI.
 - Health for every list and detail view without extra round trips per base.
 - No new storage: reuse source records and the generation `_meta`.
 
@@ -44,16 +45,21 @@ take `now` so they are deterministic in tests.
 job is needed only because the stored value goes stale, and ragd is not always running in
 direct mode.
 
-### 2. Base summaries come from one records query
+### 2. Base summaries come from one aggregation
 
-The knowledge list already reads the sources index; it fetches all `record_type: source`
-records once (fields: `kb`, `status`, the three times) within the existing `maxRecords`
-(10,000) cap and groups them by base in memory. Per-base intervals come from the generation
-`_meta` read the list already performs for `read_only` and `default_label`.
+The knowledge list adds two requests however many bases and sources there are: one mapping read
+for every generation's `_meta` (the per-base intervals), and one aggregation over
+`rag-snap-sources` that counts, per generation, the failed sources and the finished sources by
+age in whole days. A Painless script computes each record's age (the later of `last_changed_at`
+and `last_verified_at`, else `ingested_at`); Go then applies the interval to each day bucket
+with the same `stateForAge` the per-source rule uses. An integration test checks that the
+aggregation and the rule over the listed records agree on every base.
 
-*Alternative:* an OpenSearch aggregation per base. Rejected for now: the age rule depends on a
-per-base interval and on `max(changed, verified)`, which would need a scripted aggregation; the
-record counts here are well within one page.
+*Alternative tried first:* fetch every source record and compute in Go. With about 7,000
+records on the test cluster it added 120-210 ms per list, even with `_source` trimmed or doc
+values, because the cost is fetching the hits. The aggregation adds 13-30 ms, and grows with
+the number of distinct ages, not records. The price is the age arithmetic existing twice (Go and
+Painless), which the agreement test guards.
 
 ### 3. The per-base interval lives in the generation `_meta`
 
@@ -91,7 +97,13 @@ decoded with presence tracking: `default_label` (string), `apply_to_existing` (o
 label) and `review_interval_days` (number or `null`; `null` clears). At least one field must
 be present, else 400. Existing clients that send `default_label` keep working unchanged.
 
-### 7. UI follows existing patterns
+### 7. Field names: `source_health` on bases, `health` on sources
+
+Knowledge base responses already have a string `health` field: OpenSearch's index health
+(green, yellow, red). Renaming it would break API clients, so the base summary is
+`source_health`. Source responses have no such field, so their state is `health`.
+
+### 8. UI follows existing patterns
 
 - **State display:** the `qa-verdict`-style rule from `ui-conventions`: the state in words plus
   a line-SVG icon whose shape differs per state (fresh: tick circle; aging: clock; stale:
@@ -113,9 +125,8 @@ like `subscriptionState.ts`.
 
 ## Risks / Trade-offs
 
-- [More than 10,000 source records cluster-wide] → summaries would be computed from a truncated
-  listing. Mitigation: the cap already applies to every records listing; log a warning when it
-  is reached, and move to `search_after` paging if real installs approach it.
+- [The Painless age script drifts from the Go rule] → both are small and documented as twins,
+  and `TestIntegrationSourceHealthByBase` compares them on every base of the test cluster.
 - [Clock skew between the CLI host and OpenSearch] → none: all times are written and compared
   by the CLI or ragd host in UTC.
 - [Users press "Looks good" without checking] → accepted. The action is a deliberate statement
@@ -123,8 +134,8 @@ like `subscriptionState.ts`.
 - [Imported sources look stale immediately] → expected: imports keep the exporter's times (an
   existing requirement), so a base exported long after its last change arrives stale. That is
   accurate, and "Looks good" fixes it per source.
-- [Knowledge list gets slower] → one extra records query per list call; measure on the test
-  cluster (about 6,800 records) and keep under 100 ms.
+- [Knowledge list gets slower] → two extra requests per list call: 13-30 ms on the test
+  cluster (13 bases, about 7,000 records).
 
 ## Migration Plan
 

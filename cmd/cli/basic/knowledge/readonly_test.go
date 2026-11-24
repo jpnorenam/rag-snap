@@ -268,18 +268,21 @@ func TestDropLegacyMetadataIndex(t *testing.T) {
 	}
 }
 
-func TestParseReadOnlyGenerations(t *testing.T) {
+func TestParseGenerationMetas(t *testing.T) {
 	body := `{"rag-snap-gen-a-1":{"mappings":{"_meta":{"read_only":true,"default_label":"upstream"}}},
 		"rag-snap-gen-b-1":{"mappings":{"_meta":{"default_label":"canonical"}}},
 		"rag-snap-gen-c-1":{"mappings":{}}}`
-	got, err := parseReadOnlyGenerations(strings.NewReader(body))
+	got, err := parseGenerationMetas(strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || !got["rag-snap-gen-a-1"] {
-		t.Errorf("read-only generations = %v, want only rag-snap-gen-a-1", got)
+	if len(got) != 3 || !isReadOnlyMeta(got["rag-snap-gen-a-1"]) || isReadOnlyMeta(got["rag-snap-gen-b-1"]) {
+		t.Errorf("generation settings = %v", got)
 	}
-	if empty, err := parseReadOnlyGenerations(strings.NewReader(`{}`)); err != nil || len(empty) != 0 {
+	if got["rag-snap-gen-c-1"] == nil {
+		t.Error("a generation without _meta should map to an empty object")
+	}
+	if empty, err := parseGenerationMetas(strings.NewReader(`{}`)); err != nil || len(empty) != 0 {
 		t.Errorf("no generations: %v, %v", empty, err)
 	}
 }

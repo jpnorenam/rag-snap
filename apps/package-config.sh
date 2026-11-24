@@ -96,3 +96,9 @@ register_package_key api.socket.mode "0666"
 #   sudo rag set api.loopback.address=127.0.0.1:0   # :0 = OS-assigned port
 register_package_key api.loopback.enabled "false"
 register_package_key api.loopback.address "127.0.0.1:0"
+
+# Source health: the default review interval, in days, for custom knowledge bases.
+# A source is aging in the last quarter of the interval and stale after it.
+# A base can override it (`rag k review-interval <base> <days>`).
+#   sudo rag set knowledge.review.days=14
+register_package_key knowledge.review.days "30"

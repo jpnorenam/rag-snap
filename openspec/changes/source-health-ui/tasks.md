@@ -2,11 +2,11 @@
 
 ## 1. Health rule and storage
 
-- [ ] 1.1 Add `SourceHealth` and `BaseHealth` (pure, taking `now`) in `cmd/cli/basic/knowledge/health.go`: states, age from the later of changed/verified (else ingested), whole-day ages, aging past 75%, stale past 100%, due date, worst-state ordering; table tests cover every scenario in `knowledge-source-health` (22/23/30/31 days, verified-after-change, changed-after-verify, failed, processing, empty base)
-- [ ] 1.2 Register `knowledge.review.days` (`30`) in `apps/package-config.sh`, and add a reader that validates 1–3650 and falls back to 30 with one warning; unit-test the parsing and fallback
-- [ ] 1.3 Store the per-base override as `review_interval_days` in the generation `_meta` (set, clear, read; refuse read-only and legacy), and resolve a base's interval (override, else config); integration test against OpenSearch that set/clear round-trips and that a label update keeps the interval
-- [ ] 1.4 Add `VerifySource` (sets only `last_verified_at`, leaves `verified_by` empty; refuses read-only, legacy and `processing`); integration test that a stale source becomes fresh and a subscribed base refuses
-- [ ] 1.5 Compute base summaries from one records query grouped by base, skipping subscribed bases and warning when `maxRecords` is reached; integration test with a mixed base, and time the knowledge list on the test cluster (target under 100 ms added)
+- [x] 1.1 Add `SourceHealth` and `BaseHealth` (pure, taking `now`) in `cmd/cli/basic/knowledge/health.go`: states, age from the later of changed/verified (else ingested), whole-day ages, aging past 75%, stale past 100%, due date, worst-state ordering; table tests cover every scenario in `knowledge-source-health` (22/23/30/31 days, verified-after-change, changed-after-verify, failed, processing, empty base)
+- [x] 1.2 Register `knowledge.review.days` (`30`) in `apps/package-config.sh`, and add a reader that validates 1–3650 and falls back to 30 with one warning; unit-test the parsing and fallback
+- [x] 1.3 Store the per-base override as `review_interval_days` in the generation `_meta` (set, clear, read; refuse read-only and legacy), and resolve a base's interval (override, else config); integration test against OpenSearch that set/clear round-trips and that a label update keeps the interval
+- [x] 1.4 Add `VerifySource` (sets only `last_verified_at`, leaves `verified_by` empty; refuses read-only, legacy and `processing`); integration test that a stale source becomes fresh and a subscribed base refuses
+- [x] 1.5 Compute base summaries with one aggregation (sources counted per base by age in days), skipping subscribed bases; integration test with a mixed base that also checks the aggregation agrees with the rule on every base, and time the knowledge list on the test cluster (13-30 ms added)
 
 ## 2. REST API
 

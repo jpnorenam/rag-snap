@@ -475,13 +475,15 @@ func (c *OpenSearchClient) IndexSourceMetadata(ctx context.Context, meta SourceM
 
 // UpdateSourceStatus updates the status and updated_at fields of a source record.
 func (c *OpenSearchClient) UpdateSourceStatus(ctx context.Context, generation, sourceID, status string) error {
-	updateBody := map[string]any{
-		"doc": map[string]any{
-			"status":     status,
-			"updated_at": now(),
-		},
+	if err := c.updateSourceFields(ctx, generation, sourceID, map[string]any{"status": status, "updated_at": now()}); err != nil {
+		return fmt.Errorf("updating source status: %w", err)
 	}
-	bodyBytes, err := json.Marshal(updateBody)
+	return nil
+}
+
+// updateSourceFields merges fields into a source record (a partial update).
+func (c *OpenSearchClient) updateSourceFields(ctx context.Context, generation, sourceID string, fields map[string]any) error {
+	bodyBytes, err := json.Marshal(map[string]any{"doc": fields})
 	if err != nil {
 		return fmt.Errorf("error marshaling update body: %w", err)
 	}
@@ -493,13 +495,13 @@ func (c *OpenSearchClient) UpdateSourceStatus(ctx context.Context, generation, s
 	}
 	resp, err := c.client.Client.Perform(req.WithContext(ctx))
 	if err != nil {
-		return fmt.Errorf("error updating source status: %w", err)
+		return fmt.Errorf("error updating source record: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("update source status failed with status %d: %s", resp.StatusCode, string(body))
+		return fmt.Errorf("update source record failed with status %d: %s", resp.StatusCode, string(body))
 	}
 	return nil
 }

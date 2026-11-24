@@ -197,40 +197,59 @@ func (c *OpenSearchClient) ForgetSource(ctx context.Context, indexName, sourceID
 // readOnlyGenerations returns the read-only generations, read from every
 // generation's _meta in one request.
 func (c *OpenSearchClient) readOnlyGenerations(ctx context.Context) (map[string]bool, error) {
+	metas, err := c.generationMetas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool)
+	for gen, meta := range metas {
+		if isReadOnlyMeta(meta) {
+			out[gen] = true
+		}
+	}
+	return out, nil
+}
+
+// generationMetas returns the mapping _meta of every generation index in one
+// request, keyed by generation.
+func (c *OpenSearchClient) generationMetas(ctx context.Context) (map[string]map[string]any, error) {
 	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+generationPattern+"/_mapping?filter_path=*.mappings._meta", nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := c.client.Client.Perform(req.WithContext(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading generation flags: %w", err)
+		return nil, fmt.Errorf("reading generation settings: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return map[string]bool{}, nil
+		return map[string]map[string]any{}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("reading generation flags failed with status %d: %s", resp.StatusCode, string(b))
+		return nil, fmt.Errorf("reading generation settings failed with status %d: %s", resp.StatusCode, string(b))
 	}
-	return parseReadOnlyGenerations(resp.Body)
+	return parseGenerationMetas(resp.Body)
 }
 
-// parseReadOnlyGenerations reads a filtered GET _mapping response.
-func parseReadOnlyGenerations(r io.Reader) (map[string]bool, error) {
+// parseGenerationMetas reads a filtered GET _mapping response. A generation
+// without _meta maps to an empty object.
+func parseGenerationMetas(r io.Reader) (map[string]map[string]any, error) {
 	var body map[string]struct {
 		Mappings struct {
 			Meta map[string]any `json:"_meta"`
 		} `json:"mappings"`
 	}
 	if err := json.NewDecoder(r).Decode(&body); err != nil {
-		return nil, fmt.Errorf("decoding generation flags: %w", err)
+		return nil, fmt.Errorf("decoding generation settings: %w", err)
 	}
-	out := make(map[string]bool)
+	out := make(map[string]map[string]any, len(body))
 	for gen, m := range body {
-		if isReadOnlyMeta(m.Mappings.Meta) {
-			out[gen] = true
+		meta := m.Mappings.Meta
+		if meta == nil {
+			meta = map[string]any{}
 		}
+		out[gen] = meta
 	}
 	return out, nil
 }

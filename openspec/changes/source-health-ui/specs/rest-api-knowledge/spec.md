@@ -5,20 +5,20 @@
 ### Requirement: Health on knowledge base responses
 
 `GET /1.0/knowledge` and `GET /1.0/knowledge/<name>` SHALL include, for each custom base, a
-`health` object with its review interval in days, whether that interval is the base's own
-override, the count of sources per state and its worst state. Subscribed bases SHALL omit
-`health`.
+`source_health` object with its review interval in days, whether that interval is the base's
+own override, the count of sources per state and its worst state. Subscribed bases SHALL omit
+`source_health`. The existing `health` field (OpenSearch index health) SHALL be unchanged.
 
 #### Scenario: Listing bases with health
 
 - **WHEN** a client requests `GET /1.0/knowledge`
-- **THEN** each custom base carries `health` with `review_interval_days`, `interval_overridden`,
-  `counts` (`fresh`, `aging`, `stale`, `error`) and `worst`
+- **THEN** each custom base carries `source_health` with `review_interval_days`,
+  `interval_overridden`, `counts` (`fresh`, `aging`, `stale`, `error`) and `worst`
 
 #### Scenario: Subscribed base omits health
 
 - **WHEN** the list includes a subscribed base
-- **THEN** that base has a `subscription` object and no `health` object
+- **THEN** that base has a `subscription` object and no `source_health` object
 
 ### Requirement: Health on source responses
 
@@ -59,7 +59,7 @@ omits the field SHALL leave the override unchanged.
 #### Scenario: Setting an override
 
 - **WHEN** a client patches `pricing` with `{"review_interval_days": 14}`
-- **THEN** the response is 200 and the base's `health.review_interval_days` is 14 with
+- **THEN** the response is 200 and the base's `source_health.review_interval_days` is 14 with
   `interval_overridden` true
 
 #### Scenario: Clearing an override
