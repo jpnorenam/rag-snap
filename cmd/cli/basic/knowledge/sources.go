@@ -139,7 +139,11 @@ type RepoGroup struct {
 	GroupID    string `json:"group_id"`
 	// Origin.Kind is OriginGitHub or OriginGitea; Origin.Location is the
 	// repository ("owner/repo", or "host/owner/repo" for Gitea).
-	Origin        Origin   `json:"origin"`
+	Origin Origin `json:"origin"`
+	// Source is the repository as the user gave it ("owner/repo" or a Gitea
+	// URL), so a refresh can list it again. Empty for groups recorded before
+	// refresh existed (see SpecForGroup).
+	Source        string   `json:"source,omitempty"`
 	Branch        string   `json:"branch"`
 	PathFilter    string   `json:"path_filter"`
 	Extensions    []string `json:"extensions"`
@@ -291,10 +295,12 @@ func buildSourcesIndexBody() map[string]any {
 				"group_id":    keyword,
 				"branch":      keyword,
 				"path_filter": keyword,
+				"source":      keyword,
 				"extensions":  keyword,
 
 				// Per-base rebuild locks.
 				"lock_owner":      keyword,
+				"lock_action":     keyword,
 				"lock_started_at": date,
 			},
 		},
@@ -499,12 +505,18 @@ func (c *OpenSearchClient) UpdateSourceStatus(ctx context.Context, generation, s
 
 // updateSourceFields merges fields into a source record (a partial update).
 func (c *OpenSearchClient) updateSourceFields(ctx context.Context, generation, sourceID string, fields map[string]any) error {
+	return c.updateRecordFields(ctx, recordID(generation, RecordTypeSource, sourceID), fields)
+}
+
+// updateRecordFields merges fields into the sources-index record id; a nil
+// value clears a field.
+func (c *OpenSearchClient) updateRecordFields(ctx context.Context, id string, fields map[string]any) error {
 	bodyBytes, err := json.Marshal(map[string]any{"doc": fields})
 	if err != nil {
 		return fmt.Errorf("error marshaling update body: %w", err)
 	}
 
-	path := fmt.Sprintf("/%s/_update/%s", sourcesIndexName, url.PathEscape(recordID(generation, RecordTypeSource, sourceID)))
+	path := fmt.Sprintf("/%s/_update/%s", sourcesIndexName, url.PathEscape(id))
 	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return fmt.Errorf("error creating request: %w", err)

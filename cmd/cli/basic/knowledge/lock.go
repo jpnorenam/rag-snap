@@ -30,11 +30,24 @@ var ErrRebuildInProgress = errors.New("knowledge base is being rebuilt")
 // held past its expiry).
 var errLockLost = errors.New("rebuild lock was taken over by another process")
 
-// LockError reports that a base is locked by another rebuild.
+// Actions a lock is taken for; the empty action is a rebuild (imports, Drive
+// syncs and subscribes), so locks written before actions existed read as one.
+const (
+	LockRebuild = ""
+	LockCheck   = "check"
+	LockRefresh = "refresh"
+)
+
+// lockActionWords is how a conflict names what the lock's holder is doing.
+var lockActionWords = map[string]string{LockRebuild: "rebuilt", LockCheck: "checked", LockRefresh: "refreshed"}
+
+// LockError reports that a base is locked by another rebuild, check or
+// refresh.
 type LockError struct {
-	KB    string
-	Owner string
-	Since time.Time
+	KB     string
+	Owner  string
+	Action string
+	Since  time.Time
 	// now is when the conflict was seen; it fixes the age in the message.
 	now time.Time
 }
@@ -44,9 +57,13 @@ func (e *LockError) Error() string {
 	if age < time.Minute {
 		age = time.Minute
 	}
-	return fmt.Sprintf("knowledge base '%s' is being rebuilt by %s (started %s ago, at %s UTC); "+
+	doing, ok := lockActionWords[e.Action]
+	if !ok {
+		doing = "changed"
+	}
+	return fmt.Sprintf("knowledge base '%s' is being %s by %s (started %s ago, at %s UTC); "+
 		"try again when it finishes, or after %s UTC if that process is no longer running",
-		e.KB, e.Owner, formatAge(age), e.Since.UTC().Format(DateFormat),
+		e.KB, doing, e.Owner, formatAge(age), e.Since.UTC().Format(DateFormat),
 		e.Since.Add(lockExpiry).UTC().Format(DateFormat))
 }
 
@@ -67,6 +84,7 @@ type lockRecord struct {
 	RecordType    string `json:"record_type"`
 	KB            string `json:"kb"`
 	LockOwner     string `json:"lock_owner"`
+	LockAction    string `json:"lock_action,omitempty"`
 	LockStartedAt string `json:"lock_started_at"`
 }
 
@@ -75,6 +93,8 @@ type lockRecord struct {
 type baseLock struct {
 	kb          string
 	id          string
+	owner       string
+	action      string
 	seqNo       int64
 	primaryTerm int64
 }
@@ -106,11 +126,20 @@ type docVersion struct {
 // taken over; two processes racing for the same stale lock cannot both win,
 // because the takeover is conditional on the version they read.
 func (c *OpenSearchClient) acquireLock(ctx context.Context, kb, owner string, at time.Time) (*baseLock, error) {
+	return c.acquireLockFor(ctx, kb, owner, LockRebuild, at)
+}
+
+// acquireLockFor is acquireLock for a named action (LockCheck, LockRefresh),
+// which a conflicting caller's error names.
+func (c *OpenSearchClient) acquireLockFor(ctx context.Context, kb, owner, action string, at time.Time) (*baseLock, error) {
 	if err := c.getOrCreateSourcesIndex(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring sources index: %w", err)
 	}
 	id := lockID(kb)
-	doc := lockRecord{RecordType: RecordTypeLock, KB: kb, LockOwner: owner, LockStartedAt: at.UTC().Format(DateFormat)}
+	doc := lockRecord{RecordType: RecordTypeLock, KB: kb, LockOwner: owner, LockAction: action, LockStartedAt: at.UTC().Format(DateFormat)}
+	mine := func(v docVersion) *baseLock {
+		return &baseLock{kb: kb, id: id, owner: owner, action: action, seqNo: v.SeqNo, primaryTerm: v.PrimaryTerm}
+	}
 
 	// A few rounds cover the lock being released or taken over between our
 	// requests; each round makes progress or returns.
@@ -120,7 +149,7 @@ func (c *OpenSearchClient) acquireLock(ctx context.Context, kb, owner string, at
 			return nil, err
 		}
 		if status == http.StatusCreated {
-			return &baseLock{kb: kb, id: id, seqNo: v.SeqNo, primaryTerm: v.PrimaryTerm}, nil
+			return mine(v), nil
 		}
 		if status != http.StatusConflict {
 			return nil, fmt.Errorf("creating rebuild lock failed with status %d", status)
@@ -135,7 +164,7 @@ func (c *OpenSearchClient) acquireLock(ctx context.Context, kb, owner string, at
 		}
 		held, since, readable := parseLock(current.Source)
 		if readable && at.Sub(since) < lockExpiry {
-			return nil, &LockError{KB: kb, Owner: held.LockOwner, Since: since, now: at}
+			return nil, &LockError{KB: kb, Owner: held.LockOwner, Action: held.LockAction, Since: since, now: at}
 		}
 
 		// Stale (or unreadable): take it over only if it is still the version we read.
@@ -145,7 +174,7 @@ func (c *OpenSearchClient) acquireLock(ctx context.Context, kb, owner string, at
 			return nil, err
 		}
 		if status == http.StatusOK || status == http.StatusCreated {
-			return &baseLock{kb: kb, id: id, seqNo: v.SeqNo, primaryTerm: v.PrimaryTerm}, nil
+			return mine(v), nil
 		}
 		if status != http.StatusConflict {
 			return nil, fmt.Errorf("taking over stale rebuild lock failed with status %d", status)
@@ -221,6 +250,28 @@ func (c *OpenSearchClient) verifyLock(ctx context.Context, l *baseLock) error {
 		return errLockLost
 	}
 	return nil
+}
+
+// renewLock restarts l's expiry clock at time at, so a long run keeps its
+// lock. It is conditional on l still being the current version: a lock taken
+// over by another process (held past its expiry) returns errLockLost and is
+// left alone.
+func (c *OpenSearchClient) renewLock(ctx context.Context, l *baseLock, at time.Time) error {
+	doc := lockRecord{RecordType: RecordTypeLock, KB: l.kb, LockOwner: l.owner, LockAction: l.action, LockStartedAt: at.UTC().Format(DateFormat)}
+	path := fmt.Sprintf("/_doc/%s?if_seq_no=%d&if_primary_term=%d", url.PathEscape(l.id), l.seqNo, l.primaryTerm)
+	status, v, err := c.writeLockDoc(ctx, http.MethodPut, path, doc)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK, http.StatusCreated:
+		l.seqNo, l.primaryTerm = v.SeqNo, v.PrimaryTerm
+		return nil
+	case http.StatusConflict, http.StatusNotFound:
+		return errLockLost
+	default:
+		return fmt.Errorf("renewing the lock of '%s' failed with status %d", l.kb, status)
+	}
 }
 
 // releaseLock deletes l if it is still ours. A lock taken over by another

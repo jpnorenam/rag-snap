@@ -138,3 +138,11 @@ func checksumAndSize(filePath string) (string, int64, error) {
 
 	return hex.EncodeToString(h.Sum(nil)), info.Size(), nil
 }
+
+// FileChecksum is the content checksum ingest records for a file (SHA-256
+// hex): comparing it with a source's recorded checksum tells whether the
+// file would ingest differently.
+func FileChecksum(filePath string) (string, error) {
+	sum, _, err := checksumAndSize(filePath)
+	return sum, err
+}

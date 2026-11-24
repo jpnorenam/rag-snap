@@ -13,10 +13,10 @@
 
 ## 3. Check and refresh
 
-- [ ] 3.1 Move repository listing and per-file ingest out of `knowledge/batch.go` and `internal/api/handlers_ingest.go` into shared helpers in `cmd/cli/basic/knowledge`, used by both; verify existing batch and API ingest tests still pass unchanged
-- [ ] 3.2 Add `renewLock` (version-guarded) and lock owners that name the action; unit-test renewal and that a taken-over lock is reported
-- [ ] 3.3 Implement `Refresher.Check` for a base, a source or a group: repository ingests by blob hash (updated, removed and added upstream), URL sources by extracted-content checksum, unchanged sources verified, errors recorded per source or group without stopping the run, uploads skipped or refused by scope; unit tests with fake repository and page servers
-- [ ] 3.4 Implement `Refresher.Refresh` on the replace path: changed sources re-ingested, added files ingested, removed files forgotten, unchanged ones verified, the lock renewed every five minutes, and a `RefreshReport` with counts and failures; unit tests with fake servers, and an integration test against OpenSearch that a failed fetch leaves a source's content and record in place
+- [x] 3.1 Move repository listing and per-file ingest out of `knowledge/batch.go` and `internal/api/handlers_ingest.go` into shared helpers in `cmd/cli/basic/knowledge`, used by both; verify existing batch and API ingest tests still pass unchanged
+- [x] 3.2 Add `renewLock` (version-guarded) and lock owners that name the action; unit-test renewal and that a taken-over lock is reported
+- [x] 3.3 Implement `Refresher.Check` for a base, a source or a group: repository ingests by blob hash (updated, removed and added upstream), URL sources by extracted-content checksum, unchanged sources verified, errors recorded per source or group without stopping the run, uploads skipped or refused by scope; unit tests with fake repository and page servers
+- [x] 3.4 Implement `Refresher.Refresh` on the replace path: changed sources re-ingested, added files ingested, removed files forgotten, unchanged ones verified, the lock renewed every five minutes, and a `RefreshReport` with counts and failures; unit tests with fake servers, and an integration test against OpenSearch that a failed fetch leaves a source's content and record in place
 
 ## 4. REST API
 

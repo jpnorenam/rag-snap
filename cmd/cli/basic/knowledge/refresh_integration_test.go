@@ -1,0 +1,209 @@
+//go:build integration
+
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
+)
+
+// fakeUpstream stands in for a GitHub repository and a web page: files are
+// listed with their hashes, fetched with content derived from the hash, and
+// the page's text can change or fail.
+type fakeUpstream struct {
+	t       *testing.T
+	dir     string
+	files   map[string]string // path -> blob hash
+	page    string
+	pageErr error
+}
+
+func (f *fakeUpstream) install(t *testing.T) {
+	origList, origFetch, origCrawl := listGitHubRepo, fetchRepoFile, crawlPage
+	t.Cleanup(func() { listGitHubRepo, fetchRepoFile, crawlPage = origList, origFetch, origCrawl })
+	listGitHubRepo = func(owner, repo, _, _ string, _ []string, _ string) (processing.RepoListing, error) {
+		listing := processing.RepoListing{Branch: "main"}
+		for p, sha := range f.files {
+			listing.Entries = append(listing.Entries, processing.RepoEntry{
+				Path: p, RawURL: "fake://" + p + "@" + sha, SourceID: processing.RepoSourceID(owner+"/"+repo, p), SHA: sha,
+			})
+		}
+		return listing, nil
+	}
+	fetchRepoFile = func(rawURL, filePath, _ string) (string, func(), error) {
+		path := filepath.Join(f.dir, strings.ReplaceAll(filePath, "/", "_"))
+		body := fmt.Sprintf("# %s\n\nThe content of %s at %s.\n", filePath, filePath, rawURL)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			return "", nil, err
+		}
+		return path, func() { _ = os.Remove(path) }, nil
+	}
+	crawlPage = func(_ string) (string, *processing.WebMetadata, func(), error) {
+		if f.pageErr != nil {
+			return "", nil, nil, f.pageErr
+		}
+		path := filepath.Join(f.dir, "page.md")
+		if err := os.WriteFile(path, []byte(f.page), 0o600); err != nil {
+			return "", nil, nil, err
+		}
+		return path, &processing.WebMetadata{Title: "Pricing"}, func() {}, nil
+	}
+}
+
+// TestIntegrationRefresh walks a base through a check, an upstream change, a
+// check, and a refresh where the page cannot be fetched.
+func TestIntegrationRefresh(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-refresh-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.getOrCreateIndex(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteKnowledgeBase(ctx, alias) })
+
+	up := &fakeUpstream{t: t, dir: t.TempDir(),
+		files: map[string]string{"docs/a.md": "1", "docs/b.md": "1", "docs/c.md": "1"},
+		page:  "# Pricing\n\nThe basic plan costs ten units.\n"}
+	up.install(t)
+
+	// Ingest: a repository ingest, a URL source and an uploaded file.
+	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err = c.RecordRepoGroup(ctx, alias, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range listing.Entries {
+		if _, err := c.IngestRepoFile(ctx, tika, alias, group, e, token, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, _, _, _ := crawlPage("https://example.com/pricing")
+	if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: page, SourceID: "pricing",
+		TargetIndex: alias, Origin: Origin{Kind: OriginURL, Location: "https://example.com/pricing"}}); err != nil {
+		t.Fatal(err)
+	}
+	upload := filepath.Join(up.dir, "notes.md")
+	_ = os.WriteFile(upload, []byte("# Notes\n\nUploaded by hand.\n"), 0o600)
+	if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: upload, SourceID: "notes", TargetIndex: alias}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+
+	r := &Refresher{Client: c, TikaURL: tika, Owner: "itest"}
+
+	// 1. Nothing changed: everything up to date and verified, the upload skipped.
+	rep, err := r.Check(ctx, kb, RefreshScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.UpToDate != 4 || rep.Skipped != 1 || rep.Failed != 0 || rep.UpdateAvailable != 0 {
+		t.Fatalf("first check: %+v", rep)
+	}
+	refreshSources(t, c)
+	pricing, _ := c.GetSourceMetadata(ctx, alias, "pricing")
+	if pricing.CheckResult != CheckUpToDate || pricing.LastVerifiedAt == nil {
+		t.Errorf("pricing after an unchanged check: %+v", pricing)
+	}
+
+	// 2. Upstream changes: a.md changed, b.md deleted, d.md added, the page rewritten.
+	up.files = map[string]string{"docs/a.md": "2", "docs/c.md": "1", "docs/d.md": "1"}
+	up.page = "# Pricing\n\nThe basic plan now costs twelve units.\n"
+	rep, err = r.Check(ctx, kb, RefreshScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.UpdateAvailable != 2 || rep.RemovedUpstream != 1 || rep.AddedUpstream != 1 || rep.UpToDate != 1 {
+		t.Fatalf("second check: %+v", rep)
+	}
+	refreshSources(t, c)
+	bases, _ := c.ListIndexes(ctx)
+	health, _ := c.SourceHealthByBase(ctx, bases, 30, time.Now())
+	if h := health[alias]; h.Worst != HealthUpdateAvailable || h.Counts.UpdateAvailable != 3 {
+		t.Errorf("health after the check: %+v", h)
+	}
+	groups, _ := c.ListRepoGroups(ctx, alias)
+	if len(groups) != 1 || groups[0].AddedUpstream != 1 || groups[0].CheckAt == "" {
+		t.Errorf("group after the check: %+v", groups)
+	}
+	chunksBefore, _ := chunksOf(t, c, alias, "pricing")
+
+	// 3. Refresh while the page cannot be fetched.
+	up.pageErr = errors.New("HTTP 503 Service Unavailable")
+	rep, err = r.Refresh(ctx, kb, RefreshScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Updated != 1 || rep.Removed != 1 || rep.Added != 1 || rep.Unchanged != 1 || rep.Failed != 1 || rep.Skipped != 1 {
+		t.Fatalf("refresh: %+v", rep)
+	}
+	if len(rep.Failures) != 1 || rep.Failures[0].Source != "pricing" || !strings.Contains(rep.Failures[0].Error, "503") {
+		t.Errorf("failures: %+v", rep.Failures)
+	}
+	refreshSources(t, c)
+	if chunksAfter, _ := chunksOf(t, c, alias, "pricing"); strings.Join(chunksAfter, ",") != strings.Join(chunksBefore, ",") {
+		t.Error("the failed page lost its chunks")
+	}
+	pricing, _ = c.GetSourceMetadata(ctx, alias, "pricing")
+	if pricing.CheckResult != CheckUpdateAvailable || !strings.Contains(pricing.CheckError, "503") || pricing.Status != StatusCompleted {
+		t.Errorf("pricing after a failed refresh: %+v", pricing)
+	}
+	if _, err := c.GetSourceMetadata(ctx, alias, "acme/docs/docs/b.md"); !errors.Is(err, ErrSourceNotFound) {
+		t.Errorf("b.md should be gone: %v", err)
+	}
+	if ids, _ := chunksOf(t, c, alias, "acme/docs/docs/b.md"); len(ids) != 0 {
+		t.Errorf("b.md's chunks remain: %v", ids)
+	}
+	a, err := c.GetSourceMetadata(ctx, alias, "acme/docs/docs/a.md")
+	if err != nil || a.Origin.Version != "2" || a.CheckResult != "" {
+		t.Errorf("a.md after refresh: %+v, %v", a, err)
+	}
+	if _, err := c.GetSourceMetadata(ctx, alias, "acme/docs/docs/d.md"); err != nil {
+		t.Errorf("d.md was not added: %v", err)
+	}
+	groups, _ = c.ListRepoGroups(ctx, alias)
+	if len(groups) != 1 || groups[0].AddedUpstream != 0 {
+		t.Errorf("group after refresh: %+v", groups)
+	}
+
+	// 4. Scopes: one source; an upload is refused; an unknown group is not found.
+	up.pageErr = nil
+	rep, err = r.Refresh(ctx, kb, RefreshScope{SourceID: "pricing"})
+	if err != nil || rep.Updated != 1 {
+		t.Errorf("refreshing pricing alone: %+v, %v", rep, err)
+	}
+	if _, err := r.Check(ctx, kb, RefreshScope{SourceID: "notes"}); !errors.Is(err, ErrNotRefreshable) {
+		t.Errorf("checking an upload: %v", err)
+	}
+	if _, err := r.Check(ctx, kb, RefreshScope{GroupID: "nope"}); !errors.Is(err, ErrGroupNotFound) {
+		t.Errorf("checking an unknown group: %v", err)
+	}
+
+	// 5. One run per base at a time.
+	held, err := c.acquireLockFor(ctx, kb, "someone else", LockRefresh, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Check(ctx, kb, RefreshScope{}); !errors.Is(err, ErrRebuildInProgress) || !strings.Contains(err.Error(), "being refreshed") {
+		t.Errorf("check during a refresh: %v", err)
+	}
+	_ = c.releaseLock(ctx, held)
+}

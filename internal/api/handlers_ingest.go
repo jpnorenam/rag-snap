@@ -258,9 +258,9 @@ func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchC
 func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, item ingestItem, force bool) error {
 	switch item.Type {
 	case "github":
-		return ingestGitHubRepo(ctx, client, tikaURL, index, item, force)
+		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitHub, item, force)
 	case "gitea":
-		return ingestGiteaRepo(ctx, client, tikaURL, index, item, force)
+		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitea, item, force)
 	case "url":
 		path, webMeta, cleanup, err := processing.CrawlURL(item.URL)
 		if err != nil {
@@ -315,41 +315,22 @@ func ingestResolvedFile(ctx context.Context, client *knowledge.OpenSearchClient,
 	return err
 }
 
-// ingestGitHubRepo lists a GitHub repo's matching files and ingests each. A
-// missing token fails the whole repo entry with the exact env-var hint.
-func ingestGitHubRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, item ingestItem, force bool) error {
-	owner, repo, err := processing.ParseGitHubSource(item.Source)
+// ingestRepo lists a repository's matching files and ingests each. A missing
+// token fails the whole repository entry with the exact env-var hint.
+func ingestRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index, kind string, item ingestItem, force bool) error {
+	if os.Getenv(knowledge.RepoTokenEnv(kind)) == "" {
+		forge := "GitHub"
+		if kind == knowledge.OriginGitea {
+			forge = "Gitea"
+		}
+		return fmt.Errorf("%s ingestion requires the %s environment variable", forge, knowledge.RepoTokenEnv(kind))
+	}
+	group, listing, token, err := knowledge.ListRepo(knowledge.RepoSpec{
+		Kind: kind, Source: item.Source, Branch: item.Branch, Path: item.Path, Extensions: item.Extensions,
+	})
 	if err != nil {
-		return fmt.Errorf("parsing GitHub source: %w", err)
+		return err
 	}
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		return fmt.Errorf("GitHub ingestion requires the GITHUB_TOKEN environment variable")
-	}
-	listing, err := processing.ListGitHubRepoFiles(owner, repo, item.Branch, item.Path, item.Extensions, token)
-	if err != nil {
-		return fmt.Errorf("listing repository files: %w", err)
-	}
-	group := knowledge.NewRepoGroup(knowledge.OriginGitHub, owner+"/"+repo, listing.Branch, item.Path, item.Extensions)
-	return ingestRepoEntries(ctx, client, tikaURL, index, group, listing.Entries, token, item.Label, force)
-}
-
-// ingestGiteaRepo mirrors ingestGitHubRepo for Gitea.
-func ingestGiteaRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, item ingestItem, force bool) error {
-	baseURL, owner, repo, err := processing.ParseGiteaSource(item.Source)
-	if err != nil {
-		return fmt.Errorf("parsing Gitea source: %w", err)
-	}
-	token := os.Getenv("GITEA_TOKEN")
-	if token == "" {
-		return fmt.Errorf("Gitea ingestion requires the GITEA_TOKEN environment variable")
-	}
-	listing, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, item.Branch, item.Path, item.Extensions, token)
-	if err != nil {
-		return fmt.Errorf("listing repository files: %w", err)
-	}
-	group := knowledge.NewRepoGroup(knowledge.OriginGitea, processing.GiteaRepoNamespace(baseURL, owner, repo),
-		listing.Branch, item.Path, item.Extensions)
 	return ingestRepoEntries(ctx, client, tikaURL, index, group, listing.Entries, token, item.Label, force)
 }
 
@@ -365,21 +346,11 @@ func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		tempPath, cleanup, err := processing.FetchRepoFile(entry.RawURL, entry.Path, token)
-		if err != nil {
-			return fmt.Errorf("fetching %q: %w", entry.Path, err)
+		if !force && client.SourceCompleted(ctx, index, entry.SourceID) {
+			continue
 		}
-		err = ingestResolvedFile(ctx, client, tikaURL, force, knowledge.IngestOptions{
-			FilePath:    tempPath,
-			FileName:    filepath.Base(entry.Path),
-			SourceID:    entry.SourceID,
-			TargetIndex: index,
-			Label:       label,
-			Origin:      knowledge.RepoFileOrigin(group, entry),
-		})
-		cleanup()
-		if err != nil {
-			return fmt.Errorf("ingesting %q: %w", entry.Path, err)
+		if _, err := client.IngestRepoFile(ctx, tikaURL, index, group, entry, token, label); err != nil {
+			return err
 		}
 	}
 	return nil

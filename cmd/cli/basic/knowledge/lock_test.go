@@ -336,3 +336,52 @@ func TestNewGenerationNameDiffersFromPrevious(t *testing.T) {
 		t.Fatalf("next generation %q equals the previous one", next)
 	}
 }
+
+func TestLockActionNamedInConflict(t *testing.T) {
+	c, _ := newLockTestClient(t)
+	ctx := context.Background()
+	if _, err := c.acquireLockFor(ctx, "docs", "ragd (pid 1 on a)", LockRefresh, lockT0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.acquireLockFor(ctx, "docs", "rag-cli (pid 2 on a)", LockCheck, lockT0.Add(3*time.Minute))
+	if !errors.Is(err, ErrRebuildInProgress) || !strings.Contains(err.Error(), "'docs' is being refreshed by ragd (pid 1 on a)") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRenewLock(t *testing.T) {
+	c, store := newLockTestClient(t)
+	ctx := context.Background()
+	l, err := c.acquireLockFor(ctx, "docs", "ragd", LockRefresh, lockT0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Renewing moves the start time, so the lock holds past the first hour.
+	if err := c.renewLock(ctx, l, lockT0.Add(50*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var doc lockRecord
+	_ = json.Unmarshal(store.docs[lockID("docs")], &doc)
+	if doc.LockStartedAt != "2026-11-18 10:50:00" || doc.LockAction != LockRefresh || doc.LockOwner != "ragd" {
+		t.Errorf("renewed lock = %+v", doc)
+	}
+	if _, err := c.acquireLock(ctx, "docs", "other", lockT0.Add(70*time.Minute)); !errors.Is(err, ErrRebuildInProgress) {
+		t.Errorf("a renewed lock was taken over: %v", err)
+	}
+	if err := c.verifyLock(ctx, l); err != nil {
+		t.Errorf("verify after renewal: %v", err)
+	}
+
+	// Taken over after expiry: renewing reports the loss and leaves it.
+	other, err := c.acquireLock(ctx, "docs", "other", lockT0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.renewLock(ctx, l, lockT0.Add(2*time.Hour)); !errors.Is(err, errLockLost) {
+		t.Errorf("renewing a lost lock: %v", err)
+	}
+	if err := c.verifyLock(ctx, other); err != nil {
+		t.Errorf("the new holder's lock was disturbed: %v", err)
+	}
+}

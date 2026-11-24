@@ -162,36 +162,18 @@ func processSingleJob(ctx context.Context, client *OpenSearchClient, tikaURL str
 			WebMeta:     webMeta,
 		})
 
-	case "github-repo":
-		owner, repo, err := processing.ParseGitHubSource(job.Source)
-		if err != nil {
-			return fmt.Errorf("parsing GitHub source: %w", err)
+	case "github-repo", "gitea-repo":
+		kind := OriginGitHub
+		if job.Type == "gitea-repo" {
+			kind = OriginGitea
 		}
-		token := os.Getenv("GITHUB_TOKEN")
-		listing, err := processing.ListGitHubRepoFiles(owner, repo, job.Branch, job.Path, job.Extensions, token)
+		group, listing, token, err := ListRepo(RepoSpec{Kind: kind, Source: job.Source, Branch: job.Branch, Path: job.Path, Extensions: job.Extensions})
 		if err != nil {
-			return fmt.Errorf("listing repository files: %w", err)
-		}
-		if listing.Truncated {
-			fmt.Println("Warning: repository tree is truncated (>100k files); some files may be skipped")
-		}
-		group := NewRepoGroup(OriginGitHub, owner+"/"+repo, listing.Branch, job.Path, job.Extensions)
-		return processRepoJob(ctx, client, tikaURL, job, targetIndex, group, listing, token, force)
-
-	case "gitea-repo":
-		baseURL, owner, repo, err := processing.ParseGiteaSource(job.Source)
-		if err != nil {
-			return fmt.Errorf("parsing Gitea source: %w", err)
-		}
-		token := os.Getenv("GITEA_TOKEN")
-		listing, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, job.Branch, job.Path, job.Extensions, token)
-		if err != nil {
-			return fmt.Errorf("listing repository files: %w", err)
+			return err
 		}
 		if listing.Truncated {
 			fmt.Println("Warning: repository tree is truncated; some files may be skipped")
 		}
-		group := NewRepoGroup(OriginGitea, processing.GiteaRepoNamespace(baseURL, owner, repo), listing.Branch, job.Path, job.Extensions)
 		return processRepoJob(ctx, client, tikaURL, job, targetIndex, group, listing, token, force)
 
 	default:
@@ -214,23 +196,13 @@ func processRepoJob(ctx context.Context, client *OpenSearchClient, tikaURL strin
 
 	for i, entry := range entries {
 		fmt.Printf("  [%d/%d] %s\n", i+1, len(entries), entry.Path)
-		tempPath, cleanup, err := processing.FetchRepoFile(entry.RawURL, entry.Path, token)
-		if err != nil {
-			fmt.Printf("  skip %s: %v\n", entry.Path, err)
+		if !force && client.SourceCompleted(ctx, targetIndex, entry.SourceID) {
+			fmt.Printf("  already ingested, skipping: %s\n", entry.SourceID)
 			continue
 		}
-		ingestErr := ingestAndIndex(ctx, client, tikaURL, force, IngestOptions{
-			FilePath:    tempPath,
-			FileName:    filepath.Base(entry.Path),
-			SourceID:    entry.SourceID,
-			TargetIndex: targetIndex,
-			Label:       job.Label,
-			Origin:      RepoFileOrigin(group, entry),
-		})
-		if ingestErr != nil {
-			fmt.Printf("  skip %s: %v\n", entry.Path, ingestErr)
+		if _, err := client.IngestRepoFile(ctx, tikaURL, targetIndex, group, entry, token, job.Label); err != nil {
+			fmt.Printf("  skip %s: %v\n", entry.Path, err)
 		}
-		cleanup()
 	}
 	return nil
 }
