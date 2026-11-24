@@ -8,8 +8,8 @@
 
 ## 2. Health: update available
 
-- [ ] 2.1 Add `update_available` to `ComputeSourceHealth` (from `check_result`), to `HealthCounts` and to the worst-state order (between stale and error); table tests for each scenario in the `knowledge-source-health` delta, including verify not clearing it
-- [ ] 2.2 Add the `update` bucket to the base-summary aggregation and exclude it from the age histogram; extend the agreement integration test with a source whose check found a change
+- [x] 2.1 Add `update_available` to `ComputeSourceHealth` (from `check_result`), to `HealthCounts` and to the worst-state order (between stale and error); table tests for each scenario in the `knowledge-source-health` delta, including verify not clearing it
+- [x] 2.2 Add the `update` bucket to the base-summary aggregation and exclude it from the age histogram; extend the agreement integration test with a source whose check found a change
 
 ## 3. Check and refresh
 

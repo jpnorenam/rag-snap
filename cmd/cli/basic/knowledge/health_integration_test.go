@@ -160,6 +160,13 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 	add("stale", StatusCompleted, 45)
 	add("broken", StatusFailed, 1)
 	add("busy", StatusProcessing, 1)
+	add("changed", StatusCompleted, 1)
+	if err := c.EnsureCheckMapping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.updateSourceFields(ctx, gen, "changed", map[string]any{"check_result": CheckUpdateAvailable}); err != nil {
+		t.Fatal(err)
+	}
 	ten := 10
 	if err := c.SetReviewInterval(ctx, alias, &ten); err != nil {
 		t.Fatal(err)
@@ -180,10 +187,11 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 	t.Logf("%d bases: list %v, source health %v added", len(bases), listed, time.Since(start))
 
 	// With a 10-day interval: fresh-1 and fresh-2 fresh, aging (25 days) and
-	// stale (45 days) both stale, broken error, busy not counted.
+	// stale (45 days) both stale, broken error, changed update available,
+	// busy not counted.
 	got, ok := health[alias]
 	want := BaseHealth{ReviewIntervalDays: 10, IntervalOverridden: true,
-		Counts: HealthCounts{Fresh: 2, Stale: 2, Error: 1}, Worst: HealthError}
+		Counts: HealthCounts{Fresh: 2, Stale: 2, UpdateAvailable: 1, Error: 1}, Worst: HealthError}
 	if !ok || got != want {
 		t.Fatalf("health = %+v (found %v), want %+v", got, ok, want)
 	}

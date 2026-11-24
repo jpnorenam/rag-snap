@@ -33,10 +33,11 @@ type KnowledgeBase struct {
 
 // HealthCounts is the number of a base's sources in each health state.
 type HealthCounts struct {
-	Fresh int `json:"fresh"`
-	Aging int `json:"aging"`
-	Stale int `json:"stale"`
-	Error int `json:"error"`
+	Fresh           int `json:"fresh"`
+	Aging           int `json:"aging"`
+	Stale           int `json:"stale"`
+	UpdateAvailable int `json:"update_available"`
+	Error           int `json:"error"`
 }
 
 // BaseHealth is a custom base's source health summary.

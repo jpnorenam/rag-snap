@@ -23,6 +23,9 @@ if (ref == 0) { return -1; }
 long age = (params.now - ref) / 86400000L;
 return age < 0 ? 0 : age;`
 
+// updateResults are the check results that make a source update available.
+var updateResults = []string{CheckUpdateAvailable, CheckRemovedUpstream}
+
 // SourceHealthByBase summarises the source health of every custom base in
 // bases, keyed by the base's index (alias) name. Subscribed and legacy bases
 // are left out: subscribed bases report their sync state instead, and legacy
@@ -60,6 +63,7 @@ func (c *OpenSearchClient) SourceHealthByBase(ctx context.Context, bases []Index
 		b := BaseHealth{ReviewIntervalDays: days, IntervalOverridden: overridden}
 		a := ages[gen]
 		b.Counts.Error = a.failed
+		b.Counts.UpdateAvailable = a.update
 		for age, n := range a.done {
 			for i := 0; i < n; i++ {
 				b.Counts.Add(stateForAge(age, days))
@@ -71,10 +75,12 @@ func (c *OpenSearchClient) SourceHealthByBase(ctx context.Context, bases []Index
 	return out, nil
 }
 
-// generationAges is one generation's sources: how many failed, and how many
-// finished ones are each whole number of days old.
+// generationAges is one generation's sources: how many failed, how many
+// finished ones have an update available, and how many of the other finished
+// ones are each whole number of days old.
 type generationAges struct {
 	failed int
+	update int
 	done   map[int]int
 }
 
@@ -92,9 +98,16 @@ func (c *OpenSearchClient) sourceAgesByGeneration(ctx context.Context, gens []st
 			"terms": map[string]any{"field": "generation", "size": len(gens)},
 			"aggs": map[string]any{
 				"failed": map[string]any{"filter": termFilter("status", StatusFailed)},
+				// Finished sources whose last check found the origin changed
+				// or gone: update available, whatever their age.
+				"update": map[string]any{"filter": map[string]any{"bool": map[string]any{
+					"filter":   []map[string]any{termsFilter("check_result", updateResults)},
+					"must_not": []map[string]any{termsFilter("status", []string{StatusFailed, StatusProcessing})},
+				}}},
 				"done": map[string]any{
 					"filter": map[string]any{"bool": map[string]any{"must_not": []map[string]any{
 						termsFilter("status", []string{StatusFailed, StatusProcessing}),
+						termsFilter("check_result", updateResults),
 					}}},
 					"aggs": map[string]any{"age": map[string]any{"histogram": map[string]any{
 						"interval":      1,
@@ -142,6 +155,9 @@ func parseSourceAges(r io.Reader) (map[string]generationAges, error) {
 					Failed struct {
 						DocCount int `json:"doc_count"`
 					} `json:"failed"`
+					Update struct {
+						DocCount int `json:"doc_count"`
+					} `json:"update"`
 					Done struct {
 						Age struct {
 							Buckets []struct {
@@ -159,7 +175,7 @@ func parseSourceAges(r io.Reader) (map[string]generationAges, error) {
 	}
 	out := make(map[string]generationAges, len(body.Aggregations.Gen.Buckets))
 	for _, g := range body.Aggregations.Gen.Buckets {
-		a := generationAges{failed: g.Failed.DocCount, done: map[int]int{}}
+		a := generationAges{failed: g.Failed.DocCount, update: g.Update.DocCount, done: map[int]int{}}
 		for _, b := range g.Done.Age.Buckets {
 			if b.Key < 0 {
 				continue // no times recorded

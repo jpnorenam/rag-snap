@@ -18,11 +18,15 @@ const (
 	HealthFresh = "fresh"
 	HealthAging = "aging"
 	HealthStale = "stale"
-	HealthError = "error"
+	// HealthUpdateAvailable: the last check found the origin changed or the
+	// file gone upstream; it holds until the source is refreshed, whatever
+	// its age.
+	HealthUpdateAvailable = "update_available"
+	HealthError           = "error"
 )
 
 // healthOrder ranks the states for the worst-state summary.
-var healthOrder = map[string]int{HealthFresh: 0, HealthAging: 1, HealthStale: 2, HealthError: 3}
+var healthOrder = map[string]int{HealthFresh: 0, HealthAging: 1, HealthStale: 2, HealthUpdateAvailable: 3, HealthError: 4}
 
 // agingFraction is the share of the review interval after which a source is
 // aging: the last quarter of the interval is the warning period.
@@ -39,14 +43,15 @@ type SourceHealth struct {
 
 // HealthCounts is the number of a base's sources in each state.
 type HealthCounts struct {
-	Fresh int `json:"fresh"`
-	Aging int `json:"aging"`
-	Stale int `json:"stale"`
-	Error int `json:"error"`
+	Fresh           int `json:"fresh"`
+	Aging           int `json:"aging"`
+	Stale           int `json:"stale"`
+	UpdateAvailable int `json:"update_available"`
+	Error           int `json:"error"`
 }
 
 // Total is the number of sources that have a health state.
-func (c HealthCounts) Total() int { return c.Fresh + c.Aging + c.Stale + c.Error }
+func (c HealthCounts) Total() int { return c.Fresh + c.Aging + c.Stale + c.UpdateAvailable + c.Error }
 
 // BaseHealth summarises a custom base's source health.
 type BaseHealth struct {
@@ -102,8 +107,13 @@ func ComputeSourceHealth(m SourceMetadata, intervalDays int, now time.Time) *Sou
 	if age < 0 {
 		age = 0
 	}
-	state := HealthError
-	if m.Status != StatusFailed {
+	var state string
+	switch {
+	case m.Status == StatusFailed:
+		state = HealthError
+	case m.HasUpdate():
+		state = HealthUpdateAvailable
+	default:
 		state = stateForAge(age, intervalDays)
 	}
 	return &SourceHealth{
@@ -135,6 +145,8 @@ func (c *HealthCounts) Add(state string) {
 		c.Aging++
 	case HealthStale:
 		c.Stale++
+	case HealthUpdateAvailable:
+		c.UpdateAvailable++
 	case HealthError:
 		c.Error++
 	}
@@ -143,7 +155,7 @@ func (c *HealthCounts) Add(state string) {
 // WorstState is the worst state with a non-zero count, or "" when none.
 func (c HealthCounts) WorstState() string {
 	worst := ""
-	for state, n := range map[string]int{HealthFresh: c.Fresh, HealthAging: c.Aging, HealthStale: c.Stale, HealthError: c.Error} {
+	for state, n := range map[string]int{HealthFresh: c.Fresh, HealthAging: c.Aging, HealthStale: c.Stale, HealthUpdateAvailable: c.UpdateAvailable, HealthError: c.Error} {
 		if n > 0 && (worst == "" || healthOrder[state] > healthOrder[worst]) {
 			worst = state
 		}

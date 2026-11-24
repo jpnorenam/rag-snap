@@ -86,3 +86,16 @@ func TestPrintSourceRecordHealth(t *testing.T) {
 		t.Errorf("a source without health printed a Health line:\n%s", none)
 	}
 }
+
+func TestHealthTextUpdateAvailable(t *testing.T) {
+	if got := baseHealthText(&knowledge.BaseHealth{Counts: knowledge.HealthCounts{Fresh: 3, UpdateAvailable: 2}}); got != "3/5 fresh, 2 update available" {
+		t.Errorf("base: %q", got)
+	}
+	h := &knowledge.SourceHealth{State: knowledge.HealthUpdateAvailable, AgeDays: 2}
+	if got := sourceHealthText(h); got != "update available (2d)" {
+		t.Errorf("source: %q", got)
+	}
+	if got := sourceHealthDetail(h); !strings.Contains(got, "refresh to update") {
+		t.Errorf("detail: %q", got)
+	}
+}

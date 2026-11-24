@@ -26,9 +26,14 @@ func baseHealthText(h *knowledge.BaseHealth) string {
 	for _, c := range []struct {
 		n    int
 		name string
-	}{{h.Counts.Aging, knowledge.HealthAging}, {h.Counts.Stale, knowledge.HealthStale}, {h.Counts.Error, knowledge.HealthError}} {
+	}{
+		{h.Counts.Aging, knowledge.HealthAging},
+		{h.Counts.Stale, knowledge.HealthStale},
+		{h.Counts.UpdateAvailable, knowledge.HealthUpdateAvailable},
+		{h.Counts.Error, knowledge.HealthError},
+	} {
 		if c.n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.name))
+			parts = append(parts, fmt.Sprintf("%d %s", c.n, healthWords(c.name)))
 		}
 	}
 	return strings.Join(parts, ", ")
@@ -43,7 +48,13 @@ func sourceHealthText(h *knowledge.SourceHealth) string {
 	if h.State == knowledge.HealthError {
 		return h.State
 	}
-	return fmt.Sprintf("%s (%dd)", h.State, h.AgeDays)
+	return fmt.Sprintf("%s (%dd)", healthWords(h.State), h.AgeDays)
+}
+
+// healthWords spells a health state for people: "update_available" reads
+// "update available".
+func healthWords(state string) string {
+	return strings.ReplaceAll(state, "_", " ")
 }
 
 // sourceHealthDetail is the Health line of `knowledge metadata`:
@@ -59,6 +70,9 @@ func sourceHealthDetail(h *knowledge.SourceHealth) string {
 	when := "due for review on " + due
 	if h.State == knowledge.HealthStale {
 		when = "due for review since " + due
+	}
+	if h.State == knowledge.HealthUpdateAvailable {
+		return fmt.Sprintf("update available (the origin changed; refresh to update), %s old", plural(h.AgeDays, "day"))
 	}
 	return fmt.Sprintf("%s, %s old, %s", h.State, plural(h.AgeDays, "day"), when)
 }

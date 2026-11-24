@@ -122,14 +122,54 @@ func TestResolveReviewDays(t *testing.T) {
 
 func TestParseSourceAges(t *testing.T) {
 	body := `{"aggregations":{"gen":{"buckets":[
-		{"key":"rag-snap-gen-a-1","doc_count":6,"failed":{"doc_count":1},
+		{"key":"rag-snap-gen-a-1","doc_count":8,"failed":{"doc_count":1},"update":{"doc_count":2},
 		 "done":{"doc_count":5,"age":{"buckets":[{"key":-1.0,"doc_count":1},{"key":2.0,"doc_count":3},{"key":40.0,"doc_count":1}]}}}]}}}`
 	got, err := parseSourceAges(strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := got["rag-snap-gen-a-1"]
-	if a.failed != 1 || len(a.done) != 2 || a.done[2] != 3 || a.done[40] != 1 {
+	if a.failed != 1 || a.update != 2 || len(a.done) != 2 || a.done[2] != 3 || a.done[40] != 1 {
 		t.Errorf("parsed %+v", a)
+	}
+}
+
+func TestSourceHealthUpdateAvailable(t *testing.T) {
+	// A recent source whose origin changed is update available, whatever its age.
+	changed := SourceMetadata{Status: StatusCompleted, LastChangedAt: daysAgo(2), CheckResult: CheckUpdateAvailable}
+	if h := ComputeSourceHealth(changed, 30, healthNow); h.State != HealthUpdateAvailable || h.AgeDays != 2 {
+		t.Errorf("changed: %+v", h)
+	}
+	removed := SourceMetadata{Status: StatusCompleted, LastChangedAt: daysAgo(2), CheckResult: CheckRemovedUpstream}
+	if h := ComputeSourceHealth(removed, 30, healthNow); h.State != HealthUpdateAvailable {
+		t.Errorf("removed upstream: %+v", h)
+	}
+	// Verifying does not clear it: the origin still differs.
+	verified := changed
+	verified.LastVerifiedAt = strp(daysAgo(0))
+	if h := ComputeSourceHealth(verified, 30, healthNow); h.State != HealthUpdateAvailable {
+		t.Errorf("verified: %+v", h)
+	}
+	// A failed ingest is still an error, and an up-to-date check follows age.
+	failed := changed
+	failed.Status = StatusFailed
+	if h := ComputeSourceHealth(failed, 30, healthNow); h.State != HealthError {
+		t.Errorf("failed: %+v", h)
+	}
+	upToDate := SourceMetadata{Status: StatusCompleted, LastChangedAt: daysAgo(40), CheckResult: CheckUpToDate}
+	if h := ComputeSourceHealth(upToDate, 30, healthNow); h.State != HealthStale {
+		t.Errorf("up to date but old: %+v", h)
+	}
+
+	// Update available outranks stale; error outranks it.
+	b := ComputeBaseHealth([]SourceMetadata{
+		{Status: StatusCompleted, LastChangedAt: daysAgo(45)},
+		changed,
+	}, 30, false, healthNow)
+	if b.Worst != HealthUpdateAvailable || b.Counts != (HealthCounts{Stale: 1, UpdateAvailable: 1}) || b.Counts.Total() != 2 {
+		t.Errorf("base: %+v", b)
+	}
+	if (HealthCounts{UpdateAvailable: 1, Error: 1}).WorstState() != HealthError {
+		t.Error("error should outrank update available")
 	}
 }
