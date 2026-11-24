@@ -104,3 +104,30 @@ func (c *OpenSearchClient) VerifySource(ctx context.Context, indexName, sourceID
 	meta.VerifiedBy = ""
 	return meta, nil
 }
+
+// HealthInterval says whether the base indexName reports source health and,
+// if so, the interval its sources are judged against. Subscribed bases report
+// their sync state instead and legacy bases have no v1 records, so neither
+// reports health (ok is false). defaultDays is the configured
+// knowledge.review.days.
+func (c *OpenSearchClient) HealthInterval(ctx context.Context, indexName string, defaultDays int) (days int, overridden, ok bool, err error) {
+	legacy, err := c.IsLegacy(ctx, indexName)
+	if err != nil || legacy {
+		return 0, false, false, err
+	}
+	kb, err := KnowledgeBaseNameFromIndex(indexName)
+	if err != nil {
+		return 0, false, false, err
+	}
+	switch _, err := c.GetSubscription(ctx, kb); {
+	case err == nil:
+		return 0, false, false, nil
+	case !errors.Is(err, ErrSubscriptionNotFound):
+		return 0, false, false, err
+	}
+	days, overridden, err = c.ReviewInterval(ctx, indexName, defaultDays)
+	if err != nil {
+		return 0, false, false, err
+	}
+	return days, overridden, true, nil
+}

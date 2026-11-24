@@ -346,6 +346,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesList))
 	mux.HandleFunc("POST /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesIngest))
 	mux.HandleFunc("GET /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceGet))
+	mux.HandleFunc("POST /1.0/knowledge/{name}/sources/{id}/verify", s.requireAuth(s.handleSourceVerify))
 	mux.HandleFunc("DELETE /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceDelete))
 
 	// Search and engine init.

@@ -10,10 +10,10 @@
 
 ## 2. REST API
 
-- [ ] 2.1 Add `health` to the knowledge list and detail views (omitted for subscribed bases) and to the source list and detail views (omitted for `processing` and subscribed); handler tests for both presences and omissions
-- [ ] 2.2 Add `POST /1.0/knowledge/{name}/sources/{id}/verify` (200 with metadata, 404, 409); handler tests for each status in the spec
-- [ ] 2.3 Make `PATCH /1.0/knowledge/{name}` a partial update with `review_interval_days` (number or `null`), 400 when no field or an invalid value is sent, existing `default_label` clients unchanged; handler tests including the label-only patch keeping the interval
-- [ ] 2.4 Add swagger annotations, regenerate `rest-api.yaml` (`make spec`, `make spec-check`), document the fields and endpoint in `docs/rest-api.md`; verify with `swagger validate`
+- [x] 2.1 Add `health` to the knowledge list and detail views (omitted for subscribed bases) and to the source list and detail views (omitted for `processing` and subscribed); handler tests for both presences and omissions
+- [x] 2.2 Add `POST /1.0/knowledge/{name}/sources/{id}/verify` (200 with metadata, 404, 409); handler tests for each status in the spec
+- [x] 2.3 Make `PATCH /1.0/knowledge/{name}` a partial update with `review_interval_days` (number or `null`), 400 when no field or an invalid value is sent, existing `default_label` clients unchanged; handler tests including the label-only patch keeping the interval
+- [x] 2.4 Add swagger annotations, regenerate `rest-api.yaml` (`make spec`, `make spec-check`), document the fields and endpoint in `docs/rest-api.md`; verify with `swagger validate`
 
 ## 3. CLI
 

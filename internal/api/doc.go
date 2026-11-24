@@ -51,7 +51,7 @@ type errorResponseWrapper struct {
 	Body errorResponse
 }
 
-// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete
+// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify
 type knowledgeNameParam struct {
 	// The knowledge base name.
 	//
@@ -60,7 +60,7 @@ type knowledgeNameParam struct {
 	Name string `json:"name"`
 }
 
-// swagger:parameters sourceGet sourceDelete
+// swagger:parameters sourceGet sourceDelete sourceVerify
 type sourceIDParam struct {
 	// The source identifier.
 	//

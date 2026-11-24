@@ -884,6 +884,15 @@ paths:
                 "read_only": the base is maintained by the feature that owns it; it can be
                 searched and exported, but ingest, forget, label changes, delete and import
                 into it fail with 409.
+
+                A custom base also carries "source_health": "review_interval_days" (its own
+                interval, or knowledge.review.days), "interval_overridden", "counts" of its
+                sources per state ("fresh", "aging", "stale", "error") and "worst", the
+                worst state present (absent when no source has a state). A source is aging
+                past 75% of the interval and stale past all of it, measured from the later
+                of its last change and its last verification; a failed ingest is "error"
+                and a source still being ingested is not counted. Subscribed and legacy
+                bases have no "source_health". ("health" is OpenSearch's index health.)
             operationId: knowledgeList
             responses:
                 "200":
@@ -1170,7 +1179,8 @@ paths:
         get:
             description: |-
                 Includes the chunk and source counts, the default label (and whether it is
-                stored), and the "legacy" and "read_only" flags described under the list.
+                stored), and the "legacy" and "read_only" flags and "source_health"
+                described under the list.
             operationId: knowledgeGet
             parameters:
                 - description: The knowledge base name.
@@ -1193,10 +1203,15 @@ paths:
                 - knowledge
         patch:
             description: |-
-                Stores the default label. With apply_to_existing, unlabeled chunks and
+                A partial update: send any of default_label (with optional
+                apply_to_existing) and review_interval_days; fields left out are unchanged.
+                review_interval_days is a whole number of days from 1 to 3650 that the
+                base's sources are judged against instead of knowledge.review.days, or null
+                to go back to that default. With apply_to_existing, unlabeled chunks and
                 source records are backfilled as an async operation (explicit per-source
-                labels are never overwritten); otherwise the update is synchronous. A
-                read-only or legacy base fails with 409.
+                labels are never overwritten); otherwise the update is synchronous. A body
+                with no field, or an invalid value, fails with 400; a read-only or legacy
+                base fails with 409.
             operationId: knowledgePatch
             parameters:
                 - description: The knowledge base name.
@@ -1220,7 +1235,7 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
-            summary: Set a knowledge base's default label.
+            summary: Update a knowledge base's settings.
             tags:
                 - knowledge
     /1.0/knowledge/{name}/export:
@@ -1394,8 +1409,11 @@ paths:
                 "last_changed_at" (last ingest that changed the content). Review fields,
                 kept across re-ingests: "last_verified_at" and "review_interval_days"
                 (null until set), "verified_by", "description", "description_source".
-                Times are "yyyy-MM-dd HH:mm:ss" in UTC. A legacy (pre-v1) base fails with
-                409.
+                Times are "yyyy-MM-dd HH:mm:ss" in UTC. In a custom base, a source also
+                carries "health": "state" (fresh, aging, stale or error), "age_days" and
+                "due_at", when it passes its review interval; it is absent while the source
+                is being ingested and in a subscribed base. A legacy (pre-v1) base fails
+                with 409.
             operationId: sourceGet
             parameters:
                 - description: The knowledge base name.
@@ -1422,6 +1440,42 @@ paths:
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Return source metadata.
+            tags:
+                - knowledge
+    /1.0/knowledge/{name}/sources/{id}/verify:
+        post:
+            description: |-
+                Records that the source was checked and is still right: last_verified_at
+                becomes now, which restarts its review clock (its health becomes fresh).
+                Only the time is recorded; verified_by stays empty. Returns the source's
+                metadata with its health. A read-only or legacy base, or a source still
+                being ingested, fails with 409.
+            operationId: sourceVerify
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: The source identifier.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Verify a source.
             tags:
                 - knowledge
     /1.0/knowledge/gdrive/connect:

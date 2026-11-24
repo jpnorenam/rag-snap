@@ -220,3 +220,37 @@ func TestSourceErrorStatusMapsSubscribed(t *testing.T) {
 		t.Errorf("read-only base: %d, want 409", got)
 	}
 }
+
+// TestPatchKnowledgeValidation checks the partial-update PATCH rejects empty
+// and invalid bodies with 400 before any backend call.
+func TestPatchKnowledgeValidation(t *testing.T) {
+	sock, _ := startTestServer(t, map[string]string{
+		backendOpenSearch: "http://127.0.0.1:1",
+	})
+	client := dialSocket(sock)
+
+	for name, body := range map[string]string{
+		"empty body":               `{}`,
+		"interval zero":            `{"review_interval_days":0}`,
+		"interval too long":        `{"review_interval_days":3651}`,
+		"interval not a number":    `{"review_interval_days":"two weeks"}`,
+		"interval fraction":        `{"review_interval_days":1.5}`,
+		"apply without a label":    `{"apply_to_existing":true}`,
+		"invalid label":            `{"default_label":"Not A Label!"}`,
+		"apply with interval only": `{"apply_to_existing":true,"review_interval_days":14}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodPatch, "http://unix/1.0/knowledge/docs", bytes.NewReader([]byte(body)))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				b, _ := io.ReadAll(resp.Body)
+				t.Errorf("status = %d, want 400; body=%s", resp.StatusCode, b)
+			}
+		})
+	}
+}

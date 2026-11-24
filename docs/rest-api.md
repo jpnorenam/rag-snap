@@ -344,8 +344,9 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `GET /1.0/events` | ws | Operation/logging event stream |
 | `GET`/`POST /1.0/knowledge` | sync | List / create knowledge bases |
 | `GET`/`DELETE /1.0/knowledge/{name}` | sync | Inspect / delete a base |
-| `PATCH /1.0/knowledge/{name}` | sync / async | Set a base's default label (async when backfilling existing data) |
+| `PATCH /1.0/knowledge/{name}` | sync / async | Set a base's default label (async when backfilling existing data) or review interval |
 | `GET`/`DELETE /1.0/knowledge/{name}/sources[/{id}]` | sync | List / inspect / forget sources |
+| `POST /1.0/knowledge/{name}/sources/{id}/verify` | sync | Mark a source as still right ("Looks good"), restarting its review clock |
 | `POST /1.0/knowledge/{name}/sources` | async | Ingest (file/URL/batch) |
 | `POST /1.0/knowledge/{name}/export` | async | Export a base |
 | `POST /1.0/knowledge/import` | async | Import a base |
@@ -409,6 +410,61 @@ OpenAPI specification at the repository root.
     "subscription": { "state": "synced", "synced_at": "2026-11-20 18:02:11", "synced_modified_at": "2026-11-20 16:29:31" } }
   ```
 
+### Source health
+
+Every source in a custom base has a health state, computed when it is read from its age against
+its base's review interval:
+
+| State | When |
+|---|---|
+| `fresh` | Up to 75% of the interval old |
+| `aging` | In the last quarter of the interval |
+| `stale` | Older than the interval |
+| `error` | Its ingest failed |
+
+Age runs from the later of `last_changed_at` and `last_verified_at` (else `ingested_at`), in
+whole days. A source still being ingested has no state. The interval is the base's own, when
+set, else the `knowledge.review.days` config value (default `30`); with 30 days a source is
+fresh up to 22 days old, aging from 23 to 30, and stale from 31.
+
+Each custom base in the list and detail carries `source_health` (`health` is OpenSearch's index
+health, unchanged):
+
+```json
+{ "name": "pricing", "health": "yellow", …,
+  "source_health": { "review_interval_days": 14, "interval_overridden": true,
+                     "counts": { "fresh": 12, "aging": 1, "stale": 1, "error": 0 }, "worst": "stale" } }
+```
+
+`worst` is absent when no source has a state. Each source in the sources list and detail
+carries `health`:
+
+```json
+"health": { "state": "aging", "age_days": 25, "due_at": "2026-12-01 08:30:00" }
+```
+
+Subscribed (Google Drive) bases have neither: their `subscription` state is their health signal.
+
+**Verify a source** — `POST /1.0/knowledge/{name}/sources/{id}/verify` records that someone
+checked the source and it is still right. `last_verified_at` becomes now, which restarts its
+clock; `verified_by` stays empty (only the time is recorded, so no personal data travels in
+exported archives). Returns the source record with its `health`. `404` for an unknown base or
+source; `409` for a read-only or legacy base, or a source still being ingested.
+
+```bash
+curl -s --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/pricing/sources/sku-book.pdf/verify
+```
+
+**Set a base's review interval** — `PATCH /1.0/knowledge/{name}` is a partial update: send
+`review_interval_days` (1 to 3650) to set the base's own interval, or `null` to return to
+`knowledge.review.days`. Fields left out, such as `default_label`, are unchanged; a body with
+no field, or an invalid value, is `400`.
+
+```bash
+curl -s --unix-socket "$SOCK" -X PATCH http://ragd/1.0/knowledge/pricing \
+  -H 'Content-Type: application/json' -d '{"review_interval_days": 14}'
+```
+
 ### Source records
 
 `GET /1.0/knowledge/{name}/sources/{id}` (and each entry of the sources list) returns the source
@@ -453,7 +509,9 @@ record. Source IDs are unique per base: the same ID in two bases is two independ
 | `ingested_at` | First ingest; kept across re-ingests |
 | `last_checked_at` | Last ingest of this source |
 | `last_changed_at` | Last ingest that changed its content (checksum) |
-| `last_verified_at`, `verified_by`, `review_interval_days`, `description`, `description_source` | Review fields, kept across re-ingests; `null` or empty until set |
+| `last_verified_at` | When the source was last verified ("Looks good"); `null` until then; kept across re-ingests |
+| `verified_by`, `review_interval_days`, `description`, `description_source` | Kept across re-ingests and empty for now: `verified_by` is never recorded, and the review interval is set per base, not per source |
+| `health` | The source's health state (see [Source health](#source-health)); absent while it is being ingested and in a subscribed base |
 | `generation` | The index holding the base's content right now; changes when the base is replaced |
 
 Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `origin` replaces it.
@@ -466,6 +524,7 @@ Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `orig
 | `POST /1.0/knowledge/{name}/sources` | The base is read-only or legacy; or a single file/URL source already exists and `force` is not set |
 | `DELETE /1.0/knowledge/{name}/sources/{id}` | The base is read-only or legacy |
 | `PATCH /1.0/knowledge/{name}` | The base is read-only or legacy |
+| `POST /1.0/knowledge/{name}/sources/{id}/verify` | The base is read-only or legacy, or the source is still being ingested |
 | `DELETE /1.0/knowledge/{name}` | The base is subscribed to a Drive archive (remove the subscription instead), or read-only |
 | `GET /1.0/knowledge/{name}/sources/{id}` | The base is legacy |
 | `POST /1.0/knowledge/import`, `POST /1.0/knowledge/gdrive/import` | The named target base is read-only, or a Drive subscription uses the name |
