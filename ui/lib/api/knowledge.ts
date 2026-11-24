@@ -11,6 +11,35 @@ import {
 import type { OperationView } from "./operations";
 import type { SubscriptionSummary } from "./subscriptions";
 
+// HealthState is a source's health: fresh, aging (the last quarter of its
+// review interval), stale (past it) or error (its ingest failed).
+export type HealthState = "fresh" | "aging" | "stale" | "error";
+
+// SourceHealth is a source's health state, age in whole days and the time it
+// passes its review interval (UTC "YYYY-MM-DD HH:MM:SS").
+export interface SourceHealth {
+  state: HealthState;
+  age_days: number;
+  due_at: string;
+}
+
+// HealthCounts is the number of a base's sources in each state.
+export interface HealthCounts {
+  fresh: number;
+  aging: number;
+  stale: number;
+  error: number;
+}
+
+// BaseHealth summarises a custom base's source health. worst is absent when
+// no source has a state.
+export interface BaseHealth {
+  review_interval_days: number;
+  interval_overridden: boolean;
+  counts: HealthCounts;
+  worst?: HealthState;
+}
+
 // KnowledgeBase is the API view of a knowledge base from GET /1.0/knowledge,
 // matching the daemon's knowledgeBaseSummary.
 export interface KnowledgeBase {
@@ -29,6 +58,9 @@ export interface KnowledgeBase {
   // subscription: set for a base kept in step with a Drive archive; it is
   // listed on the Google Drive tab, not the Custom sources one.
   subscription?: SubscriptionSummary;
+  // source_health: a custom base's source health; absent for subscribed and
+  // legacy bases. (health is OpenSearch's index health.)
+  source_health?: BaseHealth;
 }
 
 // KnowledgeBaseDetail is the view from GET /1.0/knowledge/{name}.
@@ -42,6 +74,7 @@ export interface KnowledgeBaseDetail {
   legacy?: boolean;
   read_only?: boolean;
   subscription?: SubscriptionSummary;
+  source_health?: BaseHealth;
 }
 
 // SourceOrigin is where a source's content came from: an uploaded file, a web
@@ -78,6 +111,8 @@ export interface SourceMetadata {
   review_interval_days?: number | null;
   description?: string;
   description_source?: string;
+  // health: absent while the source is being ingested and in a subscribed base.
+  health?: SourceHealth;
   [key: string]: unknown;
 }
 
@@ -149,6 +184,21 @@ export async function setKnowledgeLabel(
   }
   await patchSync(path, body);
   return null;
+}
+
+// setReviewInterval sets a base's own review interval in days, or clears it
+// (null) so the base uses the knowledge.review.days default (sync).
+export async function setReviewInterval(name: string, days: number | null): Promise<void> {
+  await patchSync(`/1.0/knowledge/${encodeURIComponent(name)}`, { review_interval_days: days });
+}
+
+// verifySource records that a source was checked and is still right, which
+// restarts its review clock, and returns its updated metadata with health.
+export async function verifySource(name: string, id: string): Promise<SourceMetadata> {
+  return postSync<SourceMetadata>(
+    `/1.0/knowledge/${encodeURIComponent(name)}/sources/${encodeURIComponent(id)}/verify`,
+    {}
+  );
 }
 
 // listSources returns a base's ingested sources ([] when none).

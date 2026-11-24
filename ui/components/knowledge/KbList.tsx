@@ -7,6 +7,7 @@ import CreateKbModal from "@/components/knowledge/CreateKbModal";
 import ImportModal from "@/components/knowledge/ImportModal";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
+import SourceHealthLabel from "@/components/common/SourceHealthLabel";
 import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
@@ -19,6 +20,7 @@ import {
   type KnowledgeBase,
 } from "@/lib/api/knowledge";
 import { baseActions, baseState } from "@/lib/kbState";
+import { freshFraction } from "@/lib/sourceHealth";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -188,6 +190,7 @@ export default function KbList({ notify, onError }: Props) {
               <tr>
                 <th>Name</th>
                 <th className="u-align--right">Sources</th>
+                <th>Health</th>
                 <th className="u-align--right kb__actions-col">Actions</th>
               </tr>
             </thead>
@@ -206,6 +209,18 @@ export default function KbList({ notify, onError }: Props) {
                       <BaseStateBadge state={state} />
                     </td>
                     <td className="u-align--right">{state === "legacy" ? "—" : base.source_count}</td>
+                    <td>
+                      {base.source_health?.worst ? (
+                        <span className="kb-list__health">
+                          <SourceHealthLabel state={base.source_health.worst} />
+                          <span className="p-text--small u-text--muted u-no-margin--bottom">
+                            {freshFraction(base.source_health)}
+                          </span>
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td className="u-align--right kb__actions-col">
                       <div className="kb-actions-cell">
                         {actions.open && (

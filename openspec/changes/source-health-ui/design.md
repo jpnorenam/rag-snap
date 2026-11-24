@@ -105,22 +105,31 @@ Knowledge base responses already have a string `health` field: OpenSearch's inde
 
 ### 8. UI follows existing patterns
 
-- **State display:** the `qa-verdict`-style rule from `ui-conventions`: the state in words plus
-  a line-SVG icon whose shape differs per state (fresh: tick circle; aging: clock; stale:
+- **State display:** a bordered tag like the subscription state (`.sub-state`): the state in
+  words plus a line-SVG icon whose shape differs per state (fresh: tick circle; aging: clock; stale:
   warning triangle; error: cross octagon), coloured with `--vf-color-border-{positive,caution,
   negative}`. Colour is never the only signal. A shared `SourceHealthLabel` component, like
   `SubscriptionStateLabel`.
 - **Filter:** the sanctioned "filter by category with counts" chip strip (`JudgeStrip`), with
   neutral chips, never `p-chip--positive`.
-- **"Looks good":** a `p-button--base` row action beside Metadata/Forget; per-row in-flight
-  state; the row is updated from the response, not by reloading the list.
-- **Interval modal:** follows `EditLabelModal` (a `p-form` with a number input and a "Use the
-  default (N days)" option).
-- **Status card:** a new card beside the service cards, built from the `GET /1.0/knowledge`
-  list the page fetches on refresh; no new endpoint. Counts link to `knowledgeTabHref()`.
+- **"Looks good":** a quiet bordered button in the source's Health cell, under its state, since
+  it acts on that state. As a third row action beside Metadata and Forget it squeezed the fixed-
+  layout table until buttons overlapped the Health column; the sources table now also gives its
+  short columns explicit widths. Per-row in-flight state; the row is updated from the response,
+  not by reloading the list.
+- **Interval modal:** follows `EditLabelModal`: two `p-radio`s ("Set an interval for this base"
+  with a number field, or "Use the default"), validated in the browser (`noValidate`, so the
+  error shows as `p-form-validation`, not a browser tooltip). The default's value is not in the
+  API response when a base overrides it, so the modal names the setting rather than a number.
+- **Status card:** a "Knowledge health" zone between Services and Configuration, a fact list
+  (`analysis-triage`) built from the `GET /1.0/knowledge` list the page fetches with the
+  services on load and Refresh; no new endpoint. It loads and fails on its own, so an
+  unreachable knowledge store does not hide the service cards. Counts link to
+  `knowledgeTabHref()`.
 - The `ui-conventions` skill gains a row for the source health label.
 
-Pure helpers (`healthText`, `fraction`, filtering) go in `ui/lib/sourceHealth.ts` with tests,
+Pure helpers (state text, "N/M fresh", filtering, the interval field, the Status summary) go in
+`ui/lib/sourceHealth.ts` with tests,
 like `subscriptionState.ts`.
 
 ## Risks / Trade-offs

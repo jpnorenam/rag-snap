@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import ConfigTable from "@/components/ConfigTable";
+import KnowledgeHealthCard from "@/components/KnowledgeHealthCard";
 import Header from "@/components/Header";
 import ServiceCard from "@/components/ServiceCard";
 import ConfirmModal from "@/components/common/ConfirmModal";
@@ -9,6 +10,8 @@ import Spinner from "@/components/common/Spinner";
 import { getConfig, revertConfig, setConfig, type ConfigEntry, type ConfigList } from "@/lib/api/config";
 import { errorMessage } from "@/lib/api/envelope";
 import { getStatus, type ServiceName, type StatusPayload } from "@/lib/api/status";
+import { listKnowledge } from "@/lib/api/knowledge";
+import { summarizeHealth, type KnowledgeHealthSummary } from "@/lib/sourceHealth";
 
 // SERVICES fixes the order and copy of the service cards (docs/ux/06). The daemon
 // returns an object, so the order is the page's decision, not the payload's.
@@ -83,6 +86,8 @@ export default function StatusScreen() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [health, setHealth] = useState<KnowledgeHealthSummary | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
 
   const [config, setConfigList] = useState<ConfigList | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -94,11 +99,24 @@ export default function StatusScreen() {
 
   // The two zones load and fail independently: an unreachable backend must not
   // take the configuration table down with it, and vice versa.
+  // Knowledge health loads on its own too, so an unreachable knowledge store
+  // does not hide the service cards that explain why.
+  const loadHealth = useCallback(async () => {
+    setHealthError(null);
+    try {
+      setHealth(summarizeHealth(await listKnowledge()));
+    } catch (e) {
+      setHealth(null);
+      setHealthError(errorMessage(e));
+    }
+  }, []);
+
   const loadStatus = useCallback(async () => {
     setRefreshing(true);
     setStatusError(null);
     try {
-      setStatus(await getStatus());
+      const [s] = await Promise.all([getStatus(), loadHealth()]);
+      setStatus(s);
       setCheckedAt(new Date());
     } catch (e) {
       setStatus(null);
@@ -106,7 +124,7 @@ export default function StatusScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [loadHealth]);
 
   const loadConfig = useCallback(async () => {
     setConfigError(null);
@@ -237,6 +255,19 @@ export default function StatusScreen() {
               ))}
             </ul>
           )}
+        </section>
+
+        {/* --- Knowledge health zone --- */}
+        <section className="status__zone" aria-labelledby="status-knowledge">
+          <h2 id="status-knowledge" className="status__zone-title">
+            Knowledge health
+          </h2>
+          <p className="p-text--small u-text--muted">
+            Sources in custom bases become stale when they pass their review interval; mark them as
+            still right or re-ingest them on the Knowledge page. Google Drive bases are kept fresh
+            by the team that publishes them.
+          </p>
+          <KnowledgeHealthCard summary={health} error={healthError} onRetry={() => void loadHealth()} />
         </section>
 
         {/* --- Configuration zone --- */}

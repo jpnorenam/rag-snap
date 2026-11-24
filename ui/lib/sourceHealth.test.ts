@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  ageText,
+  countByState,
+  dueText,
+  filterByState,
+  freshFraction,
+  healthText,
+  intervalText,
+  parseIntervalInput,
+  summarizeHealth,
+} from "./sourceHealth";
+import type { HealthState } from "./api/knowledge";
+
+const sources = [
+  { source_id: "a", health: { state: "fresh" as const, age_days: 2, due_at: "" } },
+  { source_id: "b", health: { state: "stale" as const, age_days: 45, due_at: "" } },
+  { source_id: "c", health: { state: "aging" as const, age_days: 25, due_at: "" } },
+  { source_id: "d" },
+];
+
+test("states read as words", () => {
+  assert.equal(healthText("aging"), "Aging");
+  assert.equal(healthText("error"), "Error");
+});
+
+test("a base's summary is N/M fresh, or nothing without states", () => {
+  const counts = { fresh: 12, aging: 1, stale: 1, error: 0 };
+  assert.equal(freshFraction({ review_interval_days: 30, interval_overridden: false, counts }), "12/14 fresh");
+  assert.equal(freshFraction({ review_interval_days: 30, interval_overridden: false, counts: { fresh: 0, aging: 0, stale: 0, error: 0 } }), null);
+  assert.equal(freshFraction(undefined), null);
+});
+
+test("ages and due dates read naturally", () => {
+  assert.equal(ageText(0), "0 days");
+  assert.equal(ageText(1), "1 day");
+  assert.equal(ageText(25), "25 days");
+  assert.equal(dueText({ state: "aging", age_days: 25, due_at: "" }, "1 Dec 2026"), "Review due 1 Dec 2026");
+  assert.equal(dueText({ state: "stale", age_days: 45, due_at: "" }, "9 Oct 2026"), "Review overdue since 9 Oct 2026");
+  assert.equal(dueText({ state: "error", age_days: 1, due_at: "" }, "x"), "The last ingest failed");
+});
+
+test("sources are counted per state, skipping those without one", () => {
+  assert.deepEqual(countByState(sources), { fresh: 1, aging: 1, stale: 1, error: 0 });
+});
+
+test("filtering hides states and, once filtering, sources without one", () => {
+  assert.equal(filterByState(sources, new Set()).length, 4);
+  const onlyStale = new Set<HealthState>(["fresh", "aging", "error"]);
+  assert.deepEqual(filterByState(sources, onlyStale).map((s) => s.source_id), ["b"]);
+  assert.deepEqual(filterByState(sources, new Set<HealthState>(["fresh", "aging", "stale", "error"])), []);
+});
+
+test("the interval reads with whose it is", () => {
+  assert.equal(intervalText({ review_interval_days: 14, interval_overridden: true }), "Review every 14 days (this base)");
+  assert.equal(intervalText({ review_interval_days: 30, interval_overridden: false }), "Review every 30 days (default)");
+});
+
+test("the interval field accepts whole days in range only", () => {
+  assert.deepEqual(parseIntervalInput(" 14 "), { days: 14 });
+  assert.deepEqual(parseIntervalInput("3650"), { days: 3650 });
+  for (const bad of ["", "0", "3651", "1.5", "-3", "two weeks"]) {
+    assert.ok("error" in parseIntervalInput(bad), bad);
+  }
+});
+
+test("the Status summary counts bases by worst state, sources and subscriptions", () => {
+  const h = (counts: { fresh: number; aging: number; stale: number; error: number }, worst?: "fresh" | "aging" | "stale" | "error") => ({
+    review_interval_days: 30,
+    interval_overridden: false,
+    counts,
+    worst,
+  });
+  const s = summarizeHealth([
+    { source_health: h({ fresh: 12, aging: 1, stale: 1, error: 0 }, "stale") },
+    { source_health: h({ fresh: 3, aging: 0, stale: 0, error: 0 }, "fresh") },
+    { source_health: h({ fresh: 0, aging: 0, stale: 0, error: 0 }) },
+    { subscription: { state: "synced" } },
+    { subscription: { state: "failed" } },
+    { legacy: true },
+  ]);
+  assert.equal(s.customBases, 3);
+  assert.deepEqual(s.basesByWorst, { fresh: 1, aging: 0, stale: 1, error: 0 });
+  assert.equal(s.basesWithoutSources, 1);
+  assert.deepEqual(s.sources, { fresh: 15, aging: 1, stale: 1, error: 0 });
+  assert.deepEqual(s.subscriptions, { synced: 1, syncing: 0, failed: 1 });
+});

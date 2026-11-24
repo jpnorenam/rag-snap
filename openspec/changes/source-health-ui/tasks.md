@@ -23,17 +23,17 @@
 
 ## 4. UI
 
-- [ ] 4.1 Add `ui/lib/sourceHealth.ts` (state text, "N/M fresh", filtering) with tests, the health types in `ui/lib/api/knowledge.ts`, and `verifySource` / `setReviewInterval` API verbs
-- [ ] 4.2 Add a shared `SourceHealthLabel` (word plus an icon whose shape differs per state, `--vf-*` border tokens) and show the base summary on the Custom sources tab; add the pattern to the `ui-conventions` skill table
-- [ ] 4.3 In the base detail, add the Health column (age, due date as title), the state filter chip strip with counts and an empty-result message, and the per-row "Looks good" action with in-flight and failure handling, hidden for read-only bases
-- [ ] 4.4 Add the review interval line and modal to the base detail (number input, "use the default" option, validation error without sending)
-- [ ] 4.5 Add the knowledge health card to the Status page from the knowledge list, linking to the Knowledge tabs, with the connection message when the daemon is unreachable
-- [ ] 4.6 Update `docs/local-ui.md` for the health summary, column, filter, "Looks good", interval setting and Status card
+- [x] 4.1 Add `ui/lib/sourceHealth.ts` (state text, "N/M fresh", filtering) with tests, the health types in `ui/lib/api/knowledge.ts`, and `verifySource` / `setReviewInterval` API verbs
+- [x] 4.2 Add a shared `SourceHealthLabel` (word plus an icon whose shape differs per state, `--vf-*` border tokens) and show the base summary on the Custom sources tab; add the pattern to the `ui-conventions` skill table
+- [x] 4.3 In the base detail, add the Health column (age, due date as title), the state filter chip strip with counts and an empty-result message, and the per-row "Looks good" action with in-flight and failure handling, hidden for read-only bases
+- [x] 4.4 Add the review interval line and modal to the base detail (number input, "use the default" option, validation error without sending)
+- [x] 4.5 Add the knowledge health card to the Status page from the knowledge list, linking to the Knowledge tabs, with the connection message when the daemon is unreachable
+- [x] 4.6 Update `docs/local-ui.md` for the health summary, column, filter, "Looks good", interval setting and Status card
 
 ## 5. Integration
 
-- [ ] 5.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
-- [ ] 5.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
+- [x] 5.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
+- [x] 5.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
 - [ ] 5.3 Build and install the snap, then end to end: `rag set knowledge.review.days=1` makes older sources stale in the CLI, REST and UI without restarting ragd; "Looks good" in the UI and `knowledge verify` in both modes make a source fresh; set and clear a base interval from the CLI and the UI; a subscribed base shows no health and refuses verify; revert the override from the UI config table (revert to package value) or with `rag set knowledge.review.days=30`
 
 ## Workflow follow-up

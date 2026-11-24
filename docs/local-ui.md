@@ -132,6 +132,42 @@ by the raw JSON (the same record `rag-cli.rag k metadata <kb> <id>` prints):
   until set); and the description, when there is one. Re-ingesting a source keeps its first
   ingest time and its review fields.
 
+### Knowledge bases: source health
+
+Every source in a custom base has a **health** state, shown as a tag whose icon and word both
+carry it (colour is only a third cue):
+
+| State | Icon | When |
+|---|---|---|
+| **Fresh** | tick circle | Up to 75% of the base's review interval old |
+| **Aging** | clock | In the last quarter of the interval: review it soon |
+| **Stale** | warning triangle | Older than the interval |
+| **Error** | cross octagon | Its last ingest failed |
+
+A source's age runs from the later of when its content last changed and when it was last marked
+as still right. With the default 30 days, a source is fresh up to 22 days old, aging from 23 to
+30 and stale from 31. A source still being ingested has no state.
+
+- **On the Custom sources tab**, the **Health** column shows each base's worst state and how many
+  of its sources are fresh ("12/14 fresh").
+- **On a base's page**, the **Health** column shows each source's state and age; hover it for when
+  the source is (or was) due for review. The **Show** chips above the table filter the sources by
+  state, each with its count: a hidden state is struck through, and when nothing is left the page
+  says so.
+- **Looks good** under a source's state records that you checked it and it is still right. Its clock
+  restarts and it shows **Fresh**; only the time is recorded, not who checked
+  (`rag-cli.rag k verify <kb> <id>`). If the content is out of date, re-ingest it instead: changed
+  content also restarts the clock. A failed source has no **Looks good**; re-ingest it.
+- **Review every N days**, under the default label, is the base's interval: **(default)** is the
+  `knowledge.review.days` setting (30 days, changed on the [Status](#status) page or with
+  `sudo rag-cli.rag set knowledge.review.days=<days>`), and **(this base)** is the base's own.
+  **Edit** sets a number of days (1 to 3650) for this base, or returns it to the default
+  (`rag-cli.rag k review-interval <kb> [<days>|--clear]`).
+
+Bases on the [Google Drive](#knowledge-bases-drive-subscriptions) tab have no source health: the
+team that publishes them keeps them fresh, and their sync state is shown instead. Read-only bases
+offer no **Looks good** or **Edit**.
+
 ### Knowledge bases: legacy and read-only bases
 
 Two kinds of base are marked with a badge next to their name in the list and on their page. The
@@ -250,7 +286,7 @@ already in flight keeps the prompts it began with.
 ### Status
 
 The **Status** page (pinned to the bottom of the rail) is the browser equivalent of
-`rag-cli.rag status` and `rag-cli.rag get`/`set`. It has two zones.
+`rag-cli.rag status` and `rag-cli.rag get`/`set`. It has three zones.
 
 **Services** shows one card per service — OpenSearch, the inference server, Tika, and the ragd
 daemon — each with its state (**Running**, **Unreachable**, or **Not configured** — the word is
@@ -266,6 +302,11 @@ always shown, never colour alone), its endpoint, and its own details:
 The daemon probes the services when you ask, not on a timer: the page checks on load and on
 **Refresh**, and shows when it last checked. An unreachable service degrades on its own card,
 with the CLI command to try next — it never takes the page down.
+
+**Knowledge health** counts the custom bases by their worst [source health](#knowledge-bases-source-health)
+state, their sources in each state, and the Google Drive subscriptions by sync state. Each count
+links to the Knowledge tab where it can be dealt with. It is read with the services, on load and
+on **Refresh**.
 
 **Configuration** lists the effective configuration. Each key shows its value and a **layer** chip:
 `package` (shipped with the snap) or `user` (your override). Filter the keys with the search box,

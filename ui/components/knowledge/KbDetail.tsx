@@ -8,6 +8,8 @@ import IngestModal from "@/components/knowledge/IngestModal";
 import BatchIngestModal from "@/components/knowledge/BatchIngestModal";
 import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
+import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
+import SourceHealthLabel from "@/components/common/SourceHealthLabel";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import EmptyState from "@/components/common/EmptyState";
@@ -22,9 +24,20 @@ import {
   forgetSource,
   getKnowledge,
   listSources,
+  verifySource,
+  type HealthState,
   type KnowledgeBaseDetail,
   type SourceMetadata,
 } from "@/lib/api/knowledge";
+import {
+  HEALTH_STATES,
+  ageText,
+  countByState,
+  dueText,
+  filterByState,
+  healthText,
+  intervalText,
+} from "@/lib/sourceHealth";
 import { baseActions, baseState, type BaseActions } from "@/lib/kbState";
 import { knowledgeTabHref } from "@/lib/knowledgeTabs";
 import { useOperations } from "@/lib/useOperations";
@@ -66,6 +79,11 @@ export default function KbDetail({ name, notify }: Props) {
   const [forgetting, setForgetting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showInterval, setShowInterval] = useState(false);
+  // hiddenStates are the health states the filter hides; verifying holds the
+  // sources whose "Looks good" request is in flight.
+  const [hiddenStates, setHiddenStates] = useState<ReadonlySet<HealthState>>(new Set());
+  const [verifying, setVerifying] = useState<ReadonlySet<string>>(new Set());
 
   const exportOps = useRef<Set<string>>(new Set());
 
@@ -170,6 +188,36 @@ export default function KbDetail({ name, notify }: Props) {
     }
   };
 
+  // onVerify marks a source as still right. The row is updated from the
+  // response (the sources index is search-eventually-consistent, so a re-fetch
+  // could still show the old state); on failure the row keeps its state.
+  const onVerify = async (src: SourceMetadata) => {
+    const id = src.source_id;
+    setVerifying((v) => new Set(v).add(id));
+    try {
+      const updated = await verifySource(name, id);
+      setSources((list) => (list ? list.map((s) => (s.source_id === id ? { ...s, ...updated } : s)) : list));
+      notify({ kind: "positive", message: `Marked “${id}” as still right. Its next review is due in ${detail?.source_health ? ageText(detail.source_health.review_interval_days) : "one interval"}.` });
+    } catch (e) {
+      notify({ kind: "negative", message: `Could not mark “${id}” as still right: ${errorMessage(e)}` });
+    } finally {
+      setVerifying((v) => {
+        const next = new Set(v);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const toggleState = (state: HealthState) => {
+    setHiddenStates((h) => {
+      const next = new Set(h);
+      if (next.has(state)) next.delete(state);
+      else next.add(state);
+      return next;
+    });
+  };
+
   const onDelete = async () => {
     setDeleting(true);
     try {
@@ -185,6 +233,10 @@ export default function KbDetail({ name, notify }: Props) {
   const count = detail?.source_count ?? sources?.length ?? 0;
   const state = baseState(detail ?? {});
   const actions = detail ? baseActions(state) : NO_ACTIONS;
+  const health = detail?.source_health;
+  const counts = countByState(sources ?? []);
+  const hasHealth = HEALTH_STATES.some((h) => counts[h] > 0);
+  const shownSources = sources ? filterByState(sources, hiddenStates) : null;
 
   return (
     <>
@@ -222,6 +274,21 @@ export default function KbDetail({ name, notify }: Props) {
               )}
             </div>
           ) : null}
+          {health && (
+            <div className="kb-detail__label">
+              <span className="p-text--small u-no-margin--bottom">{intervalText(health)}</span>
+              {actions.forget && (
+                <button
+                  type="button"
+                  className="p-button--base u-no-margin--bottom kb-detail__label-edit"
+                  aria-label={`Edit the review interval of ${name}`}
+                  onClick={() => setShowInterval(true)}
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+          )}
           {actions.ingest && (
             <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
               <code>rag-cli.rag k ingest {name} &lt;id&gt; --file &lt;path&gt;</code>
@@ -353,21 +420,46 @@ export default function KbDetail({ name, notify }: Props) {
         />
       )}
 
-      {sources && sources.length > 0 && state !== "legacy" && (
+      {sources && sources.length > 0 && state !== "legacy" && hasHealth && (
+        <div className="source-filter" role="group" aria-label="Filter sources by health">
+          <p className="source-filter__title u-no-margin--bottom">Show:</p>
+          <div className="source-filter__chips">
+            {HEALTH_STATES.map((h) => (
+              <button
+                key={h}
+                type="button"
+                aria-pressed={!hiddenStates.has(h)}
+                onClick={() => toggleState(h)}
+                className="p-chip u-no-margin--bottom"
+              >
+                <span className="p-chip__lead">{healthText(h)}</span>
+                <span className="p-chip__value">{counts[h]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {shownSources && sources && sources.length > 0 && shownSources.length === 0 && state !== "legacy" && (
+        <p className="u-text--muted">No sources in the states shown. Choose a state above to show its sources.</p>
+      )}
+
+      {shownSources && shownSources.length > 0 && state !== "legacy" && (
         <div className="kb__table-wrap">
           <table aria-label={`Sources in ${name}`}>
             <thead>
               <tr>
                 <th>Source ID</th>
                 <th>Title / filename</th>
-                <th>Type</th>
-                <th>Label</th>
-                <th>Ingested</th>
-                <th className="u-align--right kb__actions-col">Actions</th>
+                <th className="kb-detail__col--type">Type</th>
+                <th className="kb-detail__col--label">Label</th>
+                <th className="kb-detail__col--ingested">Ingested</th>
+                {hasHealth && <th className="kb-detail__col--health">Health</th>}
+                <th className="u-align--right kb__actions-col kb-detail__col--actions">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {sources.map((src) => (
+              {shownSources.map((src) => (
                 <tr key={src.source_id}>
                   <td>{src.source_id}</td>
                   <td>{src.title || src.file_name || "—"}</td>
@@ -384,6 +476,39 @@ export default function KbDetail({ name, notify }: Props) {
                   <td title={src.ingested_at ? absoluteTime(src.ingested_at) : undefined}>
                     {src.ingested_at ? relativeTime(src.ingested_at) : "—"}
                   </td>
+                  {hasHealth && (
+                    <td title={src.health ? dueText(src.health, absoluteTime(src.health.due_at)) : undefined}>
+                      {src.health ? (
+                        <div className="source-health-cell">
+                          <span className="kb-list__health">
+                            <SourceHealthLabel state={src.health.state} />
+                            {src.health.state !== "error" && (
+                              <span className="p-text--small u-text--muted u-no-margin--bottom">{ageText(src.health.age_days)}</span>
+                            )}
+                          </span>
+                          {actions.forget && src.health.state !== "error" && (
+                            <button
+                              type="button"
+                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
+                              aria-label={`Looks good: mark ${src.source_id} as still right`}
+                              disabled={verifying.has(src.source_id)}
+                              onClick={() => void onVerify(src)}
+                            >
+                              {verifying.has(src.source_id) ? (
+                                <>
+                                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Saving…
+                                </>
+                              ) : (
+                                "Looks good"
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
                   <td className="u-align--right kb__actions-col">
                     <div className="kb-actions-cell">
                       <button
@@ -409,6 +534,19 @@ export default function KbDetail({ name, notify }: Props) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {showInterval && health && (
+        <ReviewIntervalModal
+          name={name}
+          current={health}
+          onSaved={() => {
+            setShowInterval(false);
+            notify({ kind: "positive", message: `Review interval for “${name}” saved.` });
+            void load();
+          }}
+          onClose={() => setShowInterval(false)}
+        />
       )}
 
       {showIngest && (
