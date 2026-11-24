@@ -142,6 +142,7 @@ carry it (colour is only a third cue):
 | **Fresh** | tick circle | Up to 75% of the base's review interval old |
 | **Aging** | clock | In the last quarter of the interval: review it soon |
 | **Stale** | warning triangle | Older than the interval |
+| **Update available** | arrow into a tray | Its last check found the page or repository file changed, or the file gone upstream ([check and refresh](#knowledge-bases-checking-and-refreshing-sources)) |
 | **Error** | cross octagon | Its last ingest failed |
 
 A source's age runs from the later of when its content last changed and when it was last marked
@@ -168,6 +169,31 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
 Bases on the [Google Drive](#knowledge-bases-drive-subscriptions) tab have no source health: the
 team that publishes them keeps them fresh, and their sync state is shown instead. Read-only bases
 offer no **Looks good** or **Edit**.
+
+### Knowledge bases: checking and refreshing sources
+
+Sources ingested from a web page or a repository can be compared with their origin and updated
+from it. Uploaded files cannot: they have no origin to read again.
+
+- **Check for updates** (on a base's page) compares every web page and repository ingest of the
+  base with its origin, without re-embedding anything. A changed source shows **Update available**
+  until it is refreshed; a file deleted upstream says so when you hover its Health cell; an
+  unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
+- **Refresh** updates what changed: changed pages and files are re-ingested, files new to a
+  repository ingest are added, and files gone upstream are removed. Unchanged sources are not
+  re-embedded. A source that cannot be fetched keeps its content; its Health cell then says
+  **Last check failed** (hover it for the error). CLI: `rag-cli.rag k refresh <kb>`.
+- An **Update available** source offers **Refresh** in its Health cell, in place of **Looks good**,
+  to refresh just that source.
+- **Repository ingests**, below the sources, lists each repository the base was ingested from:
+  branch, path and extensions, how many files it holds, and its last check, including how many new
+  files are waiting upstream. **Check** and **Refresh** on a row act on that repository only
+  (`rag-cli.rag k refresh <kb> --group <id>`; the ID is under the repository name).
+
+Checks and refreshes run as background operations, one at a time per base; the buttons are
+disabled while one runs. When it ends, a notification says what happened ("Refreshed docs: 2
+updated, 1 added, 5 unchanged"), and lists each source that failed with its error. Read-only
+(Google Drive) bases and bases holding only uploaded files offer neither action.
 
 ### Knowledge bases: legacy and read-only bases
 

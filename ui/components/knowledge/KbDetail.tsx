@@ -25,6 +25,12 @@ import {
   getKnowledge,
   listSources,
   verifySource,
+  checkKnowledge,
+  refreshKnowledge,
+  listRepoIngests,
+  type RefreshReport,
+  type RefreshScope,
+  type RepoIngest,
   type HealthState,
   type KnowledgeBaseDetail,
   type SourceMetadata,
@@ -37,6 +43,9 @@ import {
   filterByState,
   healthText,
   intervalText,
+  failureText,
+  refreshable,
+  reportText,
 } from "@/lib/sourceHealth";
 import { baseActions, baseState, type BaseActions } from "@/lib/kbState";
 import { knowledgeTabHref } from "@/lib/knowledgeTabs";
@@ -86,6 +95,10 @@ export default function KbDetail({ name, notify }: Props) {
   const [verifying, setVerifying] = useState<ReadonlySet<string>>(new Set());
 
   const exportOps = useRef<Set<string>>(new Set());
+  // Check and refresh operations started here, so their report is shown when
+  // they end.
+  const refreshOps = useRef<Set<string>>(new Set());
+  const [ingests, setIngests] = useState<RepoIngest[] | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -93,6 +106,8 @@ export default function KbDetail({ name, notify }: Props) {
       const [d, s] = await Promise.all([getKnowledge(name), listSources(name)]);
       setDetail(d);
       setSources(s);
+      // Repository ingests are supplementary: the page works without them.
+      listRepoIngests(name).then(setIngests, () => setIngests([]));
     } catch (e) {
       setSources(null);
       setLoadError(errorMessage(e));
@@ -112,9 +127,34 @@ export default function KbDetail({ name, notify }: Props) {
       (op.resources.knowledge ?? []).includes(resourcePath)
   ).length;
 
+  // A check or refresh of this base running (started here or elsewhere)
+  // disables the actions, which the base lock would refuse anyway.
+  const runningRefresh = operations.some(
+    (op) =>
+      statusOf(op) === "running" &&
+      /^(Checking|Refreshing) /.test(op.description) &&
+      (op.resources.knowledge ?? []).includes(resourcePath)
+  );
+
   const onComplete = useCallback(
     (op: OperationView) => {
       const succeeded = statusOf(op) === "succeeded";
+      if (refreshOps.current.has(op.id)) {
+        refreshOps.current.delete(op.id);
+        const report = op.metadata as unknown as RefreshReport | undefined;
+        if (report?.action) {
+          const failures = (report.failures ?? []).map(failureText);
+          notify({
+            kind: !succeeded || failures.length > 0 ? "caution" : "positive",
+            message: reportText(report) + (succeeded ? "" : ` It stopped early: ${op.err}`),
+            details: failures,
+          });
+        } else {
+          notify({ kind: "negative", message: op.err || "The check or refresh failed." });
+        }
+        void load();
+        return;
+      }
       if (exportOps.current.has(op.id)) {
         exportOps.current.delete(op.id);
         if (!succeeded) {
@@ -209,6 +249,17 @@ export default function KbDetail({ name, notify }: Props) {
     }
   };
 
+  // startRefresh starts a check or refresh of the base, a source or an ingest.
+  const startRefresh = async (action: "check" | "refresh", scope: RefreshScope = {}) => {
+    try {
+      const op = action === "check" ? await checkKnowledge(name, scope) : await refreshKnowledge(name, scope);
+      refreshOps.current.add(op.id);
+      track(op);
+    } catch (e) {
+      notify({ kind: "negative", message: errorMessage(e) });
+    }
+  };
+
   const toggleState = (state: HealthState) => {
     setHiddenStates((h) => {
       const next = new Set(h);
@@ -237,6 +288,7 @@ export default function KbDetail({ name, notify }: Props) {
   const counts = countByState(sources ?? []);
   const hasHealth = HEALTH_STATES.some((h) => counts[h] > 0);
   const shownSources = sources ? filterByState(sources, hiddenStates) : null;
+  const canRefresh = actions.forget && ((sources ?? []).some(refreshable) || (ingests ?? []).length > 0);
 
   return (
     <>
@@ -307,6 +359,32 @@ export default function KbDetail({ name, notify }: Props) {
               </button>
               <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
                 Batch ingest
+              </button>
+            </>
+          )}
+          {canRefresh && (
+            <>
+              <button
+                type="button"
+                className="p-button u-no-margin--bottom"
+                disabled={runningRefresh}
+                onClick={() => void startRefresh("check")}
+              >
+                {runningRefresh ? (
+                  <>
+                    <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
+                  </>
+                ) : (
+                  "Check for updates"
+                )}
+              </button>
+              <button
+                type="button"
+                className="p-button u-no-margin--bottom"
+                disabled={runningRefresh}
+                onClick={() => void startRefresh("refresh")}
+              >
+                Refresh
               </button>
             </>
           )}
@@ -477,7 +555,15 @@ export default function KbDetail({ name, notify }: Props) {
                     {src.ingested_at ? relativeTime(src.ingested_at) : "—"}
                   </td>
                   {hasHealth && (
-                    <td title={src.health ? dueText(src.health, absoluteTime(src.health.due_at)) : undefined}>
+                    <td
+                      title={
+                        src.check?.result === "removed_upstream"
+                          ? "Removed upstream: refreshing removes it from this base"
+                          : src.health
+                            ? dueText(src.health, absoluteTime(src.health.due_at))
+                            : undefined
+                      }
+                    >
                       {src.health ? (
                         <div className="source-health-cell">
                           <span className="kb-list__health">
@@ -486,7 +572,23 @@ export default function KbDetail({ name, notify }: Props) {
                               <span className="p-text--small u-text--muted u-no-margin--bottom">{ageText(src.health.age_days)}</span>
                             )}
                           </span>
-                          {actions.forget && src.health.state !== "error" && (
+                          {src.check?.error && (
+                            <span className="p-text--small u-text--muted u-no-margin--bottom" title={src.check.error}>
+                              Last check failed
+                            </span>
+                          )}
+                          {actions.forget && src.health.state === "update_available" && (
+                            <button
+                              type="button"
+                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
+                              aria-label={`Refresh ${src.source_id} from its origin`}
+                              disabled={runningRefresh}
+                              onClick={() => void startRefresh("refresh", { source: src.source_id })}
+                            >
+                              Refresh
+                            </button>
+                          )}
+                          {actions.forget && src.health.state !== "error" && src.health.state !== "update_available" && (
                             <button
                               type="button"
                               className="p-button--base u-no-margin--bottom source-health-cell__verify"
@@ -534,6 +636,87 @@ export default function KbDetail({ name, notify }: Props) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {ingests && ingests.length > 0 && state !== "legacy" && (
+        <section className="kb-ingests" aria-labelledby="kb-ingests-title">
+          <h3 id="kb-ingests-title" className="p-heading--5">
+            Repository ingests
+          </h3>
+          <div className="kb__table-wrap">
+            <table aria-label={`Repository ingests of ${name}`}>
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th className="kb-ingests__col--branch">Branch</th>
+                  <th>Path and extensions</th>
+                  <th className="u-align--right kb-ingests__col--files">Files</th>
+                  <th>Last check</th>
+                  {canRefresh && <th className="u-align--right kb__actions-col">Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {ingests.map((g) => (
+                  <tr key={g.group_id}>
+                    <td>
+                      {g.origin.location}
+                      <span className="p-text--small u-text--muted u-no-margin--bottom kb-ingests__id">ID {g.group_id}</span>
+                    </td>
+                    <td>{g.branch}</td>
+                    <td>
+                      {g.path_filter || "whole repository"}
+                      {g.extensions && g.extensions.length > 0 && (
+                        <span className="p-text--small u-text--muted u-no-margin--bottom"> · {g.extensions.join(", ")}</span>
+                      )}
+                    </td>
+                    <td className="u-align--right">{g.files}</td>
+                    <td title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
+                      {!g.check ? (
+                        <span className="u-text--muted">Never checked</span>
+                      ) : g.check.error ? (
+                        <span>Check failed: {g.check.error}</span>
+                      ) : (
+                        <>
+                          {relativeTime(g.check.checked_at)}
+                          {g.check.added_upstream > 0 && (
+                            <strong className="kb-ingests__new">
+                              {" "}
+                              · {g.check.added_upstream} new file{g.check.added_upstream === 1 ? "" : "s"} upstream
+                            </strong>
+                          )}
+                        </>
+                      )}
+                    </td>
+                    {canRefresh && (
+                      <td className="u-align--right kb__actions-col">
+                        <div className="kb-actions-cell">
+                          <button
+                            type="button"
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            aria-label={`Check ${g.origin.location} for updates`}
+                            disabled={runningRefresh}
+                            onClick={() => void startRefresh("check", { group: g.group_id })}
+                          >
+                            Check
+                          </button>
+                          <button
+                            type="button"
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            aria-label={`Refresh ${g.origin.location}`}
+                            disabled={runningRefresh}
+                            onClick={() => void startRefresh("refresh", { group: g.group_id })}
+                          >
+                            Refresh
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {showInterval && health && (

@@ -4,8 +4,8 @@ import type { HealthState } from "@/lib/api/knowledge";
 import { healthText } from "@/lib/sourceHealth";
 
 // HealthIcon draws a health state's icon. The shape differs per state (a tick
-// circle, a clock, a warning triangle, a cross octagon), so the state never
-// rests on colour alone.
+// circle, a clock, a warning triangle, an arrow into a tray, a cross octagon),
+// so the state never rests on colour alone.
 function HealthIcon({ state }: { state: HealthState }) {
   return (
     <svg
@@ -38,6 +38,13 @@ function HealthIcon({ state }: { state: HealthState }) {
           <path d="M12 10v4.5M12 17.5v.01" />
         </>
       )}
+      {state === "update_available" && (
+        <>
+          <path d="M12 3v11" />
+          <path d="M7.5 9.5L12 14l4.5-4.5" />
+          <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+        </>
+      )}
       {state === "error" && (
         <>
           <path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" />
@@ -52,7 +59,7 @@ function HealthIcon({ state }: { state: HealthState }) {
 // semantic border colour as a third cue.
 export default function SourceHealthLabel({ state }: { state: HealthState }) {
   return (
-    <span className={`source-health source-health--${state}`}>
+    <span className={`source-health source-health--${state.replace("_", "-")}`}>
       <HealthIcon state={state} />
       {healthText(state)}
     </span>

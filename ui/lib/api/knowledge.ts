@@ -12,8 +12,9 @@ import type { OperationView } from "./operations";
 import type { SubscriptionSummary } from "./subscriptions";
 
 // HealthState is a source's health: fresh, aging (the last quarter of its
-// review interval), stale (past it) or error (its ingest failed).
-export type HealthState = "fresh" | "aging" | "stale" | "error";
+// review interval), stale (past it), update_available (its last check found
+// the origin changed or the file gone upstream) or error (its ingest failed).
+export type HealthState = "fresh" | "aging" | "stale" | "update_available" | "error";
 
 // SourceHealth is a source's health state, age in whole days and the time it
 // passes its review interval (UTC "YYYY-MM-DD HH:MM:SS").
@@ -23,11 +24,23 @@ export interface SourceHealth {
   due_at: string;
 }
 
+// CheckResult is what a check found for a source.
+export type CheckResult = "up_to_date" | "update_available" | "removed_upstream";
+
+// SourceCheck is a source's last check against its origin; error is set when
+// the last attempt failed (result is then the previous one).
+export interface SourceCheck {
+  result?: CheckResult;
+  checked_at: string;
+  error?: string;
+}
+
 // HealthCounts is the number of a base's sources in each state.
 export interface HealthCounts {
   fresh: number;
   aging: number;
   stale: number;
+  update_available: number;
   error: number;
 }
 
@@ -113,6 +126,9 @@ export interface SourceMetadata {
   description_source?: string;
   // health: absent while the source is being ingested and in a subscribed base.
   health?: SourceHealth;
+  // check: the last check against the origin, for URL and repository
+  // sources; absent until the first.
+  check?: SourceCheck;
   [key: string]: unknown;
 }
 
@@ -338,4 +354,61 @@ export async function importKnowledge(
   if (force) form.append("force", "true");
   const { metadata } = await postAsyncForm<OperationView>("/1.0/knowledge/import", form);
   return metadata;
+}
+
+// RefreshScope limits a check or refresh to one source or one repository
+// ingest; empty covers every refreshable source of the base.
+export interface RefreshScope {
+  source?: string;
+  group?: string;
+}
+
+// RefreshReport is a finished check or refresh operation's metadata.
+export interface RefreshReport {
+  action: "check" | "refresh";
+  base: string;
+  up_to_date?: number;
+  update_available?: number;
+  removed_upstream?: number;
+  added_upstream?: number;
+  updated?: number;
+  added?: number;
+  removed?: number;
+  unchanged?: number;
+  skipped: number;
+  failed: number;
+  failures?: { source?: string; group?: string; error: string }[];
+}
+
+// checkKnowledge starts a check of a base (or one source or repository
+// ingest) against the origin, as an operation.
+export async function checkKnowledge(name: string, scope: RefreshScope = {}): Promise<OperationView> {
+  const { metadata } = await postAsync<OperationView>(`/1.0/knowledge/${encodeURIComponent(name)}/check`, scope);
+  return metadata;
+}
+
+// refreshKnowledge starts a refresh of a base (or one source or repository
+// ingest) from the origin, as an operation.
+export async function refreshKnowledge(name: string, scope: RefreshScope = {}): Promise<OperationView> {
+  const { metadata } = await postAsync<OperationView>(`/1.0/knowledge/${encodeURIComponent(name)}/refresh`, scope);
+  return metadata;
+}
+
+// RepoIngest is a repository ingest of a base, from GET .../groups.
+export interface RepoIngest {
+  group_id: string;
+  origin: { kind: string; location: string };
+  source?: string;
+  branch: string;
+  path_filter: string;
+  extensions: string[] | null;
+  files: number;
+  ingested_at: string;
+  last_checked_at: string;
+  check?: { checked_at: string; added_upstream: number; error?: string };
+}
+
+// listRepoIngests lists a base's repository ingests ([] when none).
+export async function listRepoIngests(name: string): Promise<RepoIngest[]> {
+  return (await getSync<RepoIngest[] | null>(`/1.0/knowledge/${encodeURIComponent(name)}/groups`)) ?? [];
 }

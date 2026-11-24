@@ -24,6 +24,8 @@ export interface Notice {
   message: string;
   // Optional copyable snippet (used to surface engine-init model IDs).
   snippet?: string;
+  // Optional list under the message, e.g. each failed source of a refresh.
+  details?: string[];
 }
 
 // NoticeBanner renders a Notice with the sanctioned notification markup.
@@ -35,6 +37,13 @@ export function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () 
     >
       <div className="p-notification__content">
         <p className="p-notification__message">{notice.message}</p>
+        {notice.details && notice.details.length > 0 && (
+          <ul className="p-notification__message notice__details">
+            {notice.details.map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ul>
+        )}
         {notice.snippet && (
           <div className="p-code-snippet u-no-margin--bottom">
             <pre className="p-code-snippet__block">

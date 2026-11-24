@@ -151,6 +151,9 @@ legacy bases are refused through the existing `CheckWritable` and `RefuseLegacy`
 - **Repository ingests:** a table under the sources (repository, branch, path filter, extensions,
   files, last check, "N new files upstream") with per-row "Check for updates" and "Refresh". Its
   data comes from the new groups endpoint.
+- **Failed checks:** a source whose last check failed keeps its state and shows a muted "Last
+  check failed" under it, with the error on hover, so a stale-looking "Fresh" is not mistaken for
+  a confirmed one.
 - **Summary:** the operation's report becomes a positive notification ("Refreshed docs: 2 updated,
   1 added, 4 unchanged") or, with failures, a caution notification listing each failure. Follows
   the existing `useCompletedOps` pattern in `KbDetail`.

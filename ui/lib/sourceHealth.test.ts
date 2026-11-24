@@ -11,6 +11,9 @@ import {
   intervalText,
   parseIntervalInput,
   summarizeHealth,
+  refreshable,
+  reportText,
+  failureText,
 } from "./sourceHealth";
 import type { HealthState } from "./api/knowledge";
 
@@ -27,10 +30,10 @@ test("states read as words", () => {
 });
 
 test("a base's summary is % fresh with a per-state breakdown, or nothing without states", () => {
-  const base = (fresh: number, aging: number, stale: number, error: number) => ({
+  const base = (fresh: number, aging: number, stale: number, error: number, update_available = 0) => ({
     review_interval_days: 30,
     interval_overridden: false,
-    counts: { fresh, aging, stale, error },
+    counts: { fresh, aging, stale, update_available, error },
   });
   assert.equal(freshPercent(base(12, 1, 1, 0)), "85% fresh");
   assert.equal(healthBreakdown(base(12, 1, 1, 0)), "12 fresh, 1 aging, 1 stale");
@@ -41,6 +44,8 @@ test("a base's summary is % fresh with a per-state breakdown, or nothing without
   assert.equal(healthBreakdown(base(0, 0, 0, 2)), "2 error");
   assert.equal(freshPercent(base(0, 0, 0, 0)), null);
   assert.equal(healthBreakdown(base(0, 0, 0, 0)), null);
+  assert.equal(healthBreakdown(base(3, 0, 0, 0, 2)), "3 fresh, 2 update available");
+  assert.equal(freshPercent(base(3, 0, 0, 0, 1)), "75% fresh");
   assert.equal(freshPercent(undefined), null);
 });
 
@@ -54,7 +59,7 @@ test("ages and due dates read naturally", () => {
 });
 
 test("sources are counted per state, skipping those without one", () => {
-  assert.deepEqual(countByState(sources), { fresh: 1, aging: 1, stale: 1, error: 0 });
+  assert.deepEqual(countByState(sources), { fresh: 1, aging: 1, stale: 1, update_available: 0, error: 0 });
 });
 
 test("filtering hides states and, once filtering, sources without one", () => {
@@ -81,7 +86,7 @@ test("the Status summary counts bases by worst state, sources and subscriptions"
   const h = (counts: { fresh: number; aging: number; stale: number; error: number }, worst?: "fresh" | "aging" | "stale" | "error") => ({
     review_interval_days: 30,
     interval_overridden: false,
-    counts,
+    counts: { ...counts, update_available: 0 },
     worst,
   });
   const s = summarizeHealth([
@@ -93,8 +98,35 @@ test("the Status summary counts bases by worst state, sources and subscriptions"
     { legacy: true },
   ]);
   assert.equal(s.customBases, 3);
-  assert.deepEqual(s.basesByWorst, { fresh: 1, aging: 0, stale: 1, error: 0 });
+  assert.deepEqual(s.basesByWorst, { fresh: 1, aging: 0, stale: 1, update_available: 0, error: 0 });
   assert.equal(s.basesWithoutSources, 1);
-  assert.deepEqual(s.sources, { fresh: 15, aging: 1, stale: 1, error: 0 });
+  assert.deepEqual(s.sources, { fresh: 15, aging: 1, stale: 1, update_available: 0, error: 0 });
   assert.deepEqual(s.subscriptions, { synced: 1, syncing: 0, failed: 1 });
+});
+
+test("update available reads in words and explains itself", () => {
+  assert.equal(healthText("update_available"), "Update available");
+  assert.equal(dueText({ state: "update_available", age_days: 2, due_at: "" }, "x"), "The origin changed since this was ingested: refresh it");
+});
+
+test("only URL and repository sources are refreshable", () => {
+  assert.equal(refreshable({ origin: { kind: "url" } }), true);
+  assert.equal(refreshable({ origin: { kind: "github" } }), true);
+  assert.equal(refreshable({ origin: { kind: "gitea" } }), true);
+  assert.equal(refreshable({ origin: { kind: "upload" } }), false);
+  assert.equal(refreshable({}), false);
+});
+
+test("reports read as one sentence, with failures named", () => {
+  assert.equal(
+    reportText({ action: "check", base: "docs", up_to_date: 7, update_available: 2, added_upstream: 1, skipped: 1, failed: 0 }),
+    "Checked docs: 7 up to date, 2 update available, 1 new file upstream, 1 skipped (uploaded files)."
+  );
+  assert.equal(
+    reportText({ action: "refresh", base: "docs", updated: 2, added: 1, removed: 1, unchanged: 7, skipped: 0, failed: 1 }),
+    "Refreshed docs: 2 updated, 1 added, 1 removed, 7 unchanged, 1 failed."
+  );
+  assert.equal(reportText({ action: "refresh", base: "docs", skipped: 0, failed: 0 }), "Refreshed docs: nothing to do.");
+  assert.equal(failureText({ source: "pricing", error: "HTTP 503" }), "pricing: HTTP 503");
+  assert.equal(failureText({ group: "5d41", error: "404" }), "repository ingest 5d41: 404");
 });

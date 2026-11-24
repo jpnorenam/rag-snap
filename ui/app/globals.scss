@@ -1514,7 +1514,8 @@ $sidebar-accent: #e95420; // Ubuntu orange
   border-color: var(--vf-color-border-positive);
 }
 
-.source-health--aging {
+.source-health--aging,
+.source-health--update-available {
   border-color: var(--vf-color-border-caution);
 }
 
@@ -1620,11 +1621,45 @@ $sidebar-accent: #e95420; // Ubuntu orange
 }
 
 .kb-detail__col--health {
-  width: 10rem;
+  width: 12rem;
 }
 
 .kb-detail__col--actions {
   width: 12.5rem;
+}
+
+// Repository ingests of a base, under its sources: each with its last check
+// and per-row check and refresh.
+.kb-ingests {
+  margin-top: 2rem;
+
+  // Wide enough for its columns; narrower screens scroll it in its wrapper.
+  table {
+    min-width: 46rem;
+  }
+}
+
+.kb-ingests__id {
+  display: block;
+  font-family: unquote(vanilla-framework.$font-monospace);
+}
+
+.kb-ingests__col--branch {
+  width: 7rem;
+}
+
+.kb-ingests__col--files {
+  width: 4.5rem;
+}
+
+.kb-ingests__new {
+  font-weight: 600;
+}
+
+// The failed sources listed under a check or refresh notice.
+.notice__details {
+  margin-top: 0.25rem;
+  padding-left: 1.25rem;
 }
 
 // A source's health cell: its state and age, with "Looks good" beneath when

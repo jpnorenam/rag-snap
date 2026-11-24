@@ -32,16 +32,16 @@
 
 ## 6. UI
 
-- [ ] 6.1 Add the API types and verbs (`checkKnowledge`, `refreshKnowledge`, `listGroups`), the `update_available` state to `ui/lib/sourceHealth.ts` (text, order, summary) and a report-to-text helper; unit tests
-- [ ] 6.2 Add the "Update available" state to `SourceHealthLabel` with its own icon shape and caution border, to the filter strip and the Status card; update the `ui-conventions` skill row
-- [ ] 6.3 Add "Check for updates" and "Refresh" to the base header (writable bases with refreshable sources only), and "Refresh" in place of "Looks good" for an update-available source, tracked as operations with in-flight states, reloading health when they end
-- [ ] 6.4 Add the repository ingests table to the base detail with per-row check and refresh, and the positive or caution summary notification when a check or refresh ends
-- [ ] 6.5 Update `docs/local-ui.md` for checking, refreshing, update available and repository ingests
+- [x] 6.1 Add the API types and verbs (`checkKnowledge`, `refreshKnowledge`, `listGroups`), the `update_available` state to `ui/lib/sourceHealth.ts` (text, order, summary) and a report-to-text helper; unit tests
+- [x] 6.2 Add the "Update available" state to `SourceHealthLabel` with its own icon shape and caution border, to the filter strip and the Status card; update the `ui-conventions` skill row
+- [x] 6.3 Add "Check for updates" and "Refresh" to the base header (writable bases with refreshable sources only), and "Refresh" in place of "Looks good" for an update-available source, tracked as operations with in-flight states, reloading health when they end
+- [x] 6.4 Add the repository ingests table to the base detail with per-row check and refresh, and the positive or caution summary notification when a check or refresh ends
+- [x] 6.5 Update `docs/local-ui.md` for checking, refreshing, update available and repository ingests
 
 ## 7. Integration
 
-- [ ] 7.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
-- [ ] 7.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
+- [x] 7.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
+- [x] 7.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
 - [ ] 7.3 Build and install the snap, then end to end with a real GitHub repository ingest and a URL source: check (nothing changed, sources verified), change upstream (or point at a moving branch) and check again (update available, new and removed files), refresh from the CLI in both modes and from the UI, confirm unchanged sources were not re-embedded (chunk ids unchanged) and a failing URL keeps its content
 
 ## Workflow follow-up

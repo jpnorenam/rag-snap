@@ -4,15 +4,16 @@
 // so it can be tested without rendering. The rule itself lives in the daemon;
 // these helpers only present what it reports.
 
-import type { BaseHealth, HealthCounts, HealthState, SourceHealth } from "@/lib/api/knowledge";
+import type { BaseHealth, HealthCounts, HealthState, RefreshReport, SourceHealth } from "@/lib/api/knowledge";
 
 // HEALTH_STATES lists the states from best to worst.
-export const HEALTH_STATES: readonly HealthState[] = ["fresh", "aging", "stale", "error"];
+export const HEALTH_STATES: readonly HealthState[] = ["fresh", "aging", "stale", "update_available", "error"];
 
 const STATE_TEXT: Record<HealthState, string> = {
   fresh: "Fresh",
   aging: "Aging",
   stale: "Stale",
+  update_available: "Update available",
   error: "Error",
 };
 
@@ -23,7 +24,7 @@ export function healthText(state: HealthState): string {
 
 // healthTotal is the number of sources that have a state.
 export function healthTotal(c: HealthCounts): number {
-  return c.fresh + c.aging + c.stale + c.error;
+  return HEALTH_STATES.reduce((n, s) => n + (c[s] ?? 0), 0);
 }
 
 // freshPercent is the share of a base's sources that are fresh, "85% fresh",
@@ -39,7 +40,7 @@ export function freshPercent(h?: BaseHealth | null): string | null {
 // summary: "12 fresh, 1 aging, 1 stale". States with no sources are left out.
 export function healthBreakdown(h?: BaseHealth | null): string | null {
   if (!h) return null;
-  const parts = HEALTH_STATES.filter((s) => h.counts[s] > 0).map((s) => `${h.counts[s]} ${s}`);
+  const parts = HEALTH_STATES.filter((s) => (h.counts[s] ?? 0) > 0).map((s) => `${h.counts[s]} ${healthText(s).toLowerCase()}`);
   return parts.length ? parts.join(", ") : null;
 }
 
@@ -52,12 +53,13 @@ export function ageText(days: number): string {
 // formatted by the caller (e.g. absoluteTime).
 export function dueText(h: SourceHealth, formattedDue: string): string {
   if (h.state === "error") return "The last ingest failed";
+  if (h.state === "update_available") return "The origin changed since this was ingested: refresh it";
   return h.state === "stale" ? `Review overdue since ${formattedDue}` : `Review due ${formattedDue}`;
 }
 
 // countByState counts sources per state; sources without one are skipped.
 export function countByState(sources: { health?: SourceHealth }[]): HealthCounts {
-  const c: HealthCounts = { fresh: 0, aging: 0, stale: 0, error: 0 };
+  const c: HealthCounts = { fresh: 0, aging: 0, stale: 0, update_available: 0, error: 0 };
   for (const s of sources) {
     if (s.health) c[s.health.state]++;
   }
@@ -108,7 +110,7 @@ export interface KnowledgeHealthSummary {
 export function summarizeHealth(
   bases: { source_health?: BaseHealth; subscription?: { state: "synced" | "syncing" | "failed" }; legacy?: boolean }[]
 ): KnowledgeHealthSummary {
-  const zero = (): HealthCounts => ({ fresh: 0, aging: 0, stale: 0, error: 0 });
+  const zero = (): HealthCounts => ({ fresh: 0, aging: 0, stale: 0, update_available: 0, error: 0 });
   const out: KnowledgeHealthSummary = {
     customBases: 0,
     basesByWorst: zero(),
@@ -126,7 +128,44 @@ export function summarizeHealth(
     const h = b.source_health;
     if (h.worst) out.basesByWorst[h.worst]++;
     else out.basesWithoutSources++;
-    for (const s of HEALTH_STATES) out.sources[s] += h.counts[s];
+    for (const s of HEALTH_STATES) out.sources[s] += h.counts[s] ?? 0;
   }
   return out;
+}
+
+// refreshable reports whether a source can be checked and refreshed: it came
+// from a web page or a repository, not an upload.
+export function refreshable(src: { origin?: { kind: string } }): boolean {
+  const kind = src.origin?.kind;
+  return kind === "url" || kind === "github" || kind === "gitea";
+}
+
+// reportText summarises a finished check or refresh:
+// "Checked docs: 7 up to date, 2 update available, 1 new file upstream."
+export function reportText(r: RefreshReport): string {
+  const parts: string[] = [];
+  const add = (n: number | undefined, what: string) => {
+    if (n) parts.push(`${n} ${what}`);
+  };
+  if (r.action === "refresh") {
+    add(r.updated, "updated");
+    add(r.added, "added");
+    add(r.removed, "removed");
+    add(r.unchanged, "unchanged");
+  } else {
+    add(r.up_to_date, "up to date");
+    add(r.update_available, "update available");
+    add(r.removed_upstream, "removed upstream");
+    if (r.added_upstream) parts.push(`${r.added_upstream} new file${r.added_upstream === 1 ? "" : "s"} upstream`);
+  }
+  add(r.skipped, "skipped (uploaded files)");
+  add(r.failed, "failed");
+  const verb = r.action === "refresh" ? "Refreshed" : "Checked";
+  return `${verb} ${r.base}: ${parts.length ? parts.join(", ") : "nothing to do"}.`;
+}
+
+// failureText names one failure of a report: the source, or the repository
+// ingest, and the error.
+export function failureText(f: { source?: string; group?: string; error: string }): string {
+  return `${f.source ?? `repository ingest ${f.group}`}: ${f.error}`;
 }
