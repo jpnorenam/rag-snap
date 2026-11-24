@@ -20,9 +20,9 @@
 
 ## 4. REST API
 
-- [ ] 4.1 Add `POST /1.0/knowledge/{name}/check` and `/refresh` as operations (404, 400, 409 as specified; report in the operation metadata; progress in `sources_done`/`sources_total`) and `GET /1.0/knowledge/{name}/groups`; handler tests for each status
-- [ ] 4.2 Add `check` to source views and `update_available` to health counts; handler tests for a checked source and the counts
-- [ ] 4.3 Add swagger annotations, regenerate `rest-api.yaml` (`make spec`, `make spec-check`), and document the endpoints and fields in `docs/rest-api.md`; verify with `swagger validate`
+- [x] 4.1 Add `POST /1.0/knowledge/{name}/check` and `/refresh` as operations (404, 400, 409 as specified; report in the operation metadata; progress in `sources_done`/`sources_total`) and `GET /1.0/knowledge/{name}/groups`; handler tests for each status
+- [x] 4.2 Add `check` to source views and `update_available` to health counts; handler tests for a checked source and the counts
+- [x] 4.3 Add swagger annotations, regenerate `rest-api.yaml` (`make spec`, `make spec-check`), and document the endpoints and fields in `docs/rest-api.md`; verify with `swagger validate`
 
 ## 5. CLI
 

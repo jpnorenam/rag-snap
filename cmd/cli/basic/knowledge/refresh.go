@@ -16,6 +16,8 @@ var (
 	ErrNotRefreshable = errors.New("uploaded files cannot be refreshed: re-ingest the file, or mark it as still right with 'knowledge verify'")
 	// ErrGroupNotFound: no repository ingest with that ID in the base.
 	ErrGroupNotFound = errors.New("repository ingest not found")
+	// ErrScopeAmbiguous: a scope named both a source and an ingest.
+	ErrScopeAmbiguous = errors.New("give a source or a repository ingest, not both")
 )
 
 // crawlPage fetches and extracts a page as URL ingest does; replaceable in
@@ -99,36 +101,44 @@ func (r *Refresher) now() time.Time {
 // Check compares the scope's sources with their origin and records the
 // results, changing no content.
 func (r *Refresher) Check(ctx context.Context, base string, scope RefreshScope) (*RefreshReport, error) {
-	r.refresh = false
-	return r.run(ctx, base, scope, LockCheck)
+	p, err := r.Begin(ctx, base, scope, LockCheck)
+	if err != nil {
+		return nil, err
+	}
+	return p.Run(ctx)
 }
 
 // Refresh re-ingests what changed in the scope, adds files new to a
 // repository selection and forgets files gone from it.
 func (r *Refresher) Refresh(ctx context.Context, base string, scope RefreshScope) (*RefreshReport, error) {
-	r.refresh = true
-	return r.run(ctx, base, scope, LockRefresh)
+	p, err := r.Begin(ctx, base, scope, LockRefresh)
+	if err != nil {
+		return nil, err
+	}
+	return p.Run(ctx)
 }
 
-// plan is what a run covers: URL sources, and repository groups each with
-// its existing sources (all of them, or one for a single-source scope).
-type plan struct {
-	urls    []SourceMetadata
-	groups  []groupPlan
-	skipped int
+// PendingRefresh is a check or refresh that passed its checks and holds the
+// base lock: Run it, or Release it if it will not run.
+type PendingRefresh struct {
+	r      *Refresher
+	base   string
+	index  string
+	action string
+	plan   *plan
+	lock   *baseLock
 }
 
-type groupPlan struct {
-	group   RepoGroup
-	sources []SourceMetadata
-	// only is set for a single-source scope: just that file is compared, and
-	// the group's own check fields are left alone.
-	only string
-}
-
-func (r *Refresher) run(ctx context.Context, base string, scope RefreshScope, action string) (*RefreshReport, error) {
+// Begin checks that the scope can be checked or refreshed (action LockCheck
+// or LockRefresh), resolves it and takes the base lock, so every refusal
+// (unknown base, source or ingest; uploaded source; read-only or legacy
+// base; a run already going) is returned before any work starts.
+func (r *Refresher) Begin(ctx context.Context, base string, scope RefreshScope, action string) (*PendingRefresh, error) {
+	if action != LockCheck && action != LockRefresh {
+		return nil, fmt.Errorf("unknown action %q", action)
+	}
 	if scope.SourceID != "" && scope.GroupID != "" {
-		return nil, errors.New("give a source or a repository ingest, not both")
+		return nil, ErrScopeAmbiguous
 	}
 	index := FullIndexName(base)
 	c := r.Client
@@ -146,12 +156,10 @@ func (r *Refresher) run(ctx context.Context, base string, scope RefreshScope, ac
 	if err := c.EnsureCheckMapping(ctx); err != nil {
 		return nil, err
 	}
-
 	p, err := r.plan(ctx, index, scope)
 	if err != nil {
 		return nil, err
 	}
-
 	owner := r.Owner
 	if owner == "" {
 		owner = processOwner()
@@ -160,32 +168,67 @@ func (r *Refresher) run(ctx context.Context, base string, scope RefreshScope, ac
 	if err != nil {
 		return nil, err
 	}
-	r.lock, r.lastRenew = lock, r.now()
-	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), lock) }()
+	return &PendingRefresh{r: r, base: base, index: index, action: action, plan: p, lock: lock}, nil
+}
 
-	report := &RefreshReport{Action: action, Base: base, Skipped: p.skipped}
-	r.done, r.total = 0, len(p.urls)
-	for _, g := range p.groups {
+// Base is the knowledge base the run covers.
+func (p *PendingRefresh) Base() string { return p.base }
+
+// Action is LockCheck or LockRefresh.
+func (p *PendingRefresh) Action() string { return p.action }
+
+// Release gives up the lock of a run that will not start.
+func (p *PendingRefresh) Release() {
+	_ = p.r.Client.releaseLock(context.Background(), p.lock)
+}
+
+// Run checks or refreshes, then releases the lock. On cancellation or a lost
+// lock it stops and returns what it did so far with the error.
+func (p *PendingRefresh) Run(ctx context.Context) (*RefreshReport, error) {
+	r, c := p.r, p.r.Client
+	defer func() { _ = c.releaseLock(context.WithoutCancel(ctx), p.lock) }()
+	r.refresh = p.action == LockRefresh
+	r.lock, r.lastRenew = p.lock, r.now()
+
+	report := &RefreshReport{Action: p.action, Base: p.base, Skipped: p.plan.skipped}
+	r.done, r.total = 0, len(p.plan.urls)
+	for _, g := range p.plan.groups {
 		r.total += len(g.sources)
 	}
 	r.progress(0)
 
-	for _, src := range p.urls {
+	for _, src := range p.plan.urls {
 		if err := r.between(ctx); err != nil {
 			return report, err
 		}
-		r.urlSource(ctx, index, src, report)
+		r.urlSource(ctx, p.index, src, report)
 		r.progress(1)
 	}
-	for _, g := range p.groups {
+	for _, g := range p.plan.groups {
 		if err := r.between(ctx); err != nil {
 			return report, err
 		}
-		if err := r.repoGroup(ctx, index, g, report); err != nil {
+		if err := r.repoGroup(ctx, p.index, g, report); err != nil {
 			return report, err
 		}
 	}
 	return report, nil
+}
+
+// plan is what a run covers: URL sources, and repository groups each with
+// its existing sources (all of them, or one for a single-source scope).
+type plan struct {
+	urls    []SourceMetadata
+	groups  []groupPlan
+	skipped int
+}
+
+type groupPlan struct {
+	group   RepoGroup
+	sources []SourceMetadata
+	// only is set for a single-source scope: just that file is compared, and
+	// the group's own check fields are left alone.
+	only string
 }
 
 // plan resolves the scope into the sources to compare.

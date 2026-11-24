@@ -51,7 +51,7 @@ type errorResponseWrapper struct {
 	Body errorResponse
 }
 
-// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify
+// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify knowledgeCheck knowledgeRefresh knowledgeGroups
 type knowledgeNameParam struct {
 	// The knowledge base name.
 	//
@@ -183,6 +183,14 @@ type knowledgeImportBody struct {
 type knowledgeExportBody struct {
 	// in: body
 	Body exportRequest
+}
+
+// swagger:parameters knowledgeCheck knowledgeRefresh
+type knowledgeRefreshBody struct {
+	// Optional: a source ID or a repository ingest ID (group_id); neither
+	// covers the whole base.
+	// in: body
+	Body refreshRequest
 }
 
 // swagger:parameters gdriveResolve

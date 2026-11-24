@@ -85,11 +85,13 @@ func (p patchKnowledgeRequest) reviewInterval() (days *int, set bool, err error)
 //
 // A custom base also carries "source_health": "review_interval_days" (its own
 // interval, or knowledge.review.days), "interval_overridden", "counts" of its
-// sources per state ("fresh", "aging", "stale", "error") and "worst", the
-// worst state present (absent when no source has a state). A source is aging
-// past 75% of the interval and stale past all of it, measured from the later
-// of its last change and its last verification; a failed ingest is "error"
-// and a source still being ingested is not counted. Subscribed and legacy
+// sources per state ("fresh", "aging", "stale", "update_available", "error")
+// and "worst", the worst state present (absent when no source has a state). A
+// source is aging past 75% of the interval and stale past all of it, measured
+// from the later of its last change and its last verification; a source whose
+// last check found its origin changed or gone is "update_available" until
+// refreshed; a failed ingest is "error"; a source still being ingested is not
+// counted. Subscribed and legacy
 // bases have no "source_health". ("health" is OpenSearch's index health.)
 //
 //	Responses:
@@ -524,9 +526,12 @@ func (s *Server) handleSourcesList(w http.ResponseWriter, r *http.Request) {
 // kept across re-ingests: "last_verified_at" and "review_interval_days"
 // (null until set), "verified_by", "description", "description_source".
 // Times are "yyyy-MM-dd HH:mm:ss" in UTC. In a custom base, a source also
-// carries "health": "state" (fresh, aging, stale or error), "age_days" and
-// "due_at", when it passes its review interval; it is absent while the source
-// is being ingested and in a subscribed base. A legacy (pre-v1) base fails
+// carries "health": "state" (fresh, aging, stale, update_available or error),
+// "age_days" and "due_at", when it passes its review interval; it is absent
+// while the source is being ingested and in a subscribed base. A URL or
+// repository source that has been checked against its origin carries
+// "check": "result" (up_to_date, update_available or removed_upstream),
+// "checked_at", and "error" when the last check or refresh failed. A legacy (pre-v1) base fails
 // with 409.
 //
 //	Responses:

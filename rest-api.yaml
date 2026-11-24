@@ -302,6 +302,20 @@ definitions:
                 x-go-name: URL
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
+    refreshRequest:
+        description: |-
+            refreshRequest is the body of POST /1.0/knowledge/{name}/check and
+            refresh: an optional source ID or repository ingest ID; neither means the
+            whole base.
+        properties:
+            group:
+                type: string
+                x-go-name: Group
+            source:
+                type: string
+                x-go-name: Source
+        type: object
+        x-go-package: github.com/jpnorenam/rag-snap/internal/api
     searchRequest:
         properties:
             bases:
@@ -887,11 +901,13 @@ paths:
 
                 A custom base also carries "source_health": "review_interval_days" (its own
                 interval, or knowledge.review.days), "interval_overridden", "counts" of its
-                sources per state ("fresh", "aging", "stale", "error") and "worst", the
-                worst state present (absent when no source has a state). A source is aging
-                past 75% of the interval and stale past all of it, measured from the later
-                of its last change and its last verification; a failed ingest is "error"
-                and a source still being ingested is not counted. Subscribed and legacy
+                sources per state ("fresh", "aging", "stale", "update_available", "error")
+                and "worst", the worst state present (absent when no source has a state). A
+                source is aging past 75% of the interval and stale past all of it, measured
+                from the later of its last change and its last verification; a source whose
+                last check found its origin changed or gone is "update_available" until
+                refreshed; a failed ingest is "error"; a source still being ingested is not
+                counted. Subscribed and legacy
                 bases have no "source_health". ("health" is OpenSearch's index health.)
             operationId: knowledgeList
             responses:
@@ -1238,6 +1254,52 @@ paths:
             summary: Update a knowledge base's settings.
             tags:
                 - knowledge
+    /1.0/knowledge/{name}/check:
+        post:
+            description: |-
+                Compares the base's URL sources (extracted-content checksum) and
+                repository ingests (each file's blob hash) with their origin, without
+                re-embedding anything, and records the result on each source
+                ("check_result": up_to_date, update_available or removed_upstream) and
+                ingest ("added_upstream"). A source found unchanged is verified. Send
+                "source" or "group" to check just one source or repository ingest; send
+                neither for the whole base, where uploaded files are skipped. Runs as an
+                operation whose metadata reports up_to_date, update_available,
+                removed_upstream, added_upstream, skipped, failed and failures, with
+                progress in sources_done / sources_total. An unknown base, source or group
+                is 404; an uploaded source, or both fields, 400; a read-only or legacy
+                base, or a check or refresh of the base already running, 409.
+            operationId: knowledgeCheck
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: |-
+                    Optional: a source ID or a repository ingest ID (group_id); neither
+                    covers the whole base.
+                  in: body
+                  name: Body
+                  schema:
+                    $ref: '#/definitions/refreshRequest'
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Check sources for updates.
+            tags:
+                - knowledge
     /1.0/knowledge/{name}/export:
         post:
             description: |-
@@ -1298,6 +1360,77 @@ paths:
                 "404":
                     $ref: '#/responses/errorResponse'
             summary: Download a completed export archive.
+            tags:
+                - knowledge
+    /1.0/knowledge/{name}/groups:
+        get:
+            description: |-
+                Each repository ingest of the base: its repository ("origin"), branch,
+                path filter and extensions, how many of the base's sources came from it
+                ("files"), and its last check ("check": checked_at, added_upstream, the
+                number of matching files not yet ingested, and error when the check
+                failed). Use "group_id" to check or refresh one ingest.
+            operationId: knowledgeGroups
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: List repository ingests.
+            tags:
+                - knowledge
+    /1.0/knowledge/{name}/refresh:
+        post:
+            description: |-
+                Re-ingests what changed: a changed URL source or repository file is
+                replaced (its new chunks are written before the old ones are removed, so a
+                failure leaves it serving its previous content and records the error),
+                files new to a repository ingest's selection are ingested, and files gone
+                from it are forgotten. Unchanged sources are not re-embedded; they are
+                verified. Scope, statuses and progress as for check; the metadata reports
+                updated, added, removed, unchanged, skipped, failed and failures.
+            operationId: knowledgeRefresh
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: |-
+                    Optional: a source ID or a repository ingest ID (group_id); neither
+                    covers the whole base.
+                  in: body
+                  name: Body
+                  schema:
+                    $ref: '#/definitions/refreshRequest'
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Refresh sources from their origin.
             tags:
                 - knowledge
     /1.0/knowledge/{name}/sources:
@@ -1410,9 +1543,12 @@ paths:
                 kept across re-ingests: "last_verified_at" and "review_interval_days"
                 (null until set), "verified_by", "description", "description_source".
                 Times are "yyyy-MM-dd HH:mm:ss" in UTC. In a custom base, a source also
-                carries "health": "state" (fresh, aging, stale or error), "age_days" and
-                "due_at", when it passes its review interval; it is absent while the source
-                is being ingested and in a subscribed base. A legacy (pre-v1) base fails
+                carries "health": "state" (fresh, aging, stale, update_available or error),
+                "age_days" and "due_at", when it passes its review interval; it is absent
+                while the source is being ingested and in a subscribed base. A URL or
+                repository source that has been checked against its origin carries
+                "check": "result" (up_to_date, update_available or removed_upstream),
+                "checked_at", and "error" when the last check or refresh failed. A legacy (pre-v1) base fails
                 with 409.
             operationId: sourceGet
             parameters:

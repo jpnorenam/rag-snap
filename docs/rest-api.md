@@ -347,6 +347,9 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `PATCH /1.0/knowledge/{name}` | sync / async | Set a base's default label (async when backfilling existing data) or review interval |
 | `GET`/`DELETE /1.0/knowledge/{name}/sources[/{id}]` | sync | List / inspect / forget sources |
 | `POST /1.0/knowledge/{name}/sources/{id}/verify` | sync | Mark a source as still right ("Looks good"), restarting its review clock |
+| `POST /1.0/knowledge/{name}/check` | async | Check URL sources and repository ingests against their origin |
+| `POST /1.0/knowledge/{name}/refresh` | async | Re-ingest what changed at the origin, add new repository files, forget removed ones |
+| `GET /1.0/knowledge/{name}/groups` | sync | List a base's repository ingests with their last check |
 | `POST /1.0/knowledge/{name}/sources` | async | Ingest (file/URL/batch) |
 | `POST /1.0/knowledge/{name}/export` | async | Export a base |
 | `POST /1.0/knowledge/import` | async | Import a base |
@@ -420,6 +423,7 @@ its base's review interval:
 | `fresh` | Up to 75% of the interval old |
 | `aging` | In the last quarter of the interval |
 | `stale` | Older than the interval |
+| `update_available` | Its last [check](#check-and-refresh) found the origin changed, or the file gone upstream; until refreshed, whatever its age |
 | `error` | Its ingest failed |
 
 Age runs from the later of `last_changed_at` and `last_verified_at` (else `ingested_at`), in
@@ -433,7 +437,7 @@ health, unchanged):
 ```json
 { "name": "pricing", "health": "yellow", …,
   "source_health": { "review_interval_days": 14, "interval_overridden": true,
-                     "counts": { "fresh": 12, "aging": 1, "stale": 1, "error": 0 }, "worst": "stale" } }
+                     "counts": { "fresh": 12, "aging": 1, "stale": 1, "update_available": 0, "error": 0 }, "worst": "stale" } }
 ```
 
 `worst` is absent when no source has a state. Each source in the sources list and detail
@@ -464,6 +468,58 @@ no field, or an invalid value, is `400`.
 curl -s --unix-socket "$SOCK" -X PATCH http://ragd/1.0/knowledge/pricing \
   -H 'Content-Type: application/json' -d '{"review_interval_days": 14}'
 ```
+
+### Check and refresh
+
+URL sources and the files of a repository ingest can be compared with their origin and
+updated. Uploaded files cannot: they have no origin to read again.
+
+**Check** — `POST /1.0/knowledge/{name}/check` compares without re-embedding anything: a
+repository ingest is listed again (one listing per ingest) and each file's blob hash compared;
+a web page is fetched and the checksum of its extracted main content compared. Each source
+records the result in `check`; a source found unchanged is also verified (its review clock
+restarts). **Refresh** — `POST /1.0/knowledge/{name}/refresh` re-ingests what changed: a changed
+source's new chunks are written before its old ones are removed, so a failure leaves it serving
+its previous content and records the error; files new to a repository ingest's selection are
+ingested and files gone from it are forgotten (never on a truncated listing). Unchanged sources
+are not re-embedded.
+
+Both take an optional body: `{"source": "<id>"}` for one source, `{"group": "<group_id>"}` for
+one repository ingest, or nothing for every refreshable source of the base (uploads are counted as
+`skipped`). Both run as operations, one at a time per base, with `sources_done` / `sources_total`
+progress; the finished operation's metadata is the report:
+
+```json
+{ "action": "refresh", "base": "docs", "updated": 2, "added": 1, "removed": 1, "unchanged": 14,
+  "skipped": 3, "failed": 1,
+  "failures": [ { "source": "pricing-page", "error": "fetching https://example.com/pricing: HTTP 503 Service Unavailable" } ] }
+```
+
+A check reports `up_to_date`, `update_available`, `removed_upstream`, `added_upstream`, `skipped`,
+`failed` and `failures` instead. Errors before the operation starts: `404` for an unknown base,
+source or group; `400` for an uploaded source or for both fields; `409` for a read-only or legacy
+base, or while a check or refresh of the base runs.
+
+```bash
+curl -s --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/docs/check
+curl -s --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/docs/refresh \
+  -H 'Content-Type: application/json' -d '{"source": "pricing-page"}'
+```
+
+A checked source carries:
+
+```json
+"check": { "result": "update_available", "checked_at": "2026-11-24 09:12:03" }
+```
+
+with `result` `up_to_date`, `update_available` or `removed_upstream`, and `error` when the last
+check or refresh of it failed (the previous `result` is kept). A refresh that replaces the source
+clears `check`.
+
+**Repository ingests** — `GET /1.0/knowledge/{name}/groups` lists each repository ingest with its
+`group_id`, `origin` (repository), `branch`, `path_filter`, `extensions`, `files` (sources it
+holds) and, once checked, `check` (`checked_at`, `added_upstream` — matching files not yet
+ingested — and `error`).
 
 ### Source records
 
@@ -512,6 +568,7 @@ record. Source IDs are unique per base: the same ID in two bases is two independ
 | `last_verified_at` | When the source was last verified ("Looks good"); `null` until then; kept across re-ingests |
 | `verified_by`, `review_interval_days`, `description`, `description_source` | Kept across re-ingests and empty for now: `verified_by` is never recorded, and the review interval is set per base, not per source |
 | `health` | The source's health state (see [Source health](#source-health)); absent while it is being ingested and in a subscribed base |
+| `check` | The last [check or refresh](#check-and-refresh) against the origin, for URL and repository sources; absent until the first |
 | `generation` | The index holding the base's content right now; changes when the base is replaced |
 
 Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `origin` replaces it.
@@ -525,6 +582,7 @@ Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `orig
 | `DELETE /1.0/knowledge/{name}/sources/{id}` | The base is read-only or legacy |
 | `PATCH /1.0/knowledge/{name}` | The base is read-only or legacy |
 | `POST /1.0/knowledge/{name}/sources/{id}/verify` | The base is read-only or legacy, or the source is still being ingested |
+| `POST /1.0/knowledge/{name}/check`, `…/refresh` | The base is read-only or legacy, or a check or refresh of it is running |
 | `DELETE /1.0/knowledge/{name}` | The base is subscribed to a Drive archive (remove the subscription instead), or read-only |
 | `GET /1.0/knowledge/{name}/sources/{id}` | The base is legacy |
 | `POST /1.0/knowledge/import`, `POST /1.0/knowledge/gdrive/import` | The named target base is read-only, or a Drive subscription uses the name |
