@@ -26,9 +26,9 @@
 
 ## 5. CLI
 
-- [ ] 5.1 Add `knowledge check` and `knowledge refresh` (`--source`, `--group`), appended to the knowledge subcommands, in direct mode (refresher) and daemon mode (operation with progress), printing the report through one printer; tests for argument handling, the printer and an uploaded-source refusal
-- [ ] 5.2 Add `knowledge list <base> --groups`, the last check in `list --sources` and `metadata`, and `update available` in the health text; printer tests
-- [ ] 5.3 Update `docs/usage.md`, the commands' `--help` text and `apps/completion.bash` if needed; run each documented command against a real repository and page and verify the output matches
+- [x] 5.1 Add `knowledge check` and `knowledge refresh` (`--source`, `--group`), appended to the knowledge subcommands, in direct mode (refresher) and daemon mode (operation with progress), printing the report through one printer; tests for argument handling, the printer and an uploaded-source refusal
+- [x] 5.2 Add `knowledge list <base> --groups`, the last check in `list --sources` and `metadata`, and `update available` in the health text; printer tests
+- [x] 5.3 Update `docs/usage.md`, the commands' `--help` text and `apps/completion.bash` if needed; run each documented command against a real repository and page and verify the output matches
 
 ## 6. UI
 

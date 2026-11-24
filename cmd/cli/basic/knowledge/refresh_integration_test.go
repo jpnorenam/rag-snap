@@ -184,6 +184,16 @@ func TestIntegrationRefresh(t *testing.T) {
 		t.Errorf("group after refresh: %+v", groups)
 	}
 
+	// A source forgotten moments before a check reads as new upstream, not
+	// as a source whose record vanished (the listing must not be stale).
+	if _, err := c.ForgetSource(ctx, alias, "acme/docs/docs/c.md"); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = r.Check(ctx, kb, RefreshScope{GroupID: group.GroupID})
+	if err != nil || rep.AddedUpstream != 1 || rep.Failed != 0 {
+		t.Errorf("check right after a forget: %+v, %v", rep, err)
+	}
+
 	// 4. Scopes: one source; an upload is refused; an unknown group is not found.
 	up.pageErr = nil
 	rep, err = r.Refresh(ctx, kb, RefreshScope{SourceID: "pricing"})

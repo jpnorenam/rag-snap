@@ -60,8 +60,12 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 		}
 		for _, s := range sources {
 			found = true
+			var result, checkErr string
+			if s.Check != nil {
+				result, checkErr = s.Check.Result, s.Check.Error
+			}
 			sourceListRow(s.SourceID, b.Name, s.Label, s.Origin.Kind, s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt,
-				fromAPISourceHealth(s.Health))
+				fromAPISourceHealth(s.Health), checkText(result, checkErr))
 		}
 	}
 	if !found {
@@ -79,7 +83,14 @@ func printSourceMetadata(knowledgeBaseName string, meta *apiclient.Source, base 
 	if base != nil {
 		days, own = base.ReviewIntervalDays, base.IntervalOverridden
 	}
+	var check apiclient.SourceCheck
+	if meta.Check != nil {
+		check = *meta.Check
+	}
 	printSourceRecord(knowledgeBaseName, sourceRecordView{
+		CheckResult:        check.Result,
+		CheckError:         check.Error,
+		CheckAt:            check.CheckedAt,
 		Health:             fromAPISourceHealth(meta.Health),
 		BaseIntervalDays:   days,
 		BaseIntervalOwn:    own,
@@ -128,6 +139,9 @@ type sourceRecordView struct {
 	VerifiedBy                              string
 	ReviewIntervalDays                      *int
 	Description, DescriptionSource          string
+	// CheckResult, CheckError and CheckAt are the last check against the
+	// origin; empty until the first.
+	CheckResult, CheckError, CheckAt string
 	// Health is the source's health state; nil when it has none.
 	Health *knowledge.SourceHealth
 	// BaseIntervalDays is the base's review interval (0 when the base does
@@ -184,6 +198,13 @@ func printSourceRecord(knowledgeBaseName string, v sourceRecordView) {
 	if v.Health != nil {
 		fmt.Printf("Health:         %s\n", sourceHealthDetail(v.Health))
 	}
+	if v.CheckAt != "" {
+		line := fmt.Sprintf("%s at %s", checkText(v.CheckResult, ""), v.CheckAt)
+		if v.CheckError != "" {
+			line += " (the last attempt failed: " + v.CheckError + ")"
+		}
+		fmt.Printf("Check result:   %s\n", line)
+	}
 	description := "-"
 	if v.Description != "" {
 		description = v.Description
@@ -206,19 +227,59 @@ func printSourceRecord(knowledgeBaseName string, v sourceRecordView) {
 // sourceListHeader and sourceListRow format `knowledge list --sources` in
 // both modes.
 func sourceListHeader() {
-	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8s %-20s %-20s %s\n",
-		"SOURCE ID", "KNOWLEDGE BASE", "LABEL", "ORIGIN", "STATUS", "CHUNKS", "LAST CHECKED", "LAST CHANGED", "HEALTH")
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8s %-20s %-20s %-24s %s\n",
+		"SOURCE ID", "KNOWLEDGE BASE", "LABEL", "ORIGIN", "STATUS", "CHUNKS", "LAST CHECKED", "LAST CHANGED", "HEALTH", "CHECK")
 }
 
-func sourceListRow(sourceID, kb, label, origin, status string, chunks int, lastChecked, lastChanged string, health *knowledge.SourceHealth) {
+func sourceListRow(sourceID, kb, label, origin, status string, chunks int, lastChecked, lastChanged string,
+	health *knowledge.SourceHealth, check string) {
 	dash := func(s string) string {
 		if s == "" {
 			return "-"
 		}
 		return s
 	}
-	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8d %-20s %-20s %s\n",
-		sourceID, kb, label, dash(origin), status, chunks, dash(lastChecked), dash(lastChanged), sourceHealthText(health))
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8d %-20s %-20s %-24s %s\n",
+		sourceID, kb, label, dash(origin), status, chunks, dash(lastChecked), dash(lastChanged), sourceHealthText(health), check)
+}
+
+// checkText names a source's last check result: "up to date", "update
+// available", "removed upstream", "check failed" when the last attempt
+// failed, or "-" when it was never checked.
+func checkText(result, checkErr string) string {
+	if checkErr != "" {
+		return "check failed"
+	}
+	if result == "" {
+		return "-"
+	}
+	return healthWords(result)
+}
+
+// printRepoIngests prints `knowledge list <base> --groups`.
+func printRepoIngests(base string, rows []repoIngestRow) {
+	if len(rows) == 0 {
+		fmt.Printf("'%s' has no repository ingests.\n", base)
+		return
+	}
+	fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6s %s\n", "ID", "REPOSITORY", "BRANCH", "PATH", "EXTENSIONS", "FILES", "LAST CHECK")
+	for _, r := range rows {
+		check := "never"
+		switch {
+		case r.CheckError != "":
+			check = "failed at " + r.CheckedAt + ": " + r.CheckError
+		case r.CheckedAt != "":
+			check = r.CheckedAt
+			if r.AddedUpstream > 0 {
+				check += fmt.Sprintf(" (%s upstream)", plural(r.AddedUpstream, "new file"))
+			}
+		}
+		path := r.PathFilter
+		if path == "" {
+			path = "-"
+		}
+		fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6d %s\n", r.ID, r.Repository, r.Branch, path, strings.Join(r.Extensions, ","), r.Files, check)
+	}
 }
 
 // printDeletePreview prints the header shown before a knowledge base deletion.

@@ -111,6 +111,7 @@ You cannot mark a base read-only yourself; no command sets it. For a read-only b
 | `knowledge export` | `knowledge delete` |
 | | `knowledge import` into the base, with or without `--force` |
 | | `knowledge verify`, `knowledge review-interval <name> <days>` |
+| | `knowledge check`, `knowledge refresh` |
 
 A refused command changes nothing and fails with:
 
@@ -158,6 +159,9 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge subscription remove <name>` | Remove a subscription and delete its base |
 | `knowledge verify <name> <source-id>...` | Mark sources as checked and still right, restarting their review clock |
 | `knowledge review-interval <name> [<days>]` | Show or set how often a base's sources are reviewed (`--clear` for the default) |
+| `knowledge check <name>` | Check URL and repository sources for changes at their origin |
+| `knowledge refresh <name>` | Re-ingest what changed at the origin, add new repository files, remove deleted ones |
+| `knowledge list <name> --groups` | List a base's repository ingests and their IDs |
 
 ---
 
@@ -273,12 +277,13 @@ Run 'knowledge models prune' to undeploy and delete them.
 List all knowledge bases, or list the source documents within a base.
 
 ```
-rag-cli.rag knowledge list [index_name] [--sources]
+rag-cli.rag knowledge list [index_name] [--sources | --groups]
 ```
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--sources` | `-s` | `false` | List ingested sources instead of indexes |
+| `--groups` | | `false` | List a base's repository ingests (needs a base name); their IDs scope [`knowledge check` and `knowledge refresh`](#knowledge-check-and-knowledge-refresh) |
 
 **Example — list all knowledge bases**
 
@@ -303,24 +308,34 @@ re-create it. A [subscribed base](#knowledge-subscription) is shown as `<name> (
 
 ```bash
 $ rag-cli.rag knowledge list docs --sources
-SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH
-snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH                   CHECK
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)              -
 ```
 
 **Example — list sources across all bases**
 
 ```bash
 $ rag-cli.rag knowledge list --sources
-SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH
-snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)
-rag-wiki                                           wiki-rag                       canonical        url      completed    318      2026-11-17 14:22:10  2026-11-17 14:22:10  fresh (6d)
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH                   CHECK
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)              -
+rag-wiki                                           wiki-rag                       canonical        url      completed    318      2026-11-17 14:22:10  2026-11-17 14:22:10  update available (6d)    update available
 ```
 
 `ORIGIN` is where the content came from (`upload`, `url`, `github` or `gitea`). `LAST CHECKED` is
 when the source was last read from its origin; `LAST CHANGED` is when its content last changed. A
 forced re-ingest of unchanged content moves only `LAST CHECKED`. `HEALTH` is the source's
 [health state](#source-health) and its age in days (`-` while it is being ingested and in a
-subscribed base). Times are UTC.
+subscribed base). `CHECK` is the last [check](#knowledge-check-and-knowledge-refresh) against the
+origin: `up to date`, `update available`, `removed upstream`, `check failed`, or `-` if never
+checked (uploaded files are never checked). Times are UTC.
+
+**Example — list a base's repository ingests**
+
+```bash
+$ rag-cli.rag knowledge list docs --groups
+ID               REPOSITORY                               BRANCH         PATH             EXTENSIONS     FILES  LAST CHECK
+dc28e8734f15bc83 canonical/lxd                            main           doc/             .md,.rst       120    2026-11-24 02:51:21 (1 new file upstream)
+```
 
 ---
 
@@ -744,6 +759,7 @@ Description:    -
 | `Last verified` | When someone last confirmed the source is still correct with [`knowledge verify`](#knowledge-verify) (or "Looks good" in the UI); `never` until then. Only the time is recorded. |
 | `Review` | The base's [review interval](#knowledge-review-interval): its own (`this base`) or `knowledge.review.days` (`default`). |
 | `Health` | The source's [health state](#source-health), its age, and when it is or was due for review. Not shown while the source is being ingested or for a subscribed base. |
+| `Check result` | The last [check or refresh](#knowledge-check-and-knowledge-refresh) against the origin and when it ran, with the error if the last attempt failed. Shown once a URL or repository source has been checked. |
 | `Description` | A short description of the source and whether it was written by hand or generated. Always empty for now. |
 
 `Last verified` and `Description` survive a forced re-ingest. For an uploaded file or a URL,
@@ -1208,6 +1224,7 @@ content is compared with its base's review interval:
 | `fresh` | Up to 75% of the interval old |
 | `aging` | In the last quarter of the interval: review it soon |
 | `stale` | Older than the interval: review it, then re-ingest it or mark it as still right |
+| `update available` | Its last [check](#knowledge-check-and-knowledge-refresh) found the page or repository file changed, or the file gone upstream: refresh it |
 | `error` | Its last ingest failed |
 
 A source's age runs from the later of when its content last changed and when it was last
@@ -1275,6 +1292,57 @@ Review interval for 'pricing': every 30 days (default)
 `<days>` is a whole number from 1 to 3650. A base's own interval is not carried in exports: an
 imported base uses the importing machine's `knowledge.review.days`. A subscribed base has no
 interval.
+
+---
+
+### `knowledge check` and `knowledge refresh`
+
+Keep sources that came from a web page or a repository in step with their origin. Uploaded files
+have no origin to read again: re-ingest them, or mark them as still right with
+[`knowledge verify`](#knowledge-verify).
+
+```
+rag-cli.rag knowledge check <knowledge_base_name> [--source <id> | --group <id>]
+rag-cli.rag knowledge refresh <knowledge_base_name> [--source <id> | --group <id>]
+```
+
+| Flag | Description |
+|---|---|
+| `--source <id>` | Only this source |
+| `--group <id>` | Only this repository ingest (its ID from `knowledge list <base> --groups`) |
+
+**`check`** compares without re-embedding anything. A web page is fetched and its main text
+compared with what was ingested; a repository ingest is listed again (one request per ingest)
+and each file's hash compared. A changed source becomes [`update available`](#source-health)
+until refreshed; a file deleted upstream (or no longer matching the ingest's path and extensions)
+is `removed upstream`; new matching files are counted as `new file upstream`. A source found
+unchanged is marked as checked, which restarts its review clock.
+
+**`refresh`** updates what changed: a changed page or file is re-ingested, new files are added,
+and files gone upstream are removed from the base. Unchanged sources are not re-embedded. A
+changed source's new content replaces the old only once it is fully written, so a source that
+cannot be fetched or indexed keeps serving its previous content and records the error. You do
+not need to run `check` first.
+
+```bash
+$ rag-cli.rag knowledge check docs
+Checked 'docs': 7 up to date, 2 update available, 1 new file upstream, 1 skipped (uploaded files).
+Run 'knowledge refresh docs' to update.
+
+$ rag-cli.rag knowledge refresh docs
+Refreshed 'docs': 2 updated, 1 added, 7 unchanged, 1 skipped (uploaded files).
+
+$ rag-cli.rag knowledge refresh docs --source pricing-page
+Refreshed 'docs': 1 failed.
+  failed pricing-page: fetching https://example.com/pricing: HTTP 503 Service Unavailable
+Error: 1 source(s) or repository ingest(s) could not be refreshed
+```
+
+Every source is attempted; the command fails when any could not be checked or refreshed. Only one
+check or refresh of a base runs at a time. A read-only (subscribed) base cannot be refreshed: its
+content comes from Google Drive. Repository ingests use `GITHUB_TOKEN` / `GITEA_TOKEN` as
+ingestion does. A page whose main text changes on every load (a date or a counter) always reads as
+changed; refreshing it is still correct, it just re-embeds the page each time.
 
 ---
 

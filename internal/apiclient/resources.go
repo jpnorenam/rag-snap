@@ -92,6 +92,15 @@ type Source struct {
 	DescriptionSource  string       `json:"description_source"`
 	// Health is nil while the source is being ingested and in a subscribed base.
 	Health *SourceHealth `json:"health,omitempty"`
+	// Check is the last check against the origin; nil until the first.
+	Check *SourceCheck `json:"check,omitempty"`
+}
+
+// SourceCheck is a source's last check against its origin.
+type SourceCheck struct {
+	Result    string `json:"result,omitempty"`
+	CheckedAt string `json:"checked_at"`
+	Error     string `json:"error,omitempty"`
 }
 
 // LoopbackInfo is the client view of the loopback listener's state from the
@@ -544,4 +553,55 @@ func (c *Client) ActivatePrompt(ctx context.Context, slot, name string) (*Prompt
 		return nil, err
 	}
 	return &prompt, nil
+}
+
+// CheckKnowledge starts a check of a base, or of one source or repository
+// ingest of it, and returns the operation URL.
+func (c *Client) CheckKnowledge(ctx context.Context, name, source, group string) (string, error) {
+	return c.Async(ctx, "POST", "/1.0/knowledge/"+url.PathEscape(name)+"/check", refreshBody(source, group))
+}
+
+// RefreshKnowledge starts a refresh of a base, or of one source or
+// repository ingest of it, and returns the operation URL.
+func (c *Client) RefreshKnowledge(ctx context.Context, name, source, group string) (string, error) {
+	return c.Async(ctx, "POST", "/1.0/knowledge/"+url.PathEscape(name)+"/refresh", refreshBody(source, group))
+}
+
+func refreshBody(source, group string) map[string]any {
+	body := map[string]any{}
+	if source != "" {
+		body["source"] = source
+	}
+	if group != "" {
+		body["group"] = group
+	}
+	return body
+}
+
+// RepoIngest is a base's repository ingest from GET .../groups.
+type RepoIngest struct {
+	GroupID string `json:"group_id"`
+	Origin  struct {
+		Kind     string `json:"kind"`
+		Location string `json:"location"`
+	} `json:"origin"`
+	Branch        string   `json:"branch"`
+	PathFilter    string   `json:"path_filter"`
+	Extensions    []string `json:"extensions"`
+	Files         int      `json:"files"`
+	LastCheckedAt string   `json:"last_checked_at"`
+	Check         *struct {
+		CheckedAt     string `json:"checked_at"`
+		AddedUpstream int    `json:"added_upstream"`
+		Error         string `json:"error,omitempty"`
+	} `json:"check,omitempty"`
+}
+
+// ListRepoIngests lists a base's repository ingests.
+func (c *Client) ListRepoIngests(ctx context.Context, name string) ([]RepoIngest, error) {
+	var out []RepoIngest
+	if err := c.Sync(ctx, "GET", "/1.0/knowledge/"+url.PathEscape(name)+"/groups", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

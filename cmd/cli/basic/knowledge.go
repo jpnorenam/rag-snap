@@ -77,6 +77,8 @@ func KnowledgeCommand(ctx *common.Context) *cobra.Command {
 		cmd.subscriptionCommand(),
 		cmd.verifyCommand(),
 		cmd.reviewIntervalCommand(),
+		cmd.checkCommand(),
+		cmd.refreshCommand(),
 	)
 
 	return cobraCmd
@@ -195,15 +197,32 @@ func (cmd *knowledgeCommand) printEngineInitResult(op *apiclient.Operation) {
 }
 
 func (cmd *knowledgeCommand) listCommand() *cobra.Command {
-	var showSources bool
+	var showSources, showGroups bool
 
 	cobraCmd := &cobra.Command{
 		Use:   "list [index_name]",
 		Short: "List knowledge bases or sources",
-		Long:  "List all knowledge bases. Bases created before v1 are marked legacy.\nUse --sources to list ingested source documents instead.",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "List all knowledge bases. Bases created before v1 are marked legacy.\nUse --sources to list ingested source documents instead,\n" +
+			"or --groups with a base name to list its repository ingests (their IDs scope 'knowledge check' and 'knowledge refresh').",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			ctx := context.Background()
+
+			if showGroups {
+				if len(args) == 0 {
+					return fmt.Errorf("--groups needs a knowledge base name: knowledge list <base> --groups")
+				}
+				backend, err := cmd.refreshBackendFor()
+				if err != nil {
+					return err
+				}
+				rows, err := backend.ingests(ctx, args[0])
+				if err != nil {
+					return err
+				}
+				printRepoIngests(args[0], rows)
+				return nil
+			}
 
 			if dc := daemonClient(cmd.Context); dc != nil {
 				if showSources {
@@ -225,6 +244,8 @@ func (cmd *knowledgeCommand) listCommand() *cobra.Command {
 	}
 
 	cobraCmd.Flags().BoolVarP(&showSources, "sources", "s", false, "List ingested source documents instead of indexes")
+	cobraCmd.Flags().BoolVar(&showGroups, "groups", false, "List a base's repository ingests")
+	cobraCmd.MarkFlagsMutuallyExclusive("sources", "groups")
 
 	return cobraCmd
 }
@@ -774,6 +795,9 @@ func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {
 				days = 0
 			}
 			printSourceRecord(knowledgeBaseName, sourceRecordView{
+				CheckResult:        meta.CheckResult,
+				CheckError:         meta.CheckError,
+				CheckAt:            meta.CheckAt,
 				Health:             health,
 				BaseIntervalDays:   days,
 				BaseIntervalOwn:    overridden,
@@ -1013,7 +1037,7 @@ func (cmd *knowledgeCommand) listSources(ctx context.Context, client *knowledge.
 			health = knowledge.ComputeSourceHealth(s, days, now)
 		}
 		sourceListRow(s.SourceID, knowledgeBaseName, knowledge.ResolveLabel(s.IndexName, s.Label), s.Origin.Kind,
-			s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt, health)
+			s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt, health, checkText(s.CheckResult, s.CheckError))
 	}
 
 	return nil

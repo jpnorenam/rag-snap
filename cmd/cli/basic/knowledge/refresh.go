@@ -234,6 +234,11 @@ type groupPlan struct {
 // plan resolves the scope into the sources to compare.
 func (r *Refresher) plan(ctx context.Context, index string, scope RefreshScope) (*plan, error) {
 	c := r.Client
+	// Records are listed by search, which lags writes: a source forgotten or
+	// ingested moments ago would be planned from a stale listing.
+	if err := c.refresh(ctx, sourcesIndexName); err != nil {
+		return nil, fmt.Errorf("refreshing the sources index: %w", err)
+	}
 	sources, err := c.ListSourceMetadata(ctx, index)
 	if err != nil {
 		return nil, fmt.Errorf("listing sources: %w", err)
