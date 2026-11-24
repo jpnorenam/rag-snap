@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
@@ -74,6 +75,8 @@ func KnowledgeCommand(ctx *common.Context) *cobra.Command {
 		cmd.exportCommand(),
 		cmd.importCommand(),
 		cmd.subscriptionCommand(),
+		cmd.verifyCommand(),
+		cmd.reviewIntervalCommand(),
 	)
 
 	return cobraCmd
@@ -741,7 +744,11 @@ func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				printSourceMetadata(knowledgeBaseName, src)
+				kb, err := dc.GetKnowledge(context.Background(), knowledgeBaseName)
+				if err != nil {
+					return err
+				}
+				printSourceMetadata(knowledgeBaseName, src, kb.SourceHealth)
 				return nil
 			}
 
@@ -750,11 +757,26 @@ func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {
 				return err
 			}
 
-			meta, err := client.GetSourceMetadata(context.Background(), knowledge.FullIndexName(knowledgeBaseName), sourceID)
+			ctx := context.Background()
+			index := knowledge.FullIndexName(knowledgeBaseName)
+			meta, err := client.GetSourceMetadata(ctx, index, sourceID)
 			if err != nil {
 				return err
 			}
+			days, overridden, tracked, err := client.HealthInterval(ctx, index, knowledge.ReviewDays(cmd.Config))
+			if err != nil {
+				return err
+			}
+			var health *knowledge.SourceHealth
+			if tracked {
+				health = knowledge.ComputeSourceHealth(*meta, days, time.Now())
+			} else {
+				days = 0
+			}
 			printSourceRecord(knowledgeBaseName, sourceRecordView{
+				Health:             health,
+				BaseIntervalDays:   days,
+				BaseIntervalOwn:    overridden,
 				SourceID:           meta.SourceID,
 				Status:             meta.Status,
 				FileName:           meta.FileName,
@@ -890,6 +912,12 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 		return nil
 	}
 
+	// Source health is a summary: without it the list is still printed.
+	health, err := client.SourceHealthByBase(ctx, indexes, knowledge.ReviewDays(cmd.Config), time.Now())
+	if err != nil {
+		health = map[string]knowledge.BaseHealth{}
+	}
+
 	rows := make([]baseListRow, 0, len(indexes))
 	for _, idx := range indexes {
 		name, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
@@ -897,6 +925,9 @@ func (cmd *knowledgeCommand) listIndexes(ctx context.Context, client *knowledge.
 			Name: name, Health: idx.Health, Status: idx.Status, Docs: idx.DocsCount, Size: idx.StoreSize,
 			Legacy: idx.Legacy, ReadOnly: idx.ReadOnly,
 		})
+		if h, ok := health[idx.Name]; ok {
+			rows[len(rows)-1].SourceHealth = &h
+		}
 		if idx.Subscription != nil {
 			rows[len(rows)-1].Subscription = idx.Subscription.State
 		}
@@ -912,13 +943,16 @@ type baseListRow struct {
 	// Subscription is the subscription state ("synced", "syncing",
 	// "failed") of a subscribed base, and empty otherwise.
 	Subscription string
+	// SourceHealth is a custom base's source health; nil for subscribed and
+	// legacy bases.
+	SourceHealth *knowledge.BaseHealth
 }
 
 // printBaseList prints the knowledge base table shared by direct and daemon
 // mode: legacy and read-only bases are marked after their name, and a closing
 // note says what to do with legacy bases.
 func printBaseList(rows []baseListRow) {
-	fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", "KNOWLEDGE BASE", "HEALTH", "STATUS", "DOCS", "SIZE")
+	fmt.Printf("%-30s %-10s %-10s %-12s %-10s %s\n", "KNOWLEDGE BASE", "HEALTH", "STATUS", "DOCS", "SIZE", "SOURCES")
 	legacy := 0
 	for _, r := range rows {
 		name := r.Name
@@ -931,7 +965,7 @@ func printBaseList(rows []baseListRow) {
 		case r.ReadOnly:
 			name += " (read-only)"
 		}
-		fmt.Printf("%-30s %-10s %-10s %-12s %-10s\n", name, r.Health, r.Status, r.Docs, r.Size)
+		fmt.Printf("%-30s %-10s %-10s %-12s %-10s %s\n", name, r.Health, r.Status, r.Docs, r.Size, baseHealthText(r.SourceHealth))
 	}
 	if legacy > 0 {
 		fmt.Printf("\n%d legacy base(s) were created before v1. Delete them with 'knowledge delete <name>' and re-create or re-import them.\n", legacy)
@@ -959,11 +993,27 @@ func (cmd *knowledgeCommand) listSources(ctx context.Context, client *knowledge.
 		return nil
 	}
 
+	// Each base's interval comes with its health summary; bases without one
+	// (subscribed, legacy) show no source health.
+	intervals := map[string]int{}
+	if indexes, err := client.ListIndexes(ctx); err == nil {
+		if health, err := client.SourceHealthByBase(ctx, indexes, knowledge.ReviewDays(cmd.Config), time.Now()); err == nil {
+			for index, h := range health {
+				intervals[index] = h.ReviewIntervalDays
+			}
+		}
+	}
+
+	now := time.Now()
 	sourceListHeader()
 	for _, s := range sources {
 		knowledgeBaseName, _ := knowledge.KnowledgeBaseNameFromIndex(s.IndexName)
+		var health *knowledge.SourceHealth
+		if days, ok := intervals[s.IndexName]; ok {
+			health = knowledge.ComputeSourceHealth(s, days, now)
+		}
 		sourceListRow(s.SourceID, knowledgeBaseName, knowledge.ResolveLabel(s.IndexName, s.Label), s.Origin.Kind,
-			s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt)
+			s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt, health)
 	}
 
 	return nil

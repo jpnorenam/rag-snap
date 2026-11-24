@@ -110,6 +110,7 @@ You cannot mark a base read-only yourself; no command sets it. For a read-only b
 | `knowledge label <name>` (show) | `knowledge label <name> <label>` (set) |
 | `knowledge export` | `knowledge delete` |
 | | `knowledge import` into the base, with or without `--force` |
+| | `knowledge verify`, `knowledge review-interval <name> <days>` |
 
 A refused command changes nothing and fails with:
 
@@ -155,6 +156,8 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge subscription check [name]` | Check subscriptions for newer archives |
 | `knowledge subscription sync <name>` | Replace a subscribed base with the newest archive |
 | `knowledge subscription remove <name>` | Remove a subscription and delete its base |
+| `knowledge verify <name> <source-id>...` | Mark sources as checked and still right, restarting their review clock |
+| `knowledge review-interval <name> [<days>]` | Show or set how often a base's sources are reviewed (`--clear` for the default) |
 
 ---
 
@@ -282,10 +285,15 @@ rag-cli.rag knowledge list [index_name] [--sources]
 ```bash
 $ rag-cli.rag knowledge list
 
-KNOWLEDGE BASE                 HEALTH     STATUS     DOCS         SIZE
-docs                           green      open       142          4.3mb
-wiki-rag                       green      open       318          9.1mb
+KNOWLEDGE BASE                 HEALTH     STATUS     DOCS         SIZE       SOURCES
+docs                           green      open       142          4.3mb      12/14 fresh, 1 aging, 1 stale
+maas (subscribed)              green      open       2554         29.9mb     -
+wiki-rag                       green      open       318          9.1mb      3/3 fresh
 ```
+
+`HEALTH` is OpenSearch's index health. `SOURCES` is the [source health](#source-health) of the
+base: how many of its sources are fresh, then any aging, stale or failed (`error`) ones. It is `-`
+for a subscribed or legacy base.
 
 A base created before v1 is shown as `<name> (legacy)`, followed by a reminder to delete and
 re-create it. A [subscribed base](#knowledge-subscription) is shown as `<name> (subscribed)`, or
@@ -295,22 +303,24 @@ re-create it. A [subscribed base](#knowledge-subscription) is shown as `<name> (
 
 ```bash
 $ rag-cli.rag knowledge list docs --sources
-SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED
-snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)
 ```
 
 **Example — list sources across all bases**
 
 ```bash
 $ rag-cli.rag knowledge list --sources
-SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED
-snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03
-rag-wiki                                           wiki-rag                       canonical        url      completed    318      2026-11-17 14:22:10  2026-11-17 14:22:10
+SOURCE ID                                          KNOWLEDGE BASE                 LABEL            ORIGIN   STATUS       CHUNKS   LAST CHECKED         LAST CHANGED         HEALTH
+snap-docs                                          docs                           canonical        upload   completed    142      2026-11-18 10:02:40  2026-11-02 09:14:03  fresh (21d)
+rag-wiki                                           wiki-rag                       canonical        url      completed    318      2026-11-17 14:22:10  2026-11-17 14:22:10  fresh (6d)
 ```
 
 `ORIGIN` is where the content came from (`upload`, `url`, `github` or `gitea`). `LAST CHECKED` is
 when the source was last read from its origin; `LAST CHANGED` is when its content last changed. A
-forced re-ingest of unchanged content moves only `LAST CHECKED`. Times are UTC.
+forced re-ingest of unchanged content moves only `LAST CHECKED`. `HEALTH` is the source's
+[health state](#source-health) and its age in days (`-` while it is being ingested and in a
+subscribed base). Times are UTC.
 
 ---
 
@@ -718,7 +728,8 @@ Last checked:   2026-11-18 10:02:40
 Last changed:   2026-11-02 09:14:03
 Updated at:     2026-11-18 10:02:41
 Last verified:  never
-Review:         default
+Review:         every 30 days (default)
+Health:         fresh, 21 days old, due for review on 2026-12-02
 Description:    -
 ```
 
@@ -730,12 +741,13 @@ Description:    -
 | `Ingested at` | When the source first entered the base. A forced re-ingest keeps it. |
 | `Last checked` | When the source was last read from its origin. |
 | `Last changed` | When its content last changed. A forced re-ingest with identical content leaves it unchanged. |
-| `Last verified` | When someone last confirmed the source is still correct, and who. Always `never` for now. |
-| `Review` | How often the source should be reviewed. Always `default` for now. |
+| `Last verified` | When someone last confirmed the source is still correct with [`knowledge verify`](#knowledge-verify) (or "Looks good" in the UI); `never` until then. Only the time is recorded. |
+| `Review` | The base's [review interval](#knowledge-review-interval): its own (`this base`) or `knowledge.review.days` (`default`). |
+| `Health` | The source's [health state](#source-health), its age, and when it is or was due for review. Not shown while the source is being ingested or for a subscribed base. |
 | `Description` | A short description of the source and whether it was written by hand or generated. Always empty for now. |
 
-`Last verified`, `Review` and `Description` are recorded for upcoming features; they survive a forced
-re-ingest. For an uploaded file or a URL, `Version` and `Group` are not shown. Times are UTC.
+`Last verified` and `Description` survive a forced re-ingest. For an uploaded file or a URL,
+`Version` and `Group` are not shown. Times are UTC.
 
 ---
 
@@ -1182,6 +1194,87 @@ Removed the subscription 'maas' and deleted its knowledge base (322 source recor
 
 > **Before downgrading `rag-cli`:** remove your subscriptions first. A release without
 > subscriptions sees a subscribed base as an ordinary read-only base, which it cannot delete.
+
+---
+
+<a id="source-health"></a>
+### Source health
+
+Every source in a custom (not subscribed) base has a health state, worked out from how old its
+content is compared with its base's review interval:
+
+| State | When |
+|---|---|
+| `fresh` | Up to 75% of the interval old |
+| `aging` | In the last quarter of the interval: review it soon |
+| `stale` | Older than the interval: review it, then re-ingest it or mark it as still right |
+| `error` | Its last ingest failed |
+
+A source's age runs from the later of when its content last changed and when it was last
+verified. With the default 30 days, a source is fresh up to 22 days old, aging from 23 to 30 and
+stale from 31. A source still being ingested has no state. A base subscribed from Google Drive has
+no source health: the team that publishes it keeps it fresh, and its sync state is shown instead.
+
+The default interval is the `knowledge.review.days` setting (30 days); change it for every base
+with:
+
+```bash
+sudo rag-cli.rag set knowledge.review.days=14
+```
+
+The change applies at once, without restarting `ragd`. A base can have its own interval (see
+[`knowledge review-interval`](#knowledge-review-interval)).
+
+---
+
+### `knowledge verify`
+
+Mark one or more sources as checked and still right. Each source's review clock restarts, so it
+becomes fresh. Only the time is recorded, not who verified it, so exported archives carry no
+personal data.
+
+```
+rag-cli.rag knowledge verify <knowledge_base_name> <source-id>...
+```
+
+```bash
+$ rag-cli.rag knowledge verify docs snap-docs pricing
+Verified 'snap-docs' in 'docs': fresh, next review due 2026-12-24.
+Could not verify 'pricing': source not found: 'pricing'
+Error: 1 of 2 source(s) could not be verified
+```
+
+Every source is attempted; the command fails when any could not be verified. Sources in a
+read-only (subscribed) base, and sources still being ingested, cannot be verified. If a source's
+content is out of date, re-ingest it instead (`knowledge ingest … --force`): a change in content
+also restarts its clock.
+
+---
+
+### `knowledge review-interval`
+
+Show or set how many days a base's sources stay fresh before they need review.
+
+```
+rag-cli.rag knowledge review-interval <knowledge_base_name> [<days>] [--clear]
+```
+
+| Flag | Description |
+|---|---|
+| `--clear` | Use `knowledge.review.days` again instead of the base's own interval |
+
+```bash
+$ rag-cli.rag knowledge review-interval pricing
+Review interval for 'pricing': every 30 days (default)
+$ rag-cli.rag knowledge review-interval pricing 14
+Review interval for 'pricing': every 14 days (this base)
+$ rag-cli.rag knowledge review-interval pricing --clear
+Review interval for 'pricing': every 30 days (default)
+```
+
+`<days>` is a whole number from 1 to 3650. A base's own interval is not carried in exports: an
+imported base uses the importing machine's `knowledge.review.days`. A subscribed base has no
+interval.
 
 ---
 

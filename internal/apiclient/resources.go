@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/url"
 	"os"
 	"path/filepath"
 )
@@ -25,6 +26,32 @@ type KnowledgeBase struct {
 	ReadOnly     bool   `json:"read_only"`
 	// Subscription is set for a base kept in step with a Drive archive.
 	Subscription *SubscriptionSummary `json:"subscription,omitempty"`
+	// SourceHealth summarises a custom base's source health; nil for
+	// subscribed and legacy bases. (Health is OpenSearch's index health.)
+	SourceHealth *BaseHealth `json:"source_health,omitempty"`
+}
+
+// HealthCounts is the number of a base's sources in each health state.
+type HealthCounts struct {
+	Fresh int `json:"fresh"`
+	Aging int `json:"aging"`
+	Stale int `json:"stale"`
+	Error int `json:"error"`
+}
+
+// BaseHealth is a custom base's source health summary.
+type BaseHealth struct {
+	ReviewIntervalDays int          `json:"review_interval_days"`
+	IntervalOverridden bool         `json:"interval_overridden"`
+	Counts             HealthCounts `json:"counts"`
+	Worst              string       `json:"worst,omitempty"`
+}
+
+// SourceHealth is a source's health state, age and review due date.
+type SourceHealth struct {
+	State   string `json:"state"`
+	AgeDays int    `json:"age_days"`
+	DueAt   string `json:"due_at"`
 }
 
 // SourceOrigin is where a source's content came from.
@@ -62,6 +89,8 @@ type Source struct {
 	ReviewIntervalDays *int         `json:"review_interval_days"`
 	Description        string       `json:"description"`
 	DescriptionSource  string       `json:"description_source"`
+	// Health is nil while the source is being ingested and in a subscribed base.
+	Health *SourceHealth `json:"health,omitempty"`
 }
 
 // LoopbackInfo is the client view of the loopback listener's state from the
@@ -179,6 +208,24 @@ func (c *Client) SetKnowledgeLabel(ctx context.Context, name, label string, appl
 		return c.Async(ctx, "PATCH", "/1.0/knowledge/"+name, body)
 	}
 	return "", c.Sync(ctx, "PATCH", "/1.0/knowledge/"+name, body, nil)
+}
+
+// SetReviewInterval sets a base's own review interval in days, or clears it
+// (days nil) so the base uses knowledge.review.days.
+func (c *Client) SetReviewInterval(ctx context.Context, name string, days *int) error {
+	return c.Sync(ctx, "PATCH", "/1.0/knowledge/"+name, map[string]any{"review_interval_days": days}, nil)
+}
+
+// VerifySource records that a source was checked and is still right,
+// restarting its review clock, and returns its updated metadata.
+func (c *Client) VerifySource(ctx context.Context, name, id string) (*Source, error) {
+	var src Source
+	// Repository source IDs contain slashes: escape so the ID stays one segment.
+	path := "/1.0/knowledge/" + url.PathEscape(name) + "/sources/" + url.PathEscape(id) + "/verify"
+	if err := c.Sync(ctx, "POST", path, nil, &src); err != nil {
+		return nil, err
+	}
+	return &src, nil
 }
 
 // DeleteKnowledge deletes a knowledge base and its sources.

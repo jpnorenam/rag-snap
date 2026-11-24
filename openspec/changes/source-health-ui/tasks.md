@@ -17,9 +17,9 @@
 
 ## 3. CLI
 
-- [ ] 3.1 Add the health summary to `knowledge list` and the state and due date to `knowledge list <base> --sources` and `knowledge metadata`, in the shared printers for direct and daemon mode; printer tests
-- [ ] 3.2 Add `knowledge verify <base> <source-id>...` (reports each ID, non-zero exit if any failed) and `knowledge review-interval <base> [days|--clear]`, appended to the knowledge subcommands without reordering, with daemon and direct backends and the apiclient methods; tests for argument handling and partial failure
-- [ ] 3.3 Update `docs/usage.md`, the commands' `--help` text and `apps/completion.bash`; verify each documented command runs as written
+- [x] 3.1 Add the health summary to `knowledge list` and the state and due date to `knowledge list <base> --sources` and `knowledge metadata`, in the shared printers for direct and daemon mode; printer tests
+- [x] 3.2 Add `knowledge verify <base> <source-id>...` (reports each ID, non-zero exit if any failed) and `knowledge review-interval <base> [days|--clear]`, appended to the knowledge subcommands without reordering, with daemon and direct backends and the apiclient methods; tests for argument handling and partial failure
+- [x] 3.3 Update `docs/usage.md`, the commands' `--help` text and `apps/completion.bash`; verify each documented command runs as written
 
 ## 4. UI
 

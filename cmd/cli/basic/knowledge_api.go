@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/internal/apiclient"
 )
 
@@ -30,6 +31,7 @@ func (cmd *knowledgeCommand) listIndexesAPI(ctx context.Context, dc *apiclient.C
 		if b.Subscription != nil {
 			rows[len(rows)-1].Subscription = b.Subscription.State
 		}
+		rows[len(rows)-1].SourceHealth = fromAPIBaseHealth(b.SourceHealth)
 	}
 	printBaseList(rows)
 	return nil
@@ -58,7 +60,8 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 		}
 		for _, s := range sources {
 			found = true
-			sourceListRow(s.SourceID, b.Name, s.Label, s.Origin.Kind, s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt)
+			sourceListRow(s.SourceID, b.Name, s.Label, s.Origin.Kind, s.Status, s.ChunkCount, s.LastCheckedAt, s.LastChangedAt,
+				fromAPISourceHealth(s.Health))
 		}
 	}
 	if !found {
@@ -68,9 +71,18 @@ func (cmd *knowledgeCommand) listSourcesAPI(ctx context.Context, dc *apiclient.C
 }
 
 // printSourceMetadata renders a source fetched from the daemon, matching the
-// direct-mode metadata command output.
-func printSourceMetadata(knowledgeBaseName string, meta *apiclient.Source) {
+// direct-mode metadata command output. base carries the base's review
+// interval in its source health; it is nil for a base without one.
+func printSourceMetadata(knowledgeBaseName string, meta *apiclient.Source, base *apiclient.BaseHealth) {
+	var days int
+	var own bool
+	if base != nil {
+		days, own = base.ReviewIntervalDays, base.IntervalOverridden
+	}
 	printSourceRecord(knowledgeBaseName, sourceRecordView{
+		Health:             fromAPISourceHealth(meta.Health),
+		BaseIntervalDays:   days,
+		BaseIntervalOwn:    own,
 		SourceID:           meta.SourceID,
 		Status:             meta.Status,
 		FileName:           meta.FileName,
@@ -116,6 +128,13 @@ type sourceRecordView struct {
 	VerifiedBy                              string
 	ReviewIntervalDays                      *int
 	Description, DescriptionSource          string
+	// Health is the source's health state; nil when it has none.
+	Health *knowledge.SourceHealth
+	// BaseIntervalDays is the base's review interval (0 when the base does
+	// not track source health) and BaseIntervalOwn whether it is the base's
+	// own rather than the default.
+	BaseIntervalDays int
+	BaseIntervalOwn  bool
 }
 
 // printSourceRecord renders one source's metadata for the metadata command.
@@ -155,10 +174,16 @@ func printSourceRecord(knowledgeBaseName string, v sourceRecordView) {
 	}
 	fmt.Printf("Last verified:  %s\n", verified)
 	review := "default"
-	if v.ReviewIntervalDays != nil {
+	switch {
+	case v.BaseIntervalDays > 0:
+		review = reviewText(v.BaseIntervalDays, v.BaseIntervalOwn)
+	case v.ReviewIntervalDays != nil:
 		review = fmt.Sprintf("every %d days", *v.ReviewIntervalDays)
 	}
 	fmt.Printf("Review:         %s\n", review)
+	if v.Health != nil {
+		fmt.Printf("Health:         %s\n", sourceHealthDetail(v.Health))
+	}
 	description := "-"
 	if v.Description != "" {
 		description = v.Description
@@ -181,19 +206,19 @@ func printSourceRecord(knowledgeBaseName string, v sourceRecordView) {
 // sourceListHeader and sourceListRow format `knowledge list --sources` in
 // both modes.
 func sourceListHeader() {
-	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8s %-20s %-20s\n",
-		"SOURCE ID", "KNOWLEDGE BASE", "LABEL", "ORIGIN", "STATUS", "CHUNKS", "LAST CHECKED", "LAST CHANGED")
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8s %-20s %-20s %s\n",
+		"SOURCE ID", "KNOWLEDGE BASE", "LABEL", "ORIGIN", "STATUS", "CHUNKS", "LAST CHECKED", "LAST CHANGED", "HEALTH")
 }
 
-func sourceListRow(sourceID, kb, label, origin, status string, chunks int, lastChecked, lastChanged string) {
+func sourceListRow(sourceID, kb, label, origin, status string, chunks int, lastChecked, lastChanged string, health *knowledge.SourceHealth) {
 	dash := func(s string) string {
 		if s == "" {
 			return "-"
 		}
 		return s
 	}
-	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8d %-20s %-20s\n",
-		sourceID, kb, label, dash(origin), status, chunks, dash(lastChecked), dash(lastChanged))
+	fmt.Printf("%-50s %-30s %-16s %-8s %-12s %-8d %-20s %-20s %s\n",
+		sourceID, kb, label, dash(origin), status, chunks, dash(lastChecked), dash(lastChanged), sourceHealthText(health))
 }
 
 // printDeletePreview prints the header shown before a knowledge base deletion.
