@@ -5,19 +5,21 @@
 ### Requirement: Base health on the Custom sources tab
 
 Each base on the Custom sources tab SHALL show its health summary: its worst state named in
-words with an icon whose shape differs per state, and how many of its sources are fresh out of
-those with a state ("12/14 fresh"). A base with no sources that have a state SHALL show no
+words with an icon whose shape differs per state, and the share of its sources with a state that
+are fresh, rounded down ("85% fresh"). Hovering the summary SHALL show the count per state, which
+SHALL also be available to screen readers. A base with no sources that have a state SHALL show no
 summary.
 
 #### Scenario: Base with a stale source
 
 - **WHEN** a base has 12 fresh, 1 aging and 1 stale source
-- **THEN** its row shows "Stale" with the stale icon and "12/14 fresh"
+- **THEN** its row shows "Stale" with the stale icon and "85% fresh"
+- **AND** hovering it shows "12 fresh, 1 aging, 1 stale"
 
 #### Scenario: Healthy base
 
 - **WHEN** all of a base's sources are fresh
-- **THEN** its row shows "Fresh" with the fresh icon and "14/14 fresh"
+- **THEN** its row shows "Fresh" with the fresh icon and "100% fresh"
 
 ### Requirement: Source health in the base detail
 

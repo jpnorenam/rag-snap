@@ -20,7 +20,7 @@ import {
   type KnowledgeBase,
 } from "@/lib/api/knowledge";
 import { baseActions, baseState } from "@/lib/kbState";
-import { freshFraction } from "@/lib/sourceHealth";
+import { freshPercent, healthBreakdown } from "@/lib/sourceHealth";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -211,11 +211,14 @@ export default function KbList({ notify, onError }: Props) {
                     <td className="u-align--right">{state === "legacy" ? "—" : base.source_count}</td>
                     <td>
                       {base.source_health?.worst ? (
-                        <span className="kb-list__health">
+                        // The per-state breakdown shows on hover (title) and
+                        // is read out by screen readers (off-screen text).
+                        <span className="kb-list__health" title={healthBreakdown(base.source_health) ?? undefined}>
                           <SourceHealthLabel state={base.source_health.worst} />
                           <span className="p-text--small u-text--muted u-no-margin--bottom">
-                            {freshFraction(base.source_health)}
+                            {freshPercent(base.source_health)}
                           </span>
+                          <span className="u-off-screen">: {healthBreakdown(base.source_health)}</span>
                         </span>
                       ) : (
                         "—"

@@ -149,7 +149,8 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
 30 and stale from 31. A source still being ingested has no state.
 
 - **On the Custom sources tab**, the **Health** column shows each base's worst state and how many
-  of its sources are fresh ("12/14 fresh").
+  of its sources are fresh ("85% fresh", rounded down); hover it for the count in each state
+  ("12 fresh, 1 aging, 1 stale").
 - **On a base's page**, the **Health** column shows each source's state and age; hover it for when
   the source is (or was) due for review. The **Show** chips above the table filter the sources by
   state, each with its count: a hidden state is struck through, and when nothing is left the page

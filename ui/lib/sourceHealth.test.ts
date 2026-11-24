@@ -5,7 +5,8 @@ import {
   countByState,
   dueText,
   filterByState,
-  freshFraction,
+  freshPercent,
+  healthBreakdown,
   healthText,
   intervalText,
   parseIntervalInput,
@@ -25,11 +26,22 @@ test("states read as words", () => {
   assert.equal(healthText("error"), "Error");
 });
 
-test("a base's summary is N/M fresh, or nothing without states", () => {
-  const counts = { fresh: 12, aging: 1, stale: 1, error: 0 };
-  assert.equal(freshFraction({ review_interval_days: 30, interval_overridden: false, counts }), "12/14 fresh");
-  assert.equal(freshFraction({ review_interval_days: 30, interval_overridden: false, counts: { fresh: 0, aging: 0, stale: 0, error: 0 } }), null);
-  assert.equal(freshFraction(undefined), null);
+test("a base's summary is % fresh with a per-state breakdown, or nothing without states", () => {
+  const base = (fresh: number, aging: number, stale: number, error: number) => ({
+    review_interval_days: 30,
+    interval_overridden: false,
+    counts: { fresh, aging, stale, error },
+  });
+  assert.equal(freshPercent(base(12, 1, 1, 0)), "85% fresh");
+  assert.equal(healthBreakdown(base(12, 1, 1, 0)), "12 fresh, 1 aging, 1 stale");
+  assert.equal(freshPercent(base(14, 0, 0, 0)), "100% fresh");
+  // Rounds down: 100% only when every source is fresh.
+  assert.equal(freshPercent(base(199, 0, 1, 0)), "99% fresh");
+  assert.equal(freshPercent(base(0, 0, 0, 2)), "0% fresh");
+  assert.equal(healthBreakdown(base(0, 0, 0, 2)), "2 error");
+  assert.equal(freshPercent(base(0, 0, 0, 0)), null);
+  assert.equal(healthBreakdown(base(0, 0, 0, 0)), null);
+  assert.equal(freshPercent(undefined), null);
 });
 
 test("ages and due dates read naturally", () => {

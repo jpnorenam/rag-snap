@@ -1,4 +1,5 @@
-// How source health reads in the UI: states in words, a base's "N/M fresh",
+// How source health reads in the UI: states in words, a base's "% fresh" and
+// its per-state breakdown,
 // filtering a base's sources by state, and the review interval setting. Pure
 // so it can be tested without rendering. The rule itself lives in the daemon;
 // these helpers only present what it reports.
@@ -25,11 +26,21 @@ export function healthTotal(c: HealthCounts): number {
   return c.fresh + c.aging + c.stale + c.error;
 }
 
-// freshFraction is "12/14 fresh", or null when no source has a state.
-export function freshFraction(h?: BaseHealth | null): string | null {
+// freshPercent is the share of a base's sources that are fresh, "85% fresh",
+// or null when no source has a state. It rounds down, so 100% means every
+// source is fresh.
+export function freshPercent(h?: BaseHealth | null): string | null {
   if (!h) return null;
   const total = healthTotal(h.counts);
-  return total === 0 ? null : `${h.counts.fresh}/${total} fresh`;
+  return total === 0 ? null : `${Math.floor((h.counts.fresh * 100) / total)}% fresh`;
+}
+
+// healthBreakdown lists a base's sources per state, for the tooltip of its
+// summary: "12 fresh, 1 aging, 1 stale". States with no sources are left out.
+export function healthBreakdown(h?: BaseHealth | null): string | null {
+  if (!h) return null;
+  const parts = HEALTH_STATES.filter((s) => h.counts[s] > 0).map((s) => `${h.counts[s]} ${s}`);
+  return parts.length ? parts.join(", ") : null;
 }
 
 // ageText is an age in days: "0 days", "1 day", "25 days".
