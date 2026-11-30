@@ -231,7 +231,7 @@ func (c *Client) SetReviewInterval(ctx context.Context, name string, days *int) 
 func (c *Client) VerifySource(ctx context.Context, name, id string) (*Source, error) {
 	var src Source
 	// Repository source IDs contain slashes: escape so the ID stays one segment.
-	path := "/1.0/knowledge/" + url.PathEscape(name) + "/sources/" + url.PathEscape(id) + "/verify"
+	path := sourcePath(name, id) + "/verify"
 	if err := c.Sync(ctx, "POST", path, nil, &src); err != nil {
 		return nil, err
 	}
@@ -255,7 +255,7 @@ func (c *Client) ListSources(ctx context.Context, name string) ([]Source, error)
 // GetSource returns a single source's metadata.
 func (c *Client) GetSource(ctx context.Context, name, id string) (*Source, error) {
 	var src Source
-	if err := c.Sync(ctx, "GET", "/1.0/knowledge/"+name+"/sources/"+id, nil, &src); err != nil {
+	if err := c.Sync(ctx, "GET", sourcePath(name, id), nil, &src); err != nil {
 		return nil, err
 	}
 	return &src, nil
@@ -263,7 +263,13 @@ func (c *Client) GetSource(ctx context.Context, name, id string) (*Source, error
 
 // DeleteSource forgets a source (removes its chunks and metadata).
 func (c *Client) DeleteSource(ctx context.Context, name, id string) error {
-	return c.Sync(ctx, "DELETE", "/1.0/knowledge/"+name+"/sources/"+id, nil, nil)
+	return c.Sync(ctx, "DELETE", sourcePath(name, id), nil, nil)
+}
+
+// sourcePath is a source's path. Repository source IDs contain slashes, so the
+// ID is escaped to stay one path segment.
+func sourcePath(name, id string) string {
+	return "/1.0/knowledge/" + url.PathEscape(name) + "/sources/" + url.PathEscape(id)
 }
 
 // Search runs hybrid search over the named bases and, when kapaGroups is
