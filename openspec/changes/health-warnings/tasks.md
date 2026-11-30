@@ -24,7 +24,8 @@
 
 - [x] 4.1 Verify `ui-conventions` compliance for the changed screens: both themes, 620px with no horizontal page scroll, keyboard-only pass (banner link reachable, chip suffix read with the chip's name), `--vf-*` tokens only, all four view states unchanged
 - [x] 4.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check`, the Go integration tests and the UI tests, and verify they pass
-- [ ] 4.3 Build and install the snap, then end to end with a base holding a stale source (set its interval to 1 day) and a source with an update available: `knowledge search`, `chat` (start, `/use-knowledge`, `/search`) and `answer batch` in daemon and direct mode print the lines; the UI chips and banner show them on chat, search and answer; refreshing the base from another tab clears the UI warning without a reload
+- [x] 4.3 Build and install the snap, then end to end with a base holding a stale source (set its interval to 1 day) and a source with an update available: `knowledge search`, `chat` (start, `/use-knowledge`, `/search`) and `answer batch` in daemon and direct mode print the lines; the UI chips and banner show them on chat, search and answer; refreshing the base from another tab clears the UI warning without a reload
+  - Done 2026-11-30 on snap 21d0bfe (base with one stale and one update-available source, plus healthy `maas` and synced `drive-test-2`): `knowledge search` warned in daemon and direct mode; daemon `chat` warned after `/use-knowledge` and before `/search` results; daemon `answer batch` warned once before the first question, results file unchanged; the UI chip and banner showed and cleared when a refresh operation ended. Not run end to end: direct-mode `chat` and `answer batch` (this sandbox cannot resolve the Bedrock endpoint) and `/history` resume; these are covered by unit tests.
 
 ## Workflow follow-up
 

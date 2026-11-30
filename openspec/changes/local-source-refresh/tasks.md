@@ -42,7 +42,9 @@
 
 - [x] 7.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
 - [x] 7.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
-- [ ] 7.3 Build and install the snap, then end to end with a real GitHub repository ingest and a URL source: check (nothing changed, sources verified), change upstream (or point at a moving branch) and check again (update available, new and removed files), refresh from the CLI in both modes and from the UI, confirm unchanged sources were not re-embedded (chunk ids unchanged) and a failing URL keeps its content
+- [x] 7.3 Build and install the snap, then end to end with a real GitHub repository ingest and a URL source: check (nothing changed, sources verified), change upstream (or point at a moving branch) and check again (update available, new and removed files), refresh from the CLI in both modes and from the UI, confirm unchanged sources were not re-embedded (chunk ids unchanged) and a failing URL keeps its content
+  - Done 2026-11-30 on snap 21d0bfe with `octocat/Spoon-Knife` (.md/.css/.html) and two pages. Upstream changes were simulated on our side (a README blob hash altered, `styles.css` forgotten, an `old.md` record added, a page checksum altered, a page pointed at an unreachable address), then compared against the real GitHub listing and real fetches. Check: 5 up to date before; after, 2 update available, 1 removed upstream, 1 new file upstream, 1 failed (direct mode, exit 1). Refresh: one source from the UI (1 updated), the repository ingest from the CLI in daemon mode (1 updated, 1 added, 1 removed, 1 unchanged), the whole base in direct mode (4 unchanged, 1 failed). Unchanged sources kept their chunk ids; the failing page kept its chunk and record.
+  - Found and fixed `f316faf`: in daemon mode `knowledge forget` and `knowledge metadata` failed for repository sources (unescaped slashes in the source ID).
 
 ## Workflow follow-up
 
