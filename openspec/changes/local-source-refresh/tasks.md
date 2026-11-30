@@ -46,6 +46,6 @@
 
 ## Workflow follow-up
 
-- `source-health-ui` specs were synced to the main specs on 2026-11-23 so this change can modify `knowledge-source-health`; archive `source-health-ui` once its task 5.3 passes.
+- `source-health-ui` specs were synced to the main specs on 2026-11-23 and the change archived on 2026-11-30.
 - Archive this change with `/opsx:archive` once implemented and verified.
 - Update `PLAN.md` phase [5] as done; [6] health-warnings and [7] refresh-all build on the refresher and the update-available state.
