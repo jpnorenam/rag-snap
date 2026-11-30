@@ -18,7 +18,7 @@
 - [x] 3.1 Add `ui/lib/baseWarnings.ts` with the union warning model and rule (moving `baseWarnings` out of `subscriptionState.ts`), worst-warned-state and line-text helpers; unit tests on the same case table as 1.1
 - [x] 3.2 Rename `SubscriptionBanner` to `KnowledgeWarningBanner` with health lines linking to `/knowledge/?kb=<name>` and the new titles; export `HealthIcon` and add `HealthChipSuffix`; use both in `SourcePicker`, `ChatScreen`, `SearchScreen`, `ManifestRunner` and `BuildWizard`
 - [x] 3.3 Generalise `useSubscriptionChanges` to `useKnowledgeChanges` (also ingest, check, refresh and import operations ending) and switch the four screens to it; unit-test the operation filter
-- [ ] 3.4 Add the health chip suffix row to the `ui-conventions` skill and update `docs/local-ui.md` (chat, search and answer warnings)
+- [x] 3.4 Add the health chip suffix row to the `ui-conventions` skill and update `docs/local-ui.md` (chat, search and answer warnings)
 
 ## 4. Integration
 

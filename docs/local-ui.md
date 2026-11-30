@@ -170,6 +170,16 @@ Bases on the [Google Drive](#knowledge-bases-drive-subscriptions) tab have no so
 team that publishes them keeps them fresh, and their sync state is shown instead. Read-only bases
 offer no **Looks good** or **Edit**.
 
+**Where bases are used.** Chat, Search and Answer RFPs warn about a selected base with sources
+that are stale, have an update available or failed to ingest; aging and fresh sources never warn.
+The base's chip names its worst such state with that state's icon and a count (**3 stale**,
+**1 update available**, **1 error**), and the screen's caution banner gives a line per base
+("“docs”: 2 of 14 sources stale, 1 with an update available") with a **Review** link to the base's
+page, where you fix them. The warning never blocks a question or a search. The screens update
+when an ingest, check, refresh or import finishes, in this browser, another one, or through the
+CLI; **Looks good** shows on the next visit. The CLI prints the same warnings
+(see [usage](usage.md#warnings-where-bases-are-used)).
+
 ### Knowledge bases: checking and refreshing sources
 
 Sources ingested from a web page or a repository can be compared with their origin and updated
@@ -251,7 +261,9 @@ but no changes.
 **While a base syncs, or after a sync failed.** Chat, Search and Answer RFPs mark a subscribed
 base's chip **syncing** or **sync failed**, in words and with an icon. When such a base is
 selected, a caution banner names it and says which version answers or results still come from,
-the one synced on its last sync date; for a failed sync it links to the Google Drive tab. The screens
+the one synced on its last sync date; for a failed sync it links to the Google Drive tab. The
+same banner also lists custom bases whose sources need attention
+(see [source health](#knowledge-bases-source-health)), after the syncing ones. The screens
 update when a sync starts or ends, whether it was started in this browser, another one, or with
 the CLI.
 
