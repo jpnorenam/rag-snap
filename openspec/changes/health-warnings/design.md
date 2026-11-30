@@ -54,12 +54,13 @@ would need a new frame.
   (which attaches subscriptions) plus `SourceHealthByBase`.
 - Daemon mode: `apiclient.ListKnowledge` mapped with the existing `fromAPIBaseHealth`.
 
-`printBaseWarnings(w io.Writer, statuses, err, selected)` prints the lines and swallows a
-listing error (shown only with `--debug`), per the "never blocks" requirement. The chat
-package gets the direct fetcher through `Session` (a new `ReviewDays int`, set from
-`knowledge.ReviewDays(cfg)` where the session is built) and the daemon fetcher through the
-`apiclient.Client` it already holds; the printer lives in `knowledge` so `chat` can call it
-without importing `basic`.
+Both are wrapped as a `knowledge.StatusFetcher` (`DirectStatuses(client, reviewDays)`,
+`DaemonStatuses(dc)`), and `WarnAboutBases(ctx, w, fetch, selected, debug)` prints the lines,
+swallowing a listing error (shown only with `--debug`, or `--verbose` in chat), per the
+"never blocks" requirement. The direct chat `Session` holds a `Statuses` fetcher, built where
+the session is created from `knowledge.ReviewDays(cfg)`; the daemon REPL builds one from the
+`apiclient.Client` it already holds. Everything lives in `knowledge`, so `chat` can call it
+without importing `basic`, and tests swap in a fake fetcher.
 
 ### 3. When the CLI checks
 
