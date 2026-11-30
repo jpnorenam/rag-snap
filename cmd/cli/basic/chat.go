@@ -23,7 +23,10 @@ func ChatCommand(ctx *common.Context) *cobra.Command {
 		Use:               "chat",
 		Aliases:           []string{"c"},
 		Short:             "Start the chat CLI",
-		Long:              "Chat with the server via its OpenAI API.\nThis CLI supports text-based prompting only.",
+		Long:              "Chat with the server via its OpenAI API.\nThis CLI supports text-based prompting only.\n" +
+			"When the session starts, after /use-knowledge and after /history, a warning is printed to\n" +
+			"stderr for each active knowledge base with stale, update-available or failed sources, or\n" +
+			"whose Drive sync is running or failed.",
 		GroupID:           groupID,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,

@@ -670,6 +670,8 @@ so they are never hidden as similar results. kapa.ai is searched only for the gr
 it is not configured or its request fails, a `Warning:` line says so and the local results are
 still shown. The same works the other way: if the local search fails but kapa.ai answers, the
 kapa.ai results are shown with a warning. The command fails only when no source returned results.
+A base with stale, update-available or failed sources, or a Drive base that is syncing, also gets
+a [warning line](#warnings-where-bases-are-used) before the results.
 
 Search always finds the chunks *nearest* to your query, even for a term that appears nowhere in
 your bases, so each result is checked against the reranker: a result **matches** when its
@@ -1242,6 +1244,31 @@ sudo rag-cli.rag set knowledge.review.days=14
 The change applies at once, without restarting `ragd`. A base can have its own interval (see
 [`knowledge review-interval`](#knowledge-review-interval)).
 
+#### Warnings where bases are used
+
+`knowledge search`, `chat` (and its `/search`) and `answer batch` print a `Warning:` line to
+standard error for each base they use that has sources **stale**, with an **update available**,
+or whose ingest **failed**. Aging and fresh sources never warn. The warning does not stop or
+change the request, and standard output and the batch results file stay as they were:
+
+```
+Warning: knowledge base 'docs': 2 of 14 sources stale, 1 with an update available; review them with 'knowledge list docs --sources'
+```
+
+A base subscribed from Google Drive warns instead while it is syncing, or when its last sync
+failed, naming the version its results still come from:
+
+```
+Warning: knowledge base 'commercial' is syncing; results come from the version synced on 20 Nov 2026 until the update finishes
+```
+
+`chat` checks when the session starts, after `/use-knowledge`, after `/history` resumes a chat
+and before `/search` results, not on every prompt. To clear a health warning, fix the sources:
+re-ingest or [refresh](#knowledge-check-and-knowledge-refresh) them, mark them as still right with
+[`knowledge verify`](#knowledge-verify), or give the base a longer
+[review interval](#knowledge-review-interval). The UI shows the same warnings on the base's chip
+and in a banner.
+
 ---
 
 ### `knowledge verify`
@@ -1485,6 +1512,8 @@ the session. Changes take effect on the very next prompt.
 ```
 
 Use Space to toggle, Enter to confirm, Esc/Ctrl-C to keep the current selection unchanged.
+Once you confirm, a [warning line](#warnings-where-bases-are-used) is printed for each selected
+base whose sources need attention or whose Drive sync is running or failed.
 
 #### `/use-kapa`
 
@@ -1752,7 +1781,9 @@ Run a list of questions from a YAML manifest through the RAG+LLM pipeline non-in
 Each question is answered in sequence, printed to the terminal, and the full set of results is
 written to a timestamped JSON file in the current working directory. Unless judging is turned off,
 every answer is then [judged by Gemini](#judging-the-answers) and the run ends with the rows a
-reviewer needs to look at.
+reviewer needs to look at. Before the first question, a
+[warning line](#warnings-where-bases-are-used) is printed for each of the manifest's bases whose
+sources need attention or whose Drive sync is running or failed.
 
 ```
 rag-cli.rag answer batch <manifest.yaml> [--temperature <float>] [--no-judge]

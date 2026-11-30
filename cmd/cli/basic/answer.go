@@ -1,6 +1,7 @@
 package basic
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,7 +58,9 @@ func (cmd *answerCommand) batchCommand() *cobra.Command {
 		Use:   "batch [manifest.yaml]",
 		Short: "Run questions from a YAML manifest and export results to JSON, or build a manifest from a document",
 		Long: "Reads a YAML manifest defining a list of questions, runs each through the RAG+LLM pipeline, " +
-			"and writes the results to a timestamped JSON file.\n\n" +
+			"and writes the results to a timestamped JSON file. Before the first question, a warning is printed " +
+			"to stderr for each of the manifest's knowledge bases with stale, update-available or failed sources, " +
+			"or whose Drive sync is running or failed.\n\n" +
 			"An optional top-level 'prompt' field in the manifest overrides the default system prompt for the entire batch.\n" +
 			"Alternatively, 'prompt_ref: <name>' selects a stored answer_system_prompt variant (requires the ragd daemon; mutually exclusive with 'prompt').\n\n" +
 			"Use --build <document> to extract RFP/RFI questions from a PDF, DOCX, XLSX, or CSV file and " +
@@ -135,6 +138,7 @@ func (cmd *answerCommand) batchCommand() *cobra.Command {
 			// returns the structured results, which we write to the same
 			// timestamped JSON file the direct path produces.
 			if dc := daemonClient(cmd.Context); dc != nil {
+				knowledge.WarnAboutBases(context.Background(), os.Stderr, knowledge.DaemonStatuses(dc), manifestBases(manifest), cmd.Debug)
 				return cmd.runBatchRemote(dc, manifest, temperature, noJudge)
 			}
 
@@ -165,6 +169,8 @@ func (cmd *answerCommand) batchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			knowledge.WarnAboutBases(context.Background(), os.Stderr,
+				knowledge.DirectStatuses(knowledgeClient, knowledge.ReviewDays(cmd.Config)), manifestBases(manifest), cmd.Debug)
 			return chat.ProcessBatchChat(backend, knowledgeClient, kapaClient, embeddingModelID, manifest, chat.LoadPrompts(), temperature, cmd.batchJudge(noJudge), cmd.Verbose)
 		},
 	}
@@ -308,4 +314,14 @@ func (cmd *answerCommand) batchJudge(noJudge bool) *chat.BatchJudge {
 			err, analysis.ConfJudgeEnabled)
 	}
 	return nil
+}
+
+// manifestBases is the knowledge bases a batch run answers from: the
+// manifest's, or the default base when it names none.
+func manifestBases(m *chat.BatchManifest) []string {
+	if len(m.KnowledgeBases) > 0 {
+		return m.KnowledgeBases
+	}
+	name, _ := knowledge.KnowledgeBaseNameFromIndex(knowledge.DefaultIndexName())
+	return []string{name}
 }

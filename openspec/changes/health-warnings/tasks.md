@@ -10,8 +10,8 @@
 - [x] 2.1 `knowledge search` (daemon and direct) prints the warning lines to stderr before the results; test with a fake listing that stdout is unchanged and stderr carries the spec's line
 - [x] 2.2 Chat, direct REPL: add `ReviewDays` to `Session`, print warnings at start, after `/use-knowledge`, after `/history` resumes, and before `/search` results; tests for each trigger with a fake fetcher
 - [x] 2.3 Chat, daemon REPL: same triggers in `remote.go` through `ListKnowledge`; tests with a fake daemon
-- [ ] 2.4 `answer batch` prints the warnings once for the manifest's bases before the first question, in daemon and direct mode; test that the results file is unchanged
-- [ ] 2.5 Update `docs/usage.md` (chat, search and answer sections: what the warning means and how to clear it) and the `--help` text of `chat`, `knowledge search` and `answer batch`; verify each documented example against real output
+- [x] 2.4 `answer batch` prints the warnings once for the manifest's bases before the first question, in daemon and direct mode; test that the results file is unchanged
+- [x] 2.5 Update `docs/usage.md` (chat, search and answer sections: what the warning means and how to clear it) and the `--help` text of `chat`, `knowledge search` and `answer batch`; verify each documented example against real output
 
 ## 3. UI
 

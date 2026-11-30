@@ -568,7 +568,9 @@ func (cmd *knowledgeCommand) searchCommand() *cobra.Command {
 			"Only results that match the query (relevance score above 0) are shown. The rest are\n" +
 			"similar results, summarized but hidden unless " + knowledge.ShowSimilarFlag + " is given.\n" +
 			"With --kapa-groups, the given kapa.ai source groups are searched too; their results follow\n" +
-			"the local ones and always count as matches. List the group ids with /use-kapa in `chat`.",
+			"the local ones and always count as matches. List the group ids with /use-kapa in `chat`.\n" +
+			"A warning is printed to stderr for each searched base with stale, update-available or failed\n" +
+			"sources, or whose Drive sync is running or failed.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			query := args[0]
