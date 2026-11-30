@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   archiveStem,
-  baseWarnings,
   checkResultText,
   chipSuffixText,
   groupByFolder,
@@ -30,20 +29,6 @@ test("only syncing and failed subscriptions warn", () => {
   assert.equal(warnState({ state: "failed" }), "failed");
   assert.equal(chipSuffixText("syncing"), "syncing");
   assert.equal(chipSuffixText("failed"), "sync failed");
-});
-
-test("warnings cover the selected bases only, in selection order", () => {
-  const bases = [
-    { name: "lxd", subscription: { state: "failed" as const, synced_at: "2026-11-19 10:00:00" } },
-    { name: "maas", subscription: { state: "syncing" as const } },
-    { name: "docs" },
-    { name: "juju", subscription: { state: "synced" as const } },
-  ];
-  assert.deepEqual(baseWarnings(["maas", "docs", "juju", "lxd"], bases), [
-    { name: "maas", state: "syncing", syncedAt: undefined },
-    { name: "lxd", state: "failed", syncedAt: "2026-11-19 10:00:00" },
-  ]);
-  assert.deepEqual(baseWarnings(["gone"], bases), []);
 });
 
 test("archive names subscribe under their stem", () => {

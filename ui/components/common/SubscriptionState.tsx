@@ -60,7 +60,7 @@ export function SubscriptionStateLabel({ state }: { state: State }) {
 // state's icon.
 export function SubscriptionChipSuffix({ state }: { state: WarnState }) {
   return (
-    <span className={`sub-chip-suffix sub-chip-suffix--${state}`}>
+    <span className={`base-chip-suffix base-chip-suffix--${state}`}>
       <StateIcon state={state} />
       {chipSuffixText(state)}
     </span>

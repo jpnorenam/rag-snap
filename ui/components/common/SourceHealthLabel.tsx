@@ -1,12 +1,13 @@
 "use client";
 
 import type { HealthState } from "@/lib/api/knowledge";
+import { healthChipText, worstWarned, type HealthWarning } from "@/lib/baseWarnings";
 import { healthText } from "@/lib/sourceHealth";
 
 // HealthIcon draws a health state's icon. The shape differs per state (a tick
 // circle, a clock, a warning triangle, an arrow into a tray, a cross octagon),
 // so the state never rests on colour alone.
-function HealthIcon({ state }: { state: HealthState }) {
+export function HealthIcon({ state }: { state: HealthState }) {
   return (
     <svg
       className="source-health__icon"
@@ -62,6 +63,19 @@ export default function SourceHealthLabel({ state }: { state: HealthState }) {
     <span className={`source-health source-health--${state.replace("_", "-")}`}>
       <HealthIcon state={state} />
       {healthText(state)}
+    </span>
+  );
+}
+
+// HealthChipSuffix follows a base's name on its chip when its sources need
+// attention: its worst warned state's icon and count ("3 stale",
+// "1 update available", "1 error").
+export function HealthChipSuffix({ warning }: { warning: HealthWarning }) {
+  const { state } = worstWarned(warning);
+  return (
+    <span className={`base-chip-suffix base-chip-suffix--${state.replace("_", "-")}`}>
+      <HealthIcon state={state} />
+      {healthChipText(warning)}
     </span>
   );
 }

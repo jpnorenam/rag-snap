@@ -1624,8 +1624,10 @@ $sidebar-accent: #e95420; // Ubuntu orange
   width: 12rem;
 }
 
+// Room for Metadata and Forget side by side (with the cell padding), so they
+// never spill left over the Health column.
 .kb-detail__col--actions {
-  width: 12.5rem;
+  width: 14rem;
 }
 
 // Repository ingests of a base, under its sources: each with its last check
@@ -1687,9 +1689,9 @@ $sidebar-accent: #e95420; // Ubuntu orange
   gap: 0.375rem;
 }
 
-// The word after a base's name on a chip while its subscription syncs or
-// after a failed sync.
-.sub-chip-suffix {
+// The words after a base's name on a chip while its subscription syncs or
+// after a failed sync, or when its sources need attention ("3 stale").
+.base-chip-suffix {
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
@@ -1700,12 +1702,21 @@ $sidebar-accent: #e95420; // Ubuntu orange
   white-space: nowrap;
 }
 
-.sub-chip-suffix--failed {
+.base-chip-suffix--failed {
   border-left-color: var(--vf-color-border-negative);
 }
 
-.sub-chip-suffix--syncing {
+.base-chip-suffix--syncing {
   border-left-color: var(--vf-color-border-information);
+}
+
+.base-chip-suffix--stale,
+.base-chip-suffix--error {
+  border-left-color: var(--vf-color-border-negative);
+}
+
+.base-chip-suffix--update-available {
+  border-left-color: var(--vf-color-border-caution);
 }
 
 // The subscriptions table keeps readable columns and scrolls inside its
@@ -1714,8 +1725,9 @@ $sidebar-accent: #e95420; // Ubuntu orange
   min-width: 52rem;
 }
 
-// The banner naming selected bases that are syncing or failed to sync.
-.sub-banner__list {
+// The banner naming selected bases that are syncing, failed to sync, or have
+// sources that need attention.
+.knowledge-warnings__list {
   margin-bottom: 0.25rem;
   padding-left: 1.25rem;
   list-style: disc;

@@ -6,10 +6,11 @@ import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
-import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import KnowledgeWarningBanner from "@/components/common/KnowledgeWarningBanner";
 import SourcePicker from "@/components/common/SourcePicker";
-import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
-import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
+import { baseWarnings } from "@/lib/baseWarnings";
+import { withRunningSyncs } from "@/lib/subscriptionState";
+import { useKnowledgeChanges } from "@/lib/useKnowledgeChanges";
 import { search, type SearchResult } from "@/lib/api/search";
 import { DEFAULT_K, parseSearchQuery, searchQuery, TOP_K_OPTIONS } from "@/lib/searchUrl";
 import { noMatchesMessage, resultCount, similarNotice, splitResults } from "@/lib/searchSplit";
@@ -154,7 +155,7 @@ export default function SearchScreen() {
       // Keep the current list; the next load reports errors.
     }
   }, []);
-  const syncingNow = useSubscriptionChanges(refreshBases);
+  const syncingNow = useKnowledgeChanges(refreshBases);
   const shownBases = bases ? withRunningSyncs(bases, syncingNow) : null;
 
   // Restore query/scope from the URL once and auto-run the search, so a
@@ -274,7 +275,7 @@ export default function SearchScreen() {
       </form>
 
 
-      <SubscriptionBanner warnings={baseWarnings(selected, shownBases ?? [])} output="results" />
+      <KnowledgeWarningBanner warnings={baseWarnings(selected, shownBases ?? [])} output="results" />
 
       {basesError && (
         <div className="p-notification--negative" role="alert">

@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useState } from "react";
 import KapaSourcePicker from "@/components/common/KapaSourcePicker";
+import { HealthChipSuffix } from "@/components/common/SourceHealthLabel";
 import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
 import type { KnowledgeBase } from "@/lib/api/knowledge";
+import { healthWarning } from "@/lib/baseWarnings";
 import { sourceSummary, splitBases } from "@/lib/sourcePicker";
 import { warnState } from "@/lib/subscriptionState";
 
@@ -57,6 +59,7 @@ function ChipRow({
         {bases.map((b) => {
           const on = selected.includes(b.name);
           const state = warnState(b.subscription);
+          const health = !b.subscription && !b.legacy ? healthWarning(b.name, b.source_health) : null;
           return (
             <button
               key={b.name}
@@ -68,6 +71,7 @@ function ChipRow({
             >
               <span className="p-chip__value">{b.name}</span>
               {state && <SubscriptionChipSuffix state={state} />}
+              {health && <HealthChipSuffix warning={health} />}
             </button>
           );
         })}

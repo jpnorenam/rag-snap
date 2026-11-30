@@ -14,11 +14,13 @@ import {
 import CheckFindings from "@/components/answer/CheckFindings";
 import type { OperationView } from "@/lib/api/operations";
 import KapaSourcePicker from "@/components/common/KapaSourcePicker";
-import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import KnowledgeWarningBanner from "@/components/common/KnowledgeWarningBanner";
+import { HealthChipSuffix } from "@/components/common/SourceHealthLabel";
 import { SubscriptionChipSuffix } from "@/components/common/SubscriptionState";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
-import { baseWarnings, warnState, withRunningSyncs } from "@/lib/subscriptionState";
-import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
+import { baseWarnings, healthWarning } from "@/lib/baseWarnings";
+import { warnState, withRunningSyncs } from "@/lib/subscriptionState";
+import { useKnowledgeChanges } from "@/lib/useKnowledgeChanges";
 
 interface Props {
   // onRun hands the started operation, the manifest, and a display name up to
@@ -96,7 +98,7 @@ export default function ManifestRunner({ onRun, onCancel, onError }: Props) {
   useEffect(() => {
     loadBases();
   }, [loadBases]);
-  const syncingNow = useSubscriptionChanges(loadBases);
+  const syncingNow = useKnowledgeChanges(loadBases);
   const shownBases = withRunningSyncs(bases, syncingNow);
   const [fileName, setFileName] = useState<string>("");
   const [parseError, setParseError] = useState<string | null>(null);
@@ -257,18 +259,21 @@ export default function ManifestRunner({ onRun, onCancel, onError }: Props) {
             <div className="answer-preview__kbs">
               <span className="kb-selector__label">Knowledge bases:</span>
               {manifest.knowledge_bases.map((kb) => {
-                const state = warnState(shownBases.find((b) => b.name === kb)?.subscription);
+                const base = shownBases.find((b) => b.name === kb);
+                const state = warnState(base?.subscription);
+                const health = base && !base.subscription && !base.legacy ? healthWarning(kb, base.source_health) : null;
                 return (
                   <span key={kb} className="p-chip">
                     <span className="p-chip__value">{kb}</span>
                     {state && <SubscriptionChipSuffix state={state} />}
+                    {health && <HealthChipSuffix warning={health} />}
                   </span>
                 );
               })}
             </div>
           )}
           {manifest.knowledge_bases && (
-            <SubscriptionBanner warnings={baseWarnings(manifest.knowledge_bases, shownBases)} output="answers" />
+            <KnowledgeWarningBanner warnings={baseWarnings(manifest.knowledge_bases, shownBases)} output="answers" />
           )}
 
           {/* The kapa.ai scope sits beside the knowledge bases so the preview

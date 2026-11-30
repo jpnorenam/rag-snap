@@ -47,10 +47,11 @@ import {
 } from "@/components/answer/AnalysisSteps";
 import { serializeManifest } from "@/lib/manifest";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
-import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import KnowledgeWarningBanner from "@/components/common/KnowledgeWarningBanner";
 import SourcePicker from "@/components/common/SourcePicker";
-import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
-import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
+import { baseWarnings } from "@/lib/baseWarnings";
+import { withRunningSyncs } from "@/lib/subscriptionState";
+import { useKnowledgeChanges } from "@/lib/useKnowledgeChanges";
 
 interface Props {
   onRun: (op: OperationView, manifest: BatchManifest, name?: string) => void;
@@ -232,7 +233,7 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
   useEffect(() => {
     loadBases();
   }, [loadBases]);
-  const syncingNow = useSubscriptionChanges(loadBases);
+  const syncingNow = useKnowledgeChanges(loadBases);
   const shownBases = withRunningSyncs(bases, syncingNow);
 
   // Ask the daemon whether analysis can actually run. It advertises the capability
@@ -947,7 +948,7 @@ export default function BuildWizard({ onRun, onCancel, onError }: Props) {
               }
             />
           )}
-          <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
+          <KnowledgeWarningBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
 
           <div className="p-form__group answer-flow__temp">
             <label htmlFor="build-temp">Temperature</label>

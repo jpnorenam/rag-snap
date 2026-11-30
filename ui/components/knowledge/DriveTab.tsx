@@ -23,7 +23,7 @@ import { absoluteTime, relativeTime } from "@/lib/relativeTime";
 import { checkResultText, groupByFolder } from "@/lib/subscriptionState";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 import { useGdriveConnection } from "@/lib/useGdriveConnection";
-import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
+import { useKnowledgeChanges } from "@/lib/useKnowledgeChanges";
 import { useOperations } from "@/lib/useOperations";
 
 interface Props {
@@ -145,7 +145,7 @@ export default function DriveTab({ notify }: Props) {
   // A sync started elsewhere (another tab, or the CLI through the daemon)
   // shows as syncing while its operation runs.
   const reloadQuietly = useCallback(() => void load(), [load]);
-  const runningSyncs = useSubscriptionChanges(reloadQuietly);
+  const runningSyncs = useKnowledgeChanges(reloadQuietly);
 
   const onSync = async (name: string) => {
     setSyncing((prev) => new Set(prev).add(name));

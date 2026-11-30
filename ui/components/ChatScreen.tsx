@@ -7,11 +7,12 @@ import Markdown from "@/components/common/Markdown";
 import { ApiError, errorMessage } from "@/lib/api/envelope";
 import { startChat, ChatConnection, type ChatFrame, type ChatStartOptions } from "@/lib/api/chat";
 import { listKnowledge, type KnowledgeBase } from "@/lib/api/knowledge";
-import SubscriptionBanner from "@/components/common/SubscriptionBanner";
+import KnowledgeWarningBanner from "@/components/common/KnowledgeWarningBanner";
 import SourcePicker from "@/components/common/SourcePicker";
 import EmptyState from "@/components/common/EmptyState";
-import { baseWarnings, withRunningSyncs } from "@/lib/subscriptionState";
-import { useSubscriptionChanges } from "@/lib/useSubscriptionChanges";
+import { baseWarnings } from "@/lib/baseWarnings";
+import { withRunningSyncs } from "@/lib/subscriptionState";
+import { useKnowledgeChanges } from "@/lib/useKnowledgeChanges";
 import { listPrompts } from "@/lib/api/prompts";
 
 // DEFAULT_PROMPT is the dropdown value that forces the built-in chat_system_prompt
@@ -120,7 +121,7 @@ export default function ChatScreen() {
   }, [loadBases]);
   // Reload when a subscribed base starts or finishes syncing, so its chip and
   // the banner show its state.
-  const syncingNow = useSubscriptionChanges(loadBases);
+  const syncingNow = useKnowledgeChanges(loadBases);
   const shownBases = withRunningSyncs(bases, syncingNow);
 
   // Load the chat_system_prompt variants for the session selector, pre-selecting
@@ -491,7 +492,7 @@ export default function ChatScreen() {
           kapa={{ selected: kapaGroups, onChange: changeKapaGroups }}
         />
 
-        <SubscriptionBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
+        <KnowledgeWarningBanner warnings={baseWarnings(activeBases, shownBases)} output="answers" />
 
         {/* System-prompt selector. Only shown when the slot has stored variants
             to choose between. The prompt is fixed for the whole session (the

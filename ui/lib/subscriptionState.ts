@@ -42,29 +42,6 @@ export function chipSuffixText(state: WarnState): string {
   return state === "syncing" ? "syncing" : "sync failed";
 }
 
-// BaseWarning is one selected base that needs a warning.
-export interface BaseWarning {
-  name: string;
-  state: WarnState;
-  // syncedAt is the last successful sync, absent before the first one.
-  syncedAt?: string;
-}
-
-// baseWarnings lists the selected bases whose subscription is syncing or
-// failed, in selection order.
-export function baseWarnings(
-  selected: string[],
-  bases: { name: string; subscription?: SubscriptionSummary }[]
-): BaseWarning[] {
-  const byName = new Map(bases.map((b) => [b.name, b]));
-  const out: BaseWarning[] = [];
-  for (const name of selected) {
-    const state = warnState(byName.get(name)?.subscription);
-    if (state) out.push({ name, state, syncedAt: byName.get(name)?.subscription?.synced_at });
-  }
-  return out;
-}
-
 // archiveStem is the knowledge base name an archive subscribes under by
 // default, matching the CLI and daemon: the file name without .tar.gz/.tgz
 // and a trailing -export.
