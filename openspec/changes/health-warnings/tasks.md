@@ -2,8 +2,8 @@
 
 ## 1. Shared rule (Go)
 
-- [ ] 1.1 Add `BaseStatus`, `BaseWarning`, `BaseWarnings(selected, bases)` and `WarningLine` in `cmd/cli/basic/knowledge` (selection order, a base warrants a sync or a health warning but never both, index-name and base-name selection, legacy and source-less bases skipped); table tests covering every scenario in the `knowledge-health-warnings` spec
-- [ ] 1.2 Add `(*OpenSearchClient).BaseStatuses(ctx, reviewDays, now)` and the daemon mapping from `apiclient.KnowledgeBase`, plus `PrintBaseWarnings(w, statuses, err, selected, debug)`; unit-test that a listing error prints nothing (and a debug line with `debug`), and an integration test that `BaseStatuses` reports a seeded stale source's counts
+- [x] 1.1 Add `BaseStatus`, `BaseWarning`, `BaseWarnings(selected, bases)` and `WarningLine` in `cmd/cli/basic/knowledge` (selection order, a base warrants a sync or a health warning but never both, index-name and base-name selection, legacy and source-less bases skipped); table tests covering every scenario in the `knowledge-health-warnings` spec
+- [x] 1.2 Add `(*OpenSearchClient).BaseStatuses(ctx, reviewDays, now)` and the daemon mapping from `apiclient.KnowledgeBase`, plus `PrintBaseWarnings(w, statuses, err, selected, debug)`; unit-test that a listing error prints nothing (and a debug line with `debug`), and an integration test that `BaseStatuses` reports a seeded stale source's counts
 
 ## 2. CLI surfaces
 

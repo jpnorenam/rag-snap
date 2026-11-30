@@ -74,7 +74,7 @@ batch results file SHALL NOT change.
 
 - **GIVEN** base `docs` has 14 sources, 2 stale and 1 update available
 - **WHEN** the user runs `knowledge search "pricing" --bases docs`
-- **THEN** stderr shows `Warning: knowledge base 'docs' has 2 of 14 sources stale, 1 update available; review them with 'knowledge list docs --sources'`
+- **THEN** stderr shows `Warning: knowledge base 'docs': 2 of 14 sources stale, 1 with an update available; review them with 'knowledge list docs --sources'`
 - **AND** the results print on stdout as before
 
 #### Scenario: Switching bases in chat

@@ -23,7 +23,7 @@ reloads it.
 - **GIVEN** base `docs` has 14 sources, 2 stale and 1 update available
 - **WHEN** the user selects `docs` in chat
 - **THEN** its chip reads "docs" followed by "1 update available"
-- **AND** the banner says "“docs”: 2 of 14 sources stale, 1 update available" with a link to `docs` on the Knowledge page
+- **AND** the banner says "“docs”: 2 of 14 sources stale, 1 with an update available" with a link to `docs` on the Knowledge page
 
 #### Scenario: Sync and health together
 

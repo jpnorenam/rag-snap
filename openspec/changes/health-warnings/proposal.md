@@ -12,7 +12,7 @@ bases in the UI; the same warning should cover source health, and the CLI should
 
 - Chat, search and answer warn about each selected custom base that has sources **stale**,
   **update available** or **error** (failed ingest). Aging does not warn. The warning gives
-  counts per base ("3 of 14 sources stale, 1 update available") and points to where to fix
+  counts per base ("3 of 14 sources stale, 1 with an update available") and points to where to fix
   it; it never blocks the request.
 - **UI:** the base's chip on the source picker (chat, search) and on the answer runner's
   manifest preview gains a suffix naming its worst warned state with a count ("3 stale"),

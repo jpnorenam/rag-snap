@@ -77,7 +77,7 @@ unit tests). Sync warnings come first in selection order, then health warnings, 
 existing Drive lines keep their place.
 
 `SubscriptionBanner` becomes `KnowledgeWarningBanner` (same `p-notification--caution`,
-`role="status"`). Health lines read "“docs”: 2 of 14 sources stale, 1 update available"
+`role="status"`). Health lines read "“docs”: 2 of 14 sources stale, 1 with an update available"
 and link to `/knowledge/?kb=docs`. Title: one sync warning keeps today's titles; one health
 warning reads "“docs” has sources that need attention"; several warnings keep "Some selected
 knowledge bases are not up to date".

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -217,5 +218,17 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 		if _, has := health[b.Name]; has && (b.Subscription != nil || b.Legacy) {
 			t.Errorf("%s is subscribed or legacy but has a health summary", b.Name)
 		}
+	}
+
+	// The warning listing carries the same summary under the base name, so
+	// the base warns with its stale, update-available and failed counts.
+	statuses, err := c.BaseStatuses(ctx, 30, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	warns := BaseWarnings([]string{alias}, statuses)
+	wantWarn := []BaseWarning{{Name: kb, Total: 6, Stale: 2, UpdateAvailable: 1, Error: 1}}
+	if !reflect.DeepEqual(warns, wantWarn) {
+		t.Errorf("warnings = %+v, want %+v", warns, wantWarn)
 	}
 }
