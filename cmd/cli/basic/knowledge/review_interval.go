@@ -94,10 +94,12 @@ func (c *OpenSearchClient) VerifySource(ctx context.Context, indexName, sourceID
 		return nil, fmt.Errorf("%w: '%s'", ErrSourceProcessing, sourceID)
 	}
 	verified := at.UTC().Format(DateFormat)
-	if err := c.updateSourceFields(ctx, meta.Generation, sourceID, map[string]any{
+	// Wait until searchable: users list the base right after verifying, and
+	// listings are searches (an end-to-end check caught the lag).
+	if err := c.updateRecord(ctx, recordID(meta.Generation, RecordTypeSource, sourceID), map[string]any{
 		"last_verified_at": verified,
 		"verified_by":      "",
-	}); err != nil {
+	}, true); err != nil {
 		return nil, fmt.Errorf("verifying source: %w", err)
 	}
 	meta.LastVerifiedAt = &verified

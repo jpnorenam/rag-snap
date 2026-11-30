@@ -34,7 +34,9 @@
 
 - [x] 5.1 Verify `ui-conventions` compliance for the new UI: both themes, 620px with no horizontal page scroll, keyboard-only pass, `--vf-*` tokens only, all four view states
 - [x] 5.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check` and the UI tests, and verify they pass
-- [ ] 5.3 Build and install the snap, then end to end: `rag set knowledge.review.days=1` makes older sources stale in the CLI, REST and UI without restarting ragd; "Looks good" in the UI and `knowledge verify` in both modes make a source fresh; set and clear a base interval from the CLI and the UI; a subscribed base shows no health and refuses verify; revert the override from the UI config table (revert to package value) or with `rag set knowledge.review.days=30`
+- [x] 5.3 Build and install the snap, then end to end: `rag set knowledge.review.days=1` makes older sources stale in the CLI, REST and UI without restarting ragd; "Looks good" in the UI and `knowledge verify` in both modes make a source fresh; set and clear a base interval from the CLI and the UI; a subscribed base shows no health and refuses verify; revert the override from the UI config table (revert to package value) or with `rag set knowledge.review.days=30`
+  - Done 2026-11-30 on the installed snap (commit da090f1), through ragd and in direct mode: setting `knowledge.review.days=1` (UI config route) turned older sources stale in the CLI, REST and UI without restarting ragd; `knowledge verify` (both modes) and "Looks good" made sources fresh; a base interval was set and cleared from the CLI (both modes) and the UI; `drive-test-2` showed no health, refused verify and reported no interval; the override was reverted to the package value. A throwaway base was used and deleted.
+  - Found: a listing right after `verify` could still show the old state (search lag); verify now waits until the change is searchable. Snap commands print nothing when their stdout is a file outside the user's home (AppArmor), which is an environment quirk, not a bug.
 
 ## Workflow follow-up
 

@@ -88,7 +88,11 @@ func TestIntegrationSourceHealth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verifying: %v", err)
 	}
-	refreshSources(t, c)
+	// Visible to a listing at once, without a manual refresh.
+	listed, err := c.ListSourceMetadata(ctx, alias)
+	if err != nil || len(listed) != 1 || listed[0].LastVerifiedAt == nil {
+		t.Fatalf("listing right after verifying: %+v, %v", listed, err)
+	}
 	stored, err := c.GetSourceMetadata(ctx, alias, "pricing.pdf")
 	if err != nil {
 		t.Fatal(err)

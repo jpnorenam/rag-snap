@@ -511,12 +511,21 @@ func (c *OpenSearchClient) updateSourceFields(ctx context.Context, generation, s
 // updateRecordFields merges fields into the sources-index record id; a nil
 // value clears a field.
 func (c *OpenSearchClient) updateRecordFields(ctx context.Context, id string, fields map[string]any) error {
+	return c.updateRecord(ctx, id, fields, false)
+}
+
+// updateRecord merges fields into a record; with visible it returns only once
+// the change is searchable, so a listing right after shows it.
+func (c *OpenSearchClient) updateRecord(ctx context.Context, id string, fields map[string]any, visible bool) error {
 	bodyBytes, err := json.Marshal(map[string]any{"doc": fields})
 	if err != nil {
 		return fmt.Errorf("error marshaling update body: %w", err)
 	}
 
 	path := fmt.Sprintf("/%s/_update/%s", sourcesIndexName, url.PathEscape(id))
+	if visible {
+		path += "?refresh=wait_for"
+	}
 	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return fmt.Errorf("error creating request: %w", err)
