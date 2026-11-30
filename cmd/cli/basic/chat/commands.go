@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -131,6 +132,23 @@ type Session struct {
 	// without --verbose, such as a failed kapa.ai request. Nil keeps the
 	// verbose-only printing.
 	Warn func(msg string)
+	// Statuses reads the base listing for the warnings about the active
+	// bases (stale sources, Drive syncs); nil prints none.
+	Statuses knowledge.StatusFetcher
+	// Verbose also reports a listing that could not be read for warnings.
+	Verbose bool
+	// WarnOut receives the warnings; nil is standard error.
+	WarnOut io.Writer
+}
+
+// warnAboutBases prints a warning line per active base whose sources need
+// attention or whose Drive sync is running or failed. It never blocks.
+func (s *Session) warnAboutBases() {
+	out := s.WarnOut
+	if out == nil {
+		out = os.Stderr
+	}
+	knowledge.WarnAboutBases(context.Background(), out, s.Statuses, s.ActiveIndexes, s.Verbose)
 }
 
 // handleSlashCommand processes slash commands entered in the chat REPL.
@@ -217,6 +235,7 @@ func selectActiveContext(session *Session) error {
 	}
 
 	session.ActiveIndexes = selected
+	session.warnAboutBases()
 
 	return nil
 }

@@ -69,6 +69,10 @@ func (cmd *chatCommand) run(_ *cobra.Command, args []string) error {
 			fmt.Printf("Knowledge base not available: %v\n", err)
 		}
 	}
+	var warningStatuses knowledge.StatusFetcher
+	if knowledgeClient != nil {
+		warningStatuses = knowledge.DirectStatuses(knowledgeClient, knowledge.ReviewDays(cmd.Config))
+	}
 
 	embeddingModelID, _ := getConfigString(cmd.Context, knowledge.ConfEmbeddingModelID)
 
@@ -79,5 +83,5 @@ func (cmd *chatCommand) run(_ *cobra.Command, args []string) error {
 		return err
 	}
 
-	return chat.Client(backend, knowledgeClient, kapaClient, embeddingModelID, llmModelName, chat.LoadPrompts(), cmd.temperature, cmd.Verbose)
+	return chat.Client(backend, knowledgeClient, kapaClient, embeddingModelID, llmModelName, chat.LoadPrompts(), cmd.temperature, cmd.Verbose, warningStatuses)
 }

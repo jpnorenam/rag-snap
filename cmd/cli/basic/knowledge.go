@@ -594,6 +594,7 @@ func (cmd *knowledgeCommand) searchCommand() *cobra.Command {
 						Matched: h.IsMatched(),
 					}
 				}
+				knowledge.WarnAboutBases(context.Background(), os.Stderr, knowledge.DaemonStatuses(dc), searchBases, cmd.Debug)
 				fmt.Print(formatSearchHitViews(query, views, showSimilar))
 				return nil
 			}
@@ -646,6 +647,8 @@ func (cmd *knowledgeCommand) searchCommand() *cobra.Command {
 					Matched: h.Matched,
 				}
 			}
+			knowledge.WarnAboutBases(context.Background(), os.Stderr,
+				knowledge.DirectStatuses(client, knowledge.ReviewDays(cmd.Config)), fullIndexNames, cmd.Debug)
 			fmt.Print(formatSearchHitViews(query, views, showSimilar))
 			return nil
 		},

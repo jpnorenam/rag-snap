@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -108,5 +109,25 @@ func TestBaseStatusesFromAPI(t *testing.T) {
 	ws := BaseWarnings([]string{"docs", "commercial", "old"}, got)
 	if len(ws) != 2 || ws[0].Stale != 2 || ws[0].Total != 3 || ws[1].SyncState != "syncing" {
 		t.Errorf("warnings from the API listing = %+v", ws)
+	}
+}
+
+func TestWarnAboutBases(t *testing.T) {
+	calls := 0
+	fetch := func(context.Context) ([]BaseStatus, error) {
+		calls++
+		return warningBases(), nil
+	}
+	var buf bytes.Buffer
+	WarnAboutBases(context.Background(), &buf, fetch, nil, false)
+	WarnAboutBases(context.Background(), &buf, nil, []string{"docs"}, false)
+	if calls != 0 || buf.Len() != 0 {
+		t.Fatalf("no selection or no fetcher: %d listings, printed %q", calls, buf.String())
+	}
+	WarnAboutBases(context.Background(), &buf, fetch, []string{"broken", "commercial"}, false)
+	want := "Warning: knowledge base 'broken': 1 of 1 source failed to ingest; review them with 'knowledge list broken --sources'\n" +
+		"Warning: knowledge base 'commercial' is syncing; results come from the version synced on 20 Nov 2026 until the update finishes\n"
+	if calls != 1 || buf.String() != want {
+		t.Errorf("%d listings, printed\n%q\nwant\n%q", calls, buf.String(), want)
 	}
 }

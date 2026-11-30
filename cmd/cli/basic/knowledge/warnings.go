@@ -183,3 +183,37 @@ func PrintBaseWarnings(w io.Writer, statuses []BaseStatus, err error, selected [
 		_, _ = fmt.Fprintf(w, "Warning: %s\n", WarningLine(bw))
 	}
 }
+
+// StatusFetcher reads the base listing the warnings need, from the daemon or
+// from OpenSearch directly.
+type StatusFetcher func(ctx context.Context) ([]BaseStatus, error)
+
+// DaemonStatuses reads the listing through ragd.
+func DaemonStatuses(dc *apiclient.Client) StatusFetcher {
+	return func(ctx context.Context) ([]BaseStatus, error) {
+		bases, err := dc.ListKnowledge(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return BaseStatusesFromAPI(bases), nil
+	}
+}
+
+// DirectStatuses reads the listing from OpenSearch, judging staleness by the
+// default review interval reviewDays (per-base overrides still apply).
+func DirectStatuses(c *OpenSearchClient, reviewDays int) StatusFetcher {
+	return func(ctx context.Context) ([]BaseStatus, error) {
+		return c.BaseStatuses(ctx, reviewDays, time.Now())
+	}
+}
+
+// WarnAboutBases fetches the listing and prints a warning line per selected
+// base that warrants one. A nil fetcher or an empty selection prints nothing
+// and reads nothing.
+func WarnAboutBases(ctx context.Context, w io.Writer, fetch StatusFetcher, selected []string, debug bool) {
+	if fetch == nil || len(selected) == 0 {
+		return
+	}
+	statuses, err := fetch(ctx)
+	PrintBaseWarnings(w, statuses, err, selected, debug)
+}

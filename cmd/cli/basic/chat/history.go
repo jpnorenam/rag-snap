@@ -128,6 +128,7 @@ func resumeDirectChat(store *chatstore.Store, session *Session) ([]Message, stri
 
 	kept, dropped := splitExistingBases(session.KnowledgeClient, saved.Bases)
 	setActiveBaseNames(session, kept)
+	session.warnAboutBases()
 	if len(dropped) > 0 {
 		fmt.Printf("Note: skipping knowledge base(s) that no longer exist: %s\n", strings.Join(dropped, ", "))
 	}

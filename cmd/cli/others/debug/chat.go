@@ -43,5 +43,5 @@ func (cmd *chatCommand) run(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("the --base-url parameter is required")
 	}
 
-	return chat.Client(chat.BackendConfig{API: cmd.api, BaseURL: cmd.baseUrl}, nil, nil, "", cmd.modelName, chat.DefaultPrompts(), 0.3, cmd.Verbose)
+	return chat.Client(chat.BackendConfig{API: cmd.api, BaseURL: cmd.baseUrl}, nil, nil, "", cmd.modelName, chat.DefaultPrompts(), 0.3, cmd.Verbose, nil)
 }

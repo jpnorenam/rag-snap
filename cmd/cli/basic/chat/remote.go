@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/chzyer/readline"
 	"github.com/fatih/color"
+	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/internal/apiclient"
 )
@@ -43,6 +44,7 @@ func RemoteClient(dc *apiclient.Client, llmModelName string, bases []string, tem
 	// Track the active bases locally so the /use-knowledge menu can pre-select
 	// the current set; kept in sync with the daemon's acknowledged set.
 	activeBases := append([]string{}, bases...)
+	remoteWarn(ctx, os.Stderr, dc, activeBases)
 	// activeKapaGroups mirrors the daemon session's kapa.ai selection; a session
 	// starts with none selected.
 	var activeKapaGroups []string
@@ -97,6 +99,7 @@ func RemoteClient(dc *apiclient.Client, llmModelName string, bases []string, tem
 				fmt.Printf("Error: %v\n", uerr)
 			} else {
 				activeBases = acked
+				remoteWarn(ctx, os.Stderr, dc, activeBases)
 			}
 			rl, err = readline.NewEx(rlConfig)
 			if err != nil {
@@ -143,6 +146,7 @@ func RemoteClient(dc *apiclient.Client, llmModelName string, bases []string, tem
 				session.Close()
 				session = newSession
 				activeBases = newBases
+				remoteWarn(ctx, os.Stderr, dc, activeBases)
 				// The resumed chat's kapa.ai selection comes back with it.
 				activeKapaGroups = nil
 				if newSession.Restored != nil {
@@ -404,6 +408,7 @@ func remoteSearch(ctx context.Context, dc *apiclient.Client, args string, active
 	for _, w := range warnings {
 		fmt.Printf("Warning: %s\n", w)
 	}
+	remoteWarn(ctx, os.Stderr, dc, activeBases)
 	fmt.Print(formatSearchOutput(parsed.terms, remoteSearchHits(hits), parsed.showSimilar))
 }
 
@@ -465,4 +470,11 @@ func remotePromptTurn(ctx context.Context, session *apiclient.ChatSession, promp
 			return fmt.Errorf("%s", msg.Error)
 		}
 	}
+}
+
+// remoteWarn prints a warning line per active base whose sources need
+// attention or whose Drive sync is running or failed, from the daemon's
+// knowledge listing. It never blocks: an unreadable listing prints nothing.
+func remoteWarn(ctx context.Context, w io.Writer, dc *apiclient.Client, bases []string) {
+	knowledge.WarnAboutBases(ctx, w, knowledge.DaemonStatuses(dc), bases, false)
 }

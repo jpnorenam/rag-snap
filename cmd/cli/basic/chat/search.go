@@ -67,6 +67,9 @@ func handleSearch(args string, session *Session) {
 		fmt.Printf("Search failed: %v\n", err)
 		return
 	}
+	if hasLocal {
+		session.warnAboutBases()
+	}
 	if res.LocalErr != nil {
 		fmt.Printf("Warning: local knowledge search failed, showing kapa.ai results only: %v\n", res.LocalErr)
 	}

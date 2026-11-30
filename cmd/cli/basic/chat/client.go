@@ -44,7 +44,7 @@ func FindModelName(backend BackendConfig) (string, error) {
 
 // Client runs the interactive chat REPL against the inference server addressed by
 // backend, with RAG retrieval when a knowledge client is given.
-func Client(backend BackendConfig, knowledgeClient *knowledge.OpenSearchClient, kapaClient *knowledge.KapaClient, embeddingModelID string, llmModelName string, prompts PromptConfig, temperature float64, verbose bool) error {
+func Client(backend BackendConfig, knowledgeClient *knowledge.OpenSearchClient, kapaClient *knowledge.KapaClient, embeddingModelID string, llmModelName string, prompts PromptConfig, temperature float64, verbose bool, statuses knowledge.StatusFetcher) error {
 	fmt.Printf("Using inference server at %v\n", backend.BaseURL)
 
 	llm, err := NewBackend(backend)
@@ -134,7 +134,10 @@ func Client(backend BackendConfig, knowledgeClient *knowledge.OpenSearchClient, 
 		Warn: func(msg string) {
 			fmt.Fprintf(os.Stderr, "Warning: %s\n", msg)
 		},
+		Statuses: statuses,
+		Verbose:  verbose,
 	}
+	session.warnAboutBases()
 
 	// Saved-chat history is stored client-locally in daemonless mode. chatID pins
 	// the record this session saves to, so a second /save updates it in place.
