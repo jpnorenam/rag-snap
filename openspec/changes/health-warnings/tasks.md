@@ -22,8 +22,8 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Verify `ui-conventions` compliance for the changed screens: both themes, 620px with no horizontal page scroll, keyboard-only pass (banner link reachable, chip suffix read with the chip's name), `--vf-*` tokens only, all four view states unchanged
-- [ ] 4.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check`, the Go integration tests and the UI tests, and verify they pass
+- [x] 4.1 Verify `ui-conventions` compliance for the changed screens: both themes, 620px with no horizontal page scroll, keyboard-only pass (banner link reachable, chip suffix read with the chip's name), `--vf-*` tokens only, all four view states unchanged
+- [x] 4.2 Run `make all` (lint compared with `--new-from-rev` for issues predating the change), `make spec-check`, the Go integration tests and the UI tests, and verify they pass
 - [ ] 4.3 Build and install the snap, then end to end with a base holding a stale source (set its interval to 1 day) and a source with an update available: `knowledge search`, `chat` (start, `/use-knowledge`, `/search`) and `answer batch` in daemon and direct mode print the lines; the UI chips and banner show them on chat, search and answer; refreshing the base from another tab clears the UI warning without a reload
 
 ## Workflow follow-up
