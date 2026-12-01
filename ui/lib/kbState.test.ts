@@ -39,13 +39,18 @@ test("originKindLabel names each kind in words", () => {
   assert.equal(originKindLabel(undefined), "Unknown");
 });
 
-test("splitRepoLocation splits at the first colon", () => {
+test("splitRepoLocation splits at the first colon after the host", () => {
   assert.deepEqual(splitRepoLocation("opendev.org/openstack/nova:doc/source/index.rst"), {
     repository: "opendev.org/openstack/nova",
     path: "doc/source/index.rst",
   });
   assert.deepEqual(splitRepoLocation("octocat/Spoon-Knife:a:b.md"), { repository: "octocat/Spoon-Knife", path: "a:b.md" });
   assert.deepEqual(splitRepoLocation("no-path"), { repository: "no-path", path: "" });
+  // A Gitea server on a non-default port.
+  assert.deepEqual(splitRepoLocation("gitea.local:3000/org/repo:docs/a.md"), {
+    repository: "gitea.local:3000/org/repo",
+    path: "docs/a.md",
+  });
 });
 
 test("reviewIntervalText", () => {

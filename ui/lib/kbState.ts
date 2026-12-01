@@ -67,10 +67,11 @@ export function isRepoOrigin(origin?: SourceOrigin): boolean {
 }
 
 // splitRepoLocation splits a repository file location "<repository>:<path>"
-// into its parts. The repository never contains ":" (owner/repo, or
-// host/owner/repo), so the first ":" separates them.
+// into its parts. The repository is owner/repo, or host[:port]/owner/repo: a
+// port's ":" comes before the first "/", so the first ":" after it separates
+// the repository from the path (which may itself contain ":").
 export function splitRepoLocation(location: string): { repository: string; path: string } {
-  const i = location.indexOf(":");
+  const i = location.indexOf(":", Math.max(location.indexOf("/"), 0));
   if (i < 0) return { repository: location, path: "" };
   return { repository: location.slice(0, i), path: location.slice(i + 1) };
 }
