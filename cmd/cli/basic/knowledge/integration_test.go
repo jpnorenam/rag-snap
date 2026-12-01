@@ -732,6 +732,54 @@ func TestIntegrationSweep(t *testing.T) {
 	}
 }
 
+// TestIntegrationSweepRace: a rebuild that switches its alias and releases
+// its lock after the sweep has listed generations must not lose the
+// generation it now serves.
+func TestIntegrationSweepRace(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	kb := fmt.Sprintf("itest-swrace-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	if err := c.getOrCreateIndex(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	oldGen, _ := c.ResolveGeneration(ctx, alias)
+	newGen := GenerationName(kb, time.Now().Add(time.Second))
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_ = c.deleteConcreteIndex(ctx, oldGen)
+		_ = c.deleteConcreteIndex(ctx, newGen)
+	})
+	// The rebuild has built newGen (unaliased) and holds no lock yet visible
+	// to the sweep: it finishes right after the sweep's listing.
+	if code := rawRequest(t, c, http.MethodPut, "/"+newGen, ""); code != http.StatusOK {
+		t.Fatalf("creating %s: HTTP %d", newGen, code)
+	}
+	sweepListed = func() {
+		if err := c.switchAlias(ctx, alias, oldGen, newGen); err != nil {
+			t.Errorf("switching the alias: %v", err)
+		}
+	}
+	t.Cleanup(func() { sweepListed = func() {} })
+
+	removed, err := c.SweepGenerations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contains(removed, newGen) {
+		t.Errorf("the sweep removed %s, which the base switched to after the listing", newGen)
+	}
+	if exists, _ := c.IndexExists(ctx, newGen); !exists {
+		t.Errorf("%s is gone", newGen)
+	}
+	if served, _ := c.ResolveGeneration(ctx, alias); served != newGen {
+		t.Errorf("the base serves %q, want %q", served, newGen)
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

@@ -74,6 +74,10 @@ func (c *OpenSearchClient) listGenerations(ctx context.Context) ([]string, error
 	return out, nil
 }
 
+// sweepListed runs after the sweep has listed generations and aliases; tests
+// use it to finish a rebuild at that moment.
+var sweepListed = func() {}
+
 // SweepGenerations removes generations that no base serves and no live
 // rebuild lock protects, with their source records: what a crashed or
 // interrupted rebuild leaves behind. A generation of a base being rebuilt
@@ -87,23 +91,31 @@ func (c *OpenSearchClient) SweepGenerations(ctx context.Context) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	sweepListed()
 
-	at := time.Now()
-	locked := make(map[string]bool)
 	var removed []string
 	for _, gen := range unaliasedGenerations(generations, aliases) {
 		kb, ok := kbFromGeneration(gen)
 		if !ok {
 			continue // not named by us; leave it alone
 		}
-		isLocked, seen := locked[kb]
-		if !seen {
-			if isLocked, err = c.liveLock(ctx, kb, at); err != nil {
-				return removed, err
-			}
-			locked[kb] = isLocked
+		// The lock is read now, not once per base: a rebuild can finish
+		// between the listing above and here.
+		isLocked, err := c.liveLock(ctx, kb, time.Now())
+		if err != nil {
+			return removed, err
 		}
 		if isLocked {
+			continue
+		}
+		// A rebuild that finished after the listing has switched its alias to
+		// the generation it built and released its lock, so that generation is
+		// unaliased in the listing but served now. Look again, after reading
+		// the lock: a generation served now, or by the time the lock is gone,
+		// is never deleted.
+		if served, err := c.generationServed(ctx, gen); err != nil {
+			return removed, err
+		} else if served {
 			continue
 		}
 		// Records first, as in DeleteKnowledgeBase: an interrupted sweep then
@@ -117,4 +129,20 @@ func (c *OpenSearchClient) SweepGenerations(ctx context.Context) ([]string, erro
 		removed = append(removed, gen)
 	}
 	return removed, nil
+}
+
+// generationServed reports whether a base alias points at gen right now.
+func (c *OpenSearchClient) generationServed(ctx context.Context, gen string) (bool, error) {
+	aliases, err := c.resolveAliases(ctx, aliasPattern)
+	if err != nil {
+		return false, err
+	}
+	for _, gens := range aliases {
+		for _, g := range gens {
+			if g == gen {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
