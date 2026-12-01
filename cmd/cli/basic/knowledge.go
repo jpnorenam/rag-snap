@@ -81,6 +81,7 @@ func KnowledgeCommand(ctx *common.Context) *cobra.Command {
 		cmd.reviewIntervalCommand(),
 		cmd.checkCommand(),
 		cmd.refreshCommand(),
+		cmd.publishCommand(),
 	)
 
 	return cobraCmd

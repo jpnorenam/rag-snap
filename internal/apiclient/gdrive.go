@@ -12,6 +12,33 @@ type GdriveStatus struct {
 	Pending    bool   `json:"pending"`
 	Account    string `json:"account,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// Publish is the separate publish connection (absent on older daemons).
+	Publish GdriveConnection `json:"publish"`
+}
+
+// GdriveConnection is one Drive connection's state.
+type GdriveConnection struct {
+	Connected bool   `json:"connected"`
+	Pending   bool   `json:"pending"`
+	Account   string `json:"account,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// GdrivePublishConnect starts the daemon's publish sign-in (drive.file) and
+// returns the Google consent URL.
+func (c *Client) GdrivePublishConnect(ctx context.Context) (string, error) {
+	var out struct {
+		ConsentURL string `json:"consent_url"`
+	}
+	if err := c.Sync(ctx, "POST", "/1.0/knowledge/gdrive/publish/connect", nil, &out); err != nil {
+		return "", err
+	}
+	return out.ConsentURL, nil
+}
+
+// GdrivePublishDisconnect deletes the daemon's publish token.
+func (c *Client) GdrivePublishDisconnect(ctx context.Context) error {
+	return c.Sync(ctx, "POST", "/1.0/knowledge/gdrive/publish/disconnect", nil, nil)
 }
 
 // GdriveArchive is one .tar.gz archive found in Drive.

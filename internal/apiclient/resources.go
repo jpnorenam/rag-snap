@@ -573,6 +573,12 @@ func (c *Client) RefreshKnowledge(ctx context.Context, name, source, group strin
 	return c.Async(ctx, "POST", "/1.0/knowledge/"+url.PathEscape(name)+"/refresh", refreshBody(source, group))
 }
 
+// PublishKnowledge starts publishing a base to a Drive folder and returns the
+// operation URL.
+func (c *Client) PublishKnowledge(ctx context.Context, name, folderURL string) (string, error) {
+	return c.Async(ctx, "POST", "/1.0/knowledge/"+url.PathEscape(name)+"/publish", map[string]any{"folder_url": folderURL})
+}
+
 func refreshBody(source, group string) map[string]any {
 	body := map[string]any{}
 	if source != "" {

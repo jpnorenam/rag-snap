@@ -87,10 +87,12 @@ type Server struct {
 	// resolved listen address, set when the loopback listener is enabled.
 	loopbackSrv        *http.Server
 	loopbackListenAddr string
-	// gdrive holds at most one in-progress Google Drive OAuth flow, guarded by
-	// gdriveMu. See handlers_gdrive.go.
-	gdriveMu sync.Mutex
-	gdrive   gdriveFlowState
+	// gdrive and gdrivePublish each hold at most one in-progress Google Drive
+	// OAuth flow (read-only and publish), guarded by gdriveMu. See
+	// handlers_gdrive.go.
+	gdriveMu      sync.Mutex
+	gdrive        gdriveFlowState
+	gdrivePublish gdriveFlowState
 	// driveSourceHook, when set (tests only), replaces the daemon's Drive
 	// connection for subscription handlers. Guarded by gdriveMu.
 	driveSourceHook driveSourceFunc
@@ -326,12 +328,15 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgePatch))
 	mux.HandleFunc("DELETE /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgeDelete))
 	mux.HandleFunc("POST /1.0/knowledge/{name}/export", s.requireAuth(s.handleKnowledgeExport))
+	mux.HandleFunc("POST /1.0/knowledge/{name}/publish", s.requireAuth(s.handleKnowledgePublish))
 	mux.HandleFunc("GET /1.0/knowledge/{name}/export/{opId}/archive", s.requireAuth(s.handleKnowledgeExportDownload))
 
 	// Google Drive import (OAuth lifecycle, resolution, and archive import).
 	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", s.requireAuth(s.handleGdriveStatus))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", s.requireAuth(s.handleGdriveConnect))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAuth(s.handleGdriveDisconnect))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/publish/connect", s.requireAuth(s.handleGdrivePublishConnect))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/publish/disconnect", s.requireAuth(s.handleGdrivePublishDisconnect))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAuth(s.handleGdriveResolve))
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAuth(s.handleGdriveImport))
 	mux.HandleFunc("GET /1.0/knowledge-subscriptions", s.requireAuth(s.handleSubscriptionsList))

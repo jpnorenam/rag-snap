@@ -31,6 +31,42 @@ type gdriveStatusView struct {
 	Pending    bool   `json:"pending"`
 	Account    string `json:"account,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// Publish is the separate publish (drive.file) connection.
+	Publish gdriveConnectionView `json:"publish"`
+}
+
+// gdriveConnectionView is one Drive connection's state.
+type gdriveConnectionView struct {
+	Connected bool   `json:"connected"`
+	Pending   bool   `json:"pending"`
+	Account   string `json:"account,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// flowSlot is the flow state of a connection kind. The caller holds gdriveMu.
+func (s *Server) flowSlot(kind knowledge.DriveTokenKind) *gdriveFlowState {
+	if kind == knowledge.DrivePublish {
+		return &s.gdrivePublish
+	}
+	return &s.gdrive
+}
+
+// connectionStatus reports one connection: its flow state, and whether a
+// usable token is stored (with the account, best-effort).
+func (s *Server) connectionStatus(ctx context.Context, kind knowledge.DriveTokenKind, configured bool) gdriveConnectionView {
+	s.gdriveMu.Lock()
+	slot := s.flowSlot(kind)
+	view := gdriveConnectionView{Pending: slot.pending, Error: slot.lastError}
+	s.gdriveMu.Unlock()
+	if configured && !view.Pending {
+		if token, err := knowledge.DriveAccessTokenFor(ctx, s.ctx.Config, kind); err == nil && token != "" {
+			view.Connected = true
+			if email, err := knowledge.GetDriveAccountEmail(ctx, token); err == nil {
+				view.Account = email
+			}
+		}
+	}
+	return view
 }
 
 // swagger:route GET /1.0/knowledge/gdrive/status knowledge gdriveStatus
@@ -45,23 +81,13 @@ type gdriveStatusView struct {
 //	  200: syncResponse
 //	  403: errorResponse
 func (s *Server) handleGdriveStatus(w http.ResponseWriter, r *http.Request) {
-	view := gdriveStatusView{Configured: knowledge.DriveConfigured(s.ctx.Config)}
-
-	s.gdriveMu.Lock()
-	view.Pending = s.gdrive.pending
-	view.Error = s.gdrive.lastError
-	s.gdriveMu.Unlock()
-
-	if view.Configured && !view.Pending {
-		if token, err := knowledge.DriveAccessToken(r.Context(), s.ctx.Config); err == nil && token != "" {
-			view.Connected = true
-			// Account email is best-effort; omit it on failure.
-			if email, err := knowledge.GetDriveAccountEmail(r.Context(), token); err == nil {
-				view.Account = email
-			}
-		}
-	}
-	respondSync(w, view)
+	configured := knowledge.DriveConfigured(s.ctx.Config)
+	read := s.connectionStatus(r.Context(), knowledge.DriveReadOnly, configured)
+	respondSync(w, gdriveStatusView{
+		Configured: configured,
+		Connected:  read.Connected, Pending: read.Pending, Account: read.Account, Error: read.Error,
+		Publish: s.connectionStatus(r.Context(), knowledge.DrivePublish, configured),
+	})
 }
 
 // gdriveConnectView is the body of POST /1.0/knowledge/gdrive/connect.
@@ -83,13 +109,36 @@ type gdriveConnectView struct {
 //	  412: errorResponse
 //	  500: errorResponse
 func (s *Server) handleGdriveConnect(w http.ResponseWriter, _ *http.Request) {
+	s.startGdriveFlow(w, knowledge.DriveReadOnly)
+}
+
+// swagger:route POST /1.0/knowledge/gdrive/publish/connect knowledge gdrivePublishConnect
+//
+// Start the Google Drive publish OAuth flow.
+//
+// Like gdrive/connect, but asks for the drive.file scope (only files this app
+// creates) and stores a separate publish token. It never supersedes a pending
+// read-only flow, nor the reverse.
+//
+//	Responses:
+//	  200: syncResponse
+//	  403: errorResponse
+//	  412: errorResponse
+//	  500: errorResponse
+func (s *Server) handleGdrivePublishConnect(w http.ResponseWriter, _ *http.Request) {
+	s.startGdriveFlow(w, knowledge.DrivePublish)
+}
+
+// startGdriveFlow starts a background OAuth flow for kind and responds with
+// its consent URL.
+func (s *Server) startGdriveFlow(w http.ResponseWriter, kind knowledge.DriveTokenKind) {
 	if !knowledge.DriveConfigured(s.ctx.Config) {
 		respondError(w, http.StatusPreconditionFailed,
 			"Google Drive is not configured: set gdrive.client.id and gdrive.client.secret (package config)")
 		return
 	}
 
-	flow, err := knowledge.StartDriveOAuthFlow(s.ctx.Config)
+	flow, err := knowledge.StartDriveOAuthFlowFor(s.ctx.Config, kind)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,14 +149,15 @@ func (s *Server) handleGdriveConnect(w http.ResponseWriter, _ *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), gdriveFlowTimeout)
 
 	s.gdriveMu.Lock()
-	// Supersede any prior pending flow.
-	if s.gdrive.cancel != nil {
-		s.gdrive.cancel()
+	// Supersede any prior pending flow of the same kind.
+	slot := s.flowSlot(kind)
+	if slot.cancel != nil {
+		slot.cancel()
 	}
-	s.gdrive = gdriveFlowState{flow: flow, pending: true, cancel: cancel}
+	*slot = gdriveFlowState{flow: flow, pending: true, cancel: cancel}
 	s.gdriveMu.Unlock()
 
-	go s.awaitGdriveFlow(ctx, cancel, flow)
+	go s.awaitGdriveFlow(ctx, cancel, flow, kind)
 
 	respondSync(w, gdriveConnectView{ConsentURL: flow.ConsentURL()})
 }
@@ -115,26 +165,32 @@ func (s *Server) handleGdriveConnect(w http.ResponseWriter, _ *http.Request) {
 // awaitGdriveFlow blocks on the OAuth callback, persists the token on success,
 // and records the outcome — but only while this flow is still the active one, so
 // a superseded flow cannot clobber a newer flow's state.
-func (s *Server) awaitGdriveFlow(ctx context.Context, cancel context.CancelFunc, flow *knowledge.DriveOAuthFlow) {
+func (s *Server) awaitGdriveFlow(ctx context.Context, cancel context.CancelFunc, flow *knowledge.DriveOAuthFlow, kind knowledge.DriveTokenKind) {
 	defer cancel()
 	tok, err := flow.Await(ctx, gdriveFlowTimeout)
+	s.finishGdriveFlow(flow, kind, tok, err)
+}
 
+// finishGdriveFlow records a flow's outcome and stores its token, unless a
+// newer flow of the same kind superseded it.
+func (s *Server) finishGdriveFlow(flow *knowledge.DriveOAuthFlow, kind knowledge.DriveTokenKind, tok *knowledge.DriveToken, err error) {
 	s.gdriveMu.Lock()
 	defer s.gdriveMu.Unlock()
-	if s.gdrive.flow != flow {
+	slot := s.flowSlot(kind)
+	if slot.flow != flow {
 		return // superseded by a newer flow; leave its state untouched
 	}
-	s.gdrive.pending = false
-	s.gdrive.cancel = nil
+	slot.pending = false
+	slot.cancel = nil
 	if err != nil {
-		s.gdrive.lastError = err.Error()
+		slot.lastError = err.Error()
 		return
 	}
-	if err := knowledge.SaveDriveToken(tok); err != nil {
-		s.gdrive.lastError = err.Error()
+	if err := knowledge.SaveDriveTokenFor(kind, tok); err != nil {
+		slot.lastError = err.Error()
 		return
 	}
-	s.gdrive.lastError = ""
+	slot.lastError = ""
 }
 
 // swagger:route POST /1.0/knowledge/gdrive/disconnect knowledge gdriveDisconnect
@@ -148,12 +204,31 @@ func (s *Server) awaitGdriveFlow(ctx context.Context, cancel context.CancelFunc,
 //	  403: errorResponse
 //	  500: errorResponse
 func (s *Server) handleGdriveDisconnect(w http.ResponseWriter, _ *http.Request) {
-	if err := knowledge.DeleteDriveToken(); err != nil {
+	s.disconnectGdrive(w, knowledge.DriveReadOnly)
+}
+
+// swagger:route POST /1.0/knowledge/gdrive/publish/disconnect knowledge gdrivePublishDisconnect
+//
+// Disconnect Google Drive publishing.
+//
+// Deletes only the publish token; the read-only connection is unchanged.
+//
+//	Responses:
+//	  200: syncResponse
+//	  403: errorResponse
+//	  500: errorResponse
+func (s *Server) handleGdrivePublishDisconnect(w http.ResponseWriter, _ *http.Request) {
+	s.disconnectGdrive(w, knowledge.DrivePublish)
+}
+
+// disconnectGdrive deletes kind's token.
+func (s *Server) disconnectGdrive(w http.ResponseWriter, kind knowledge.DriveTokenKind) {
+	if err := knowledge.DeleteDriveTokenFor(kind); err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.gdriveMu.Lock()
-	s.gdrive.lastError = ""
+	s.flowSlot(kind).lastError = ""
 	s.gdriveMu.Unlock()
 	respondSync(w, map[string]string{"status": "disconnected"})
 }
