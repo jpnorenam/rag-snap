@@ -175,5 +175,9 @@ func (pp *PendingPublish) Run(ctx context.Context) (*PublishReport, error) {
 		}
 		return nil, err
 	}
-	return &PublishReport{Base: pp.base, File: *up, Folder: pp.folderID, Warnings: pp.warnings}, nil
+	// Only after a successful upload: keep it and the previous one, trash the
+	// rest of this account's uploads of the archive.
+	removed, trimWarnings := trimOwnUploads(ctx, pp.folderID, name, pp.token)
+	return &PublishReport{Base: pp.base, File: *up, Folder: pp.folderID, Removed: removed,
+		Warnings: append(append([]string{}, pp.warnings...), trimWarnings...)}, nil
 }

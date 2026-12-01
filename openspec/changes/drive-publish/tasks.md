@@ -10,10 +10,10 @@
 
 ## 2. Publish
 
-- [ ] 2.1 Add `ListOwnUploads` and `TrashDriveFile`, and the trim to the newest two after a successful upload (trash, not delete; failures become report warnings); unit tests against a fake Drive for 0, 1, 2 and 4 earlier uploads and for a trash failure
-- [ ] 2.2 Complete `PublishKnowledgeBase`: refusals (non-folder URL, subscribed, legacy, empty base, no publish token) before exporting, the `publish` lock action with renewal during the upload, temp-dir cleanup on every path, the health warning in the report; unit tests for each refusal and an integration test against OpenSearch with a fake Drive that the archive uploaded is the base's export and the lock is released
-- [ ] 2.3 `POST /1.0/knowledge/{name}/publish` as an operation (404, 400, 409 as specified; `bytes_done`/`bytes_total`; report in metadata); handler tests for each status
-- [ ] 2.4 CLI report printer shared by both modes (file, size, link, removed count, warnings); printer tests
+- [x] 2.1 Add `ListOwnUploads` and `TrashDriveFile`, and the trim to the newest two after a successful upload (trash, not delete; failures become report warnings); unit tests against a fake Drive for 0, 1, 2 and 4 earlier uploads and for a trash failure
+- [x] 2.2 Complete `PublishKnowledgeBase`: refusals (non-folder URL, subscribed, legacy, empty base, no publish token) before exporting, the `publish` lock action with renewal during the upload, temp-dir cleanup on every path, the health warning in the report; unit tests for each refusal and an integration test against OpenSearch with a fake Drive that the archive uploaded is the base's export and the lock is released
+- [x] 2.3 `POST /1.0/knowledge/{name}/publish` as an operation (404, 400, 409 as specified; `bytes_done`/`bytes_total`; report in metadata); handler tests for each status
+- [x] 2.4 CLI report printer shared by both modes (file, size, link, removed count, warnings); printer tests
 
 ## 3. UI
 

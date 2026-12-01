@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,6 +44,8 @@ func TestIntegrationPublish(t *testing.T) {
 
 	u := &fakeUpload{failChunk: -1}
 	uploadFixture(t, u, 1) // points the upload endpoint at the fake server
+	own := &fakeOwnFiles{ids: []string{"new", "previous", "oldest"}}
+	own.serve(t)
 	token := "tok"
 	p := &Publisher{Client: c, ReviewDays: 30, AccessToken: func(context.Context) (string, error) { return token, nil }}
 	folder := "https://drive.google.com/drive/folders/folder123"
@@ -65,6 +68,17 @@ func TestIntegrationPublish(t *testing.T) {
 		t.Fatalf("a refused publish uploaded %d chunks", u.chunks)
 	}
 
+	// An old source: subscribers would inherit it, so the publish warns.
+	gen, err := c.ResolveGeneration(ctx, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().AddDate(0, 0, -60).Format(DateFormat)
+	if err := c.updateSourceFields(ctx, gen, "doc", map[string]any{"last_changed_at": old, "last_checked_at": old, "ingested_at": old}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+
 	token = "tok"
 	pending, err := p.Begin(ctx, kb, folder)
 	if err != nil {
@@ -83,6 +97,10 @@ func TestIntegrationPublish(t *testing.T) {
 	}
 	if live, _ := c.liveLock(ctx, kb, time.Now()); live {
 		t.Error("the publish left the base locked")
+	}
+	// The oldest of this account's uploads went to the trash.
+	if rep.Removed != 1 || fmt.Sprint(own.trashed) != "[oldest]" || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "1 of 1 source stale") {
+		t.Errorf("trim: removed %d, trashed %v, warnings %v", rep.Removed, own.trashed, rep.Warnings)
 	}
 
 	// What arrived is the base's export archive.
@@ -104,5 +122,40 @@ func TestIntegrationPublish(t *testing.T) {
 	}
 	if !contains(files, kb+"-export/manifest.json") {
 		t.Errorf("archive entries %v lack the manifest", files)
+	}
+}
+
+// A failed upload lists and trashes nothing.
+func TestIntegrationPublishFailedUploadKeepsUploads(t *testing.T) {
+	requireElasticdump(t)
+	c := integrationClient(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-publishfail-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_, _ = c.SweepGenerations(ctx)
+	})
+	if _, err := c.Rebuild(ctx, alias, RebuildOptions{Load: loadDocs(t, c, kb, "doc", 2)}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+	u := &fakeUpload{failChunk: 0, failStatus: 403}
+	uploadFixture(t, u, 1)
+	own := &fakeOwnFiles{ids: []string{"a", "b", "c"}}
+	own.serve(t)
+	p := &Publisher{Client: c, ReviewDays: 30, AccessToken: func(context.Context) (string, error) { return "tok", nil }}
+	pending, err := p.Begin(ctx, kb, "https://drive.google.com/drive/folders/folder123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pending.Run(ctx); err == nil {
+		t.Fatal("a 403 upload succeeded")
+	}
+	if own.query != "" || len(own.trashed) != 0 {
+		t.Errorf("a failed upload listed (%q) or trashed %v", own.query, own.trashed)
+	}
+	if live, _ := c.liveLock(ctx, kb, time.Now()); live {
+		t.Error("a failed publish left the base locked")
 	}
 }

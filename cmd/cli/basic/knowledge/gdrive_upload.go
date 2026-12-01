@@ -253,3 +253,93 @@ func driveErrorMessage(body []byte) string {
 	}
 	return strings.TrimSpace(string(body))
 }
+
+// keepUploads is how many of this account's uploads of an archive a publish
+// keeps: the new one, and the previous one as a fallback.
+const keepUploads = 2
+
+// ownUpload is one file this app uploaded with the publish connection.
+type ownUpload struct {
+	ID      string `json:"id"`
+	Created string `json:"createdTime"`
+}
+
+// listOwnUploads lists this connection's files named name in folderID, newest
+// first. With the drive.file scope Drive returns only files this app created
+// with this account, so uploads by others or by hand never appear.
+func listOwnUploads(ctx context.Context, folderID, name, accessToken string) ([]ownUpload, error) {
+	q := url.Values{
+		"q": {fmt.Sprintf("'%s' in parents and name = '%s' and trashed = false",
+			driveQueryEscape(folderID), driveQueryEscape(name))},
+		"orderBy":  {"createdTime desc"},
+		"fields":   {"files(id,createdTime)"},
+		"pageSize": {"100"},
+	}
+	setAllDrives(q, true)
+	resp, err := driveGET(ctx, &http.Client{Timeout: 30 * time.Second}, driveAPIBase+"?"+q.Encode(), accessToken)
+	if err != nil {
+		return nil, fmt.Errorf("listing uploads: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("listing uploads: HTTP %d: %s", resp.StatusCode, driveErrorMessage(body))
+	}
+	var page struct {
+		Files []ownUpload `json:"files"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, fmt.Errorf("parsing upload listing: %w", err)
+	}
+	return page.Files, nil
+}
+
+// trashDriveFile moves a file to the Drive trash, where it can be restored
+// for 30 days.
+func trashDriveFile(ctx context.Context, fileID, accessToken string) error {
+	q := url.Values{}
+	setAllDrives(q, false)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, driveAPIBase+"/"+url.PathEscape(fileID)+"?"+q.Encode(), //nolint:gosec // fixed Drive API base
+		strings.NewReader(`{"trashed":true}`))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, driveErrorMessage(body))
+	}
+	return nil
+}
+
+// trimOwnUploads keeps this account's newest keepUploads uploads of name in
+// folderID and trashes the rest. It returns how many it trashed and a warning
+// per failure; a failure never undoes the publish.
+func trimOwnUploads(ctx context.Context, folderID, name, accessToken string) (removed int, warnings []string) {
+	uploads, err := listOwnUploads(ctx, folderID, name, accessToken)
+	if err != nil {
+		return 0, []string{fmt.Sprintf("older uploads of %s were not cleaned up: %v", name, err)}
+	}
+	if len(uploads) <= keepUploads {
+		return 0, nil
+	}
+	for _, u := range uploads[keepUploads:] {
+		if err := trashDriveFile(ctx, u.ID, accessToken); err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not move the upload of %s from %s to the trash: %v", name, u.Created, err))
+			continue
+		}
+		removed++
+	}
+	return removed, warnings
+}
+
+// driveQueryEscape escapes a value for a Drive query string literal.
+func driveQueryEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
+}

@@ -65,6 +65,9 @@ func (s *Server) handleKnowledgePublish(w http.ResponseWriter, r *http.Request) 
 		Client:     client,
 		ReviewDays: knowledge.ReviewDays(s.ctx.Config),
 		AccessToken: func(ctx context.Context) (string, error) {
+			if !knowledge.DriveConfigured(s.ctx.Config) {
+				return "", nil // reads as not connected
+			}
 			return knowledge.DriveAccessTokenFor(ctx, s.ctx.Config, knowledge.DrivePublish)
 		},
 	}
