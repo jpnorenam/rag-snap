@@ -53,13 +53,13 @@ type conversation struct {
 	temperature *float64
 }
 
-// turnRequest builds the request for the next turn: the history plus prompt as
-// the new user message. The history itself is not modified, so an augmented RAG
-// prompt can be sent without being stored.
-func (c *conversation) turnRequest(prompt string) Request {
-	messages := make([]Message, len(c.history), len(c.history)+1)
-	copy(messages, c.history)
-	messages = append(messages, Message{Role: RoleUser, Content: prompt})
+// turnRequest builds the request for the next turn: the history as the model
+// sees it (see modelHistory) plus prompt as the new user message. The history
+// itself is not modified, so an augmented RAG prompt can be sent without being
+// stored. answerSources holds the cited sources of each assistant message, in
+// order (see Session.AnswerSources).
+func (c *conversation) turnRequest(prompt string, answerSources [][]CitedSource) Request {
+	messages := append(c.modelHistory(answerSources), Message{Role: RoleUser, Content: prompt})
 	return Request{
 		Model:       c.model,
 		System:      c.system,
@@ -67,6 +67,29 @@ func (c *conversation) turnRequest(prompt string) Request {
 		Temperature: c.temperature,
 		Purpose:     PurposeChat,
 	}
+}
+
+// modelHistory returns a copy of the history with each assistant message's
+// citation markers removed; the k-th assistant message gets answerSources[k].
+// Markers are numbered per answer for the reader (see citeAnswer), so an
+// earlier answer's [1] names a different document than the next turn's
+// context [1]. Left in, the model could reuse it and credit the wrong document.
+// The stored history keeps the markers, for saving and display. Bracketed
+// numbers that cite nothing are prose and stay.
+func (c *conversation) modelHistory(answerSources [][]CitedSource) []Message {
+	messages := make([]Message, len(c.history), len(c.history)+1)
+	copy(messages, c.history)
+	answer := 0
+	for i, m := range messages {
+		if m.Role != RoleAssistant {
+			continue
+		}
+		if answer < len(answerSources) && len(answerSources[answer]) > 0 {
+			messages[i].Content = stripMarkers(m.Content, answerSources[answer])
+		}
+		answer++
+	}
+	return messages
 }
 
 // record appends a finished turn: the original prompt (not the augmented one)
@@ -254,7 +277,7 @@ func (ls *LiveSession) Prompt(ctx context.Context, text string, emit StreamFunc,
 		// warning frame on this turn's stream instead of staying in the logs.
 		ls.session.Warn = func(msg string) { _ = emit(TokenWarning, msg) }
 		defer func() { ls.session.Warn = nil }()
-		lexicalQuery = rewriteSearchQuery(ls.backend, ls.conv.model, ls.conv.history, text, ls.verbose)
+		lexicalQuery = rewriteSearchQuery(ls.backend, ls.conv.model, ls.conv.modelHistory(ls.session.AnswerSources), text, ls.verbose)
 		ragContext, retrieved, _ = retrieveContext(ls.session, text, lexicalQuery, ls.verbose)
 	}
 
@@ -274,7 +297,7 @@ func (ls *LiveSession) Prompt(ctx context.Context, text string, emit StreamFunc,
 	// the answer cites a new document, emitSources receives the sources cited
 	// so far, ahead of the text carrying the new marker.
 	cites := newCitationStream(retrieved, emit, emitSources)
-	reply, err := ls.backend.Stream(ctx, ls.conv.turnRequest(llmPrompt), cites.Emit)
+	reply, err := ls.backend.Stream(ctx, ls.conv.turnRequest(llmPrompt, ls.session.AnswerSources), cites.Emit)
 	if err == nil {
 		err = cites.Flush()
 	}

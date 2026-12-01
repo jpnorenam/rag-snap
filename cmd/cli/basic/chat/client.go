@@ -311,7 +311,7 @@ func handlePrompt(backend Backend, conv *conversation, prompt string, session *S
 	ragContext := ""
 	var retrieved []CitedSource
 	if hasContext {
-		lexicalQuery = rewriteSearchQuery(backend, conv.model, conv.history, prompt, verbose)
+		lexicalQuery = rewriteSearchQuery(backend, conv.model, conv.modelHistory(session.AnswerSources), prompt, verbose)
 		// Retrieve RAG context from knowledge base (no-op when unavailable).
 		ragContext, retrieved, _ = retrieveContext(session, prompt, lexicalQuery, verbose)
 	}
@@ -329,7 +329,7 @@ func handlePrompt(backend Backend, conv *conversation, prompt string, session *S
 
 	// The augmented prompt is sent to the API, but only the original prompt is
 	// kept in history.
-	req := conv.turnRequest(llmPrompt)
+	req := conv.turnRequest(llmPrompt, session.AnswerSources)
 
 	if verbose {
 		reqDebugString, _ := json.Marshal(req)
