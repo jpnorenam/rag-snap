@@ -210,4 +210,3 @@ func TestIntegrationPublishLockTakenOver(t *testing.T) {
 		t.Error("the publish released the other process's lock")
 	}
 }
-
