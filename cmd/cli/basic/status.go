@@ -2,6 +2,7 @@ package basic
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -20,6 +21,8 @@ type statusCommand struct {
 	format string
 }
 
+// StatusCommand builds the `status` command, which reports the state of the
+// configured services and models.
 func StatusCommand(ctx *common.Context) *cobra.Command {
 	var cmd statusCommand
 	cmd.Context = ctx
@@ -49,7 +52,7 @@ func (cmd *statusCommand) run(_ *cobra.Command, _ []string) error {
 
 	switch cmd.format {
 	case "json":
-		statusText, err = cmd.statusJson()
+		statusText, err = cmd.statusJSON()
 		if err != nil {
 			return fmt.Errorf("error getting json status: %w", err)
 		}
@@ -77,27 +80,31 @@ func (cmd *statusCommand) statusYaml() (string, error) {
 	}
 	yamlStr, err := yaml.Marshal(statusStr)
 	if err != nil {
-		return "", fmt.Errorf("error marshalling yaml: %w", err)
+		return "", fmt.Errorf("error marshaling yaml: %w", err)
 	}
 	return string(yamlStr), nil
 }
 
-func (cmd *statusCommand) statusJson() (string, error) {
+func (cmd *statusCommand) statusJSON() (string, error) {
 	statusStr, err := cmd.statusStruct()
 	if err != nil {
 		return "", fmt.Errorf("error getting status: %w", err)
 	}
 	jsonStr, err := json.MarshalIndent(statusStr, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("error marshalling json: %w", err)
+		return "", fmt.Errorf("error marshaling json: %w", err)
 	}
 	return string(jsonStr), nil
 }
 
+// Status is the machine-readable report printed by `status --format`.
 type Status struct {
 	Models    map[string]string `json:"models" yaml:"models"`
 	Services  map[string]string `json:"services" yaml:"services"`
 	Endpoints map[string]string `json:"endpoints" yaml:"endpoints"`
+	// Kapa is the kapa.ai integration as this CLI sees it. The ragd daemon
+	// reads KAPA_API_KEY from its own environment, which may differ.
+	Kapa knowledge.KapaStatus `json:"kapa" yaml:"kapa"`
 }
 
 func (cmd *statusCommand) statusStruct() (*Status, error) {
@@ -119,7 +126,7 @@ func (cmd *statusCommand) statusStruct() (*Status, error) {
 		statusStr.Services[serviceApp] = service.Current
 	}
 
-	endpoints, err := serverApiUrls(cmd.Context)
+	endpoints, err := serverAPIURLs(cmd.Context)
 	if err != nil {
 		return nil, fmt.Errorf("error getting server api endpoints: %w", err)
 	}
@@ -128,9 +135,20 @@ func (cmd *statusCommand) statusStruct() (*Status, error) {
 	// Populate model information
 	statusStr.Models = make(map[string]string)
 
-	// LLM model name from the inference server (best-effort)
-	if llmName, err := chat.FindModelName(endpoints[openAi]); err == nil {
-		statusStr.Models["llm"] = llmName
+	// LLM model name (best-effort): listed by the inference server, or the
+	// configured chat.model when the backend cannot list models (Bedrock's
+	// OpenAI-compatible route, or chat.api=anthropic, which never lists).
+	if backend, err := chatBackend(cmd.Context, endpoints); err == nil {
+		configured, _ := getConfigString(cmd.Context, confChatModel)
+		if backend.API == chat.APIAnthropic {
+			if configured != "" {
+				statusStr.Models["llm"] = configured
+			}
+		} else if llmName, err := chat.FindModelName(backend); err == nil {
+			statusStr.Models["llm"] = llmName
+		} else if errors.Is(err, chat.ErrModelListingUnsupported) && configured != "" {
+			statusStr.Models["llm"] = configured
+		}
 	}
 
 	// Embedding model name and OpenSearch model ID
@@ -144,6 +162,8 @@ func (cmd *statusCommand) statusStruct() (*Status, error) {
 	if rerankModelID != "" {
 		statusStr.Models["reranker"] = fmt.Sprintf("%s (%s)", knowledge.DefaultCrossEncoderName, rerankModelID)
 	}
+
+	statusStr.Kapa = kapaStatus(cmd.Context)
 
 	return &statusStr, nil
 }

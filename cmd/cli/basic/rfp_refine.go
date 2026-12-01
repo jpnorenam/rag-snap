@@ -31,7 +31,13 @@ func rfpPrintRefineSummary(origLen int, results []chat.RefinedQuestion) {
 // improvement, shows a summary, and asks the user to accept or reject.
 // On any error it prints a warning and returns the original questions unchanged.
 func rfpMaybeRefineQuestions(ctx *common.Context, questions []rfp.Question) []rfp.Question {
-	apiUrls, err := serverApiUrls(ctx)
+	apiUrls, err := serverAPIURLs(ctx)
+	if err != nil {
+		fmt.Printf("LLM not configured — skipping question refinement (%v).\n", err)
+		return questions
+	}
+
+	backend, err := chatBackend(ctx, apiUrls)
 	if err != nil {
 		fmt.Printf("LLM not configured — skipping question refinement (%v).\n", err)
 		return questions
@@ -42,7 +48,7 @@ func rfpMaybeRefineQuestions(ctx *common.Context, questions []rfp.Question) []rf
 	fmt.Printf("\nRefining %d question(s) with LLM...\n", len(questions))
 	stopProgress := common.StartProgressSpinner("Calling LLM")
 
-	refined, raw, refineErr := chat.RefineQuestions(apiUrls[openAi], model, questions)
+	refined, raw, refineErr := chat.RefineQuestions(backend, model, questions)
 	stopProgress()
 
 	if refineErr != nil {

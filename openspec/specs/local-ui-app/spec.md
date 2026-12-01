@@ -6,9 +6,7 @@ Define the browser UI that drives the local `ragd` REST API, replicating the fra
 and visual style of the existing `rag-snap-ui` (Next.js + React + TypeScript + Canonical
 Vanilla Framework) while being a real client of the local API rather than a Firebase-backed
 JSON reviewer. The first delivered experience is interactive chat.
-
 ## Requirements
-
 ### Requirement: UI is a static single-page application
 
 The UI SHALL be built as a client-rendered single-page application that exports to static
@@ -662,6 +660,7 @@ than as all-or-nothing messaging.
 
 - **WHEN** some archives import successfully and others fail
 - **THEN** each archive's success or failure is visible individually in the operations panel
+
 ### Requirement: Status page shows per-service health cards
 
 The UI SHALL provide a `/status/` page whose Status zone renders a list (semantic `<ul>`) of
@@ -823,24 +822,24 @@ re-run the search automatically.
 
 ### Requirement: Search results render full chunks with score and provenance
 
-Each hit SHALL render as one card in ranked order showing: a header with the rank number,
+Each matching hit SHALL render as one card in ranked order showing: a header with the rank number,
 the source ID, the knowledge base name as a non-interactive chip, and the relevance score
 right-aligned to 3 decimals; the chunk's full content preserving paragraph breaks and
 without truncation; and a footer with provenance details in small text. The results region
-SHALL be announced via `aria-live="polite"` as "N results", be preceded by an off-screen
+SHALL be announced via `aria-live="polite"` as "N results", where N counts matching hits only, be preceded by an off-screen
 "Results" heading, and focus SHALL remain in the query input after submit. The source ID
 SHALL render as plain text until a knowledge-detail route exists to link to.
 
 #### Scenario: Result card contents
 
-- **WHEN** a search returns hits
+- **WHEN** a search returns matching hits
 - **THEN** each card shows rank, source ID, KB name chip, and the score to 3 decimals
 - **AND** the complete chunk content renders untruncated with paragraph breaks preserved
-- **AND** the output matches what `k search` prints for the same query (chunks, scores, provenance)
+- **AND** the output matches what `k search` prints for the same query (chunks, scores, provenance, and the matching/similar split)
 
 #### Scenario: Results announced to assistive tech
 
-- **WHEN** a search completes with N hits
+- **WHEN** a search completes with N matching hits
 - **THEN** a polite live region announces "N results" and focus is still in the query input
 
 ### Requirement: Search page distinguishes initial, loading, no-hits, no-KBs, and error states
@@ -848,8 +847,8 @@ SHALL render as plain text until a knowledge-detail route exists to link to.
 The page SHALL implement distinct states: **initial** (no query yet) — an empty state
 explaining hybrid semantic + lexical retrieval with reranking, no LLM, including the CLI
 hint `rag-cli.rag k search "<query>"`; **loading** — a spinner replaces the results area and
-the submit control is disabled to prevent double-submit; **no hits** — a message naming the
-searched bases and suggesting widening the base selection or raising top-k; **no knowledge
+the submit control is disabled to prevent double-submit; **no hits** — shown when no hit matches, a message naming the
+searched bases, stating that no results match the query, and suggesting widening the base selection, followed by the similar-results toggle when similar results exist; **no knowledge
 bases exist** — a caution notification linking to create/ingest a knowledge base first;
 **error** — the standard error notification, with the standard daemon-unreachable message
 for connection failures. No-hits, no-KBs, and error SHALL be visually and semantically
@@ -862,8 +861,9 @@ distinct states.
 
 #### Scenario: No hits vs error are distinct
 
-- **WHEN** a search succeeds with zero hits
+- **WHEN** a search succeeds with zero matching hits
 - **THEN** the UI shows the no-hits message naming the searched bases — not an error notification
+- **AND** offers the similar-results toggle when the response contains similar results
 - **AND** a failed request instead shows a negative notification with the daemon error message
 
 #### Scenario: No knowledge bases exist
@@ -1064,3 +1064,376 @@ emits, so a manifest built in the UI is as ready to route as one built on the co
 
 - **WHEN** a user builds a manifest from a document in the UI
 - **THEN** the written manifest carries the commented `domains:` stub
+
+### Requirement: Build wizard offers an analysis path alongside extraction
+
+The build wizard's upload step SHALL let the user choose how the uploaded document becomes a manifest:
+the existing extraction path, or the analysis path that generates a complete manifest. Extraction SHALL
+remain the default, so the wizard's established behaviour is what an unchanged interaction produces.
+
+When the daemon does not advertise analysis as available, the analysis choice SHALL be shown as
+unavailable with the reason, rather than being hidden or offered and then failing on submit.
+
+The upload step SHALL accept, for the analysis path only, any number of additional context documents
+alongside the primary RFP document, listed so the user can remove one before submitting. The primary
+document SHALL remain distinguishable from the context documents.
+
+Choosing analysis SHALL replace the wizard's remaining steps with the analysis steps rather than
+layering on top of them, so the user is never presented with both a column-selection step and an
+interview.
+
+#### Scenario: Extraction remains the default
+
+- **WHEN** a user uploads a document and submits without changing the path
+- **THEN** the wizard runs the existing extraction flow unchanged
+
+#### Scenario: Adding context documents
+
+- **WHEN** a user selects the analysis path and adds two context documents
+- **THEN** both are listed alongside the primary document, each can be removed before submitting, and the primary document remains identifiable
+
+#### Scenario: Analysis unavailable on this daemon
+
+- **WHEN** the daemon does not advertise analysis as available
+- **THEN** the analysis choice is shown as unavailable with the reason, and the extraction path still works
+
+### Requirement: Triage is reviewed before the interview
+
+After the analysis upload completes, the wizard SHALL present the triage before asking the interview
+questions: the RFP identity, the structure found, the estimated question count, whether OpenStack is in
+scope, whether questions carry several answer fields, and the suggested knowledge bases.
+
+The per-document conveyance report SHALL be shown, so a user can see which documents were read natively
+and which were converted, and reconsider before spending a generation call.
+
+The user SHALL be able to abandon the analysis at this point without generating a manifest.
+
+The triage step SHALL render the initial, loading, empty and error states, and SHALL surface an expired
+analysis session as a recoverable error that returns the user to the upload step rather than as a dead
+end.
+
+#### Scenario: Triage is shown before the interview
+
+- **WHEN** the analysis upload operation completes
+- **THEN** the wizard shows the triage and the per-document conveyance report, and has not yet asked the interview questions
+
+#### Scenario: Abandoning after triage
+
+- **WHEN** a user abandons at the triage step
+- **THEN** no manifest is generated and no further model call is made
+
+#### Scenario: Expired session at generation
+
+- **WHEN** the analysis session has expired by the time the user submits the interview
+- **THEN** the error is surfaced as recoverable and the user is returned to the upload step
+
+### Requirement: Interview is a form conditioned on the triage
+
+The wizard SHALL collect the interview as a form: the target answer length in words, prefilled with the
+configured default; whether that length is a hard limit that must never be exceeded or a soft target
+that may be slightly exceeded, presented as an explicit choice with neither option preselected by
+absence; and the OpenStack flavour.
+
+The OpenStack choice SHALL be presented only when the triage reported that the RFP requires OpenStack.
+When the triage reported OpenStack is not in scope, the control SHALL NOT be rendered.
+
+The form SHALL not permit submission with an answer length that is absent, zero, or not a number, and
+SHALL say what is wrong at the field rather than only on submit.
+
+Submitting SHALL run generation as a tracked asynchronous operation, showing a running state, in the
+same manner as the wizard's existing extraction submit.
+
+#### Scenario: Length prefilled with the configured default
+
+- **WHEN** the interview form is shown
+- **THEN** the answer length is prefilled with the configured default and the hard-or-soft choice is presented explicitly
+
+#### Scenario: OpenStack choice conditioned on triage
+
+- **WHEN** the triage reported that the RFP does not require OpenStack
+- **THEN** the OpenStack flavour control is not rendered
+
+#### Scenario: Invalid answer length
+
+- **WHEN** a user clears the answer length and attempts to submit
+- **THEN** the form reports the problem at the field and does not submit
+
+#### Scenario: Generation runs as a tracked operation
+
+- **WHEN** a user submits the interview
+- **THEN** generation runs as a tracked asynchronous operation with a visible running state
+
+### Requirement: Generated manifest is reviewed with its check findings before running
+
+When generation completes, the wizard SHALL present the generated manifest for review together with its
+check findings, before offering to run it.
+
+The review SHALL show the question count, the knowledge bases and kapa source groups selected, the
+domains with the number of questions each would route, and the generated prompt. The prompt SHALL be
+readable in full rather than only as a truncated preview, since it is the artefact most likely to need
+an edit.
+
+Check findings SHALL be shown at their two severities, visually distinguished by more than colour
+alone. A zero-match domain pattern SHALL read as a warning that may be intentional, not as a failure.
+
+The review SHALL offer the same two actions the wizard's configure step offers — download the manifest
+without running it, and run it — and downloading SHALL produce a YAML manifest that the CLI accepts
+unchanged. A manifest carrying defects SHALL still be downloadable, so the user can fix it by hand.
+
+Generated questions SHALL be editable before running, in the same manner as extracted candidate
+questions, and the check findings shown SHALL correspond to what will actually run.
+
+#### Scenario: Manifest and findings are shown together
+
+- **WHEN** generation completes
+- **THEN** the wizard shows the question count, selected knowledge bases and kapa source groups, the domains with per-domain match counts, the full generated prompt, and the check findings
+
+#### Scenario: Warning reads as a warning
+
+- **WHEN** the findings include a domain pattern matching no question
+- **THEN** it is presented as a warning that may be intentional, distinguished from a defect by more than colour
+
+#### Scenario: Downloading a generated manifest
+
+- **WHEN** a user downloads the generated manifest
+- **THEN** the saved YAML is accepted unchanged by the CLI's `answer batch`
+
+#### Scenario: Editing before running
+
+- **WHEN** a user edits the generated questions and then runs
+- **THEN** the run uses the edited questions and the findings shown reflect what runs
+
+#### Scenario: Defective manifest is still downloadable
+
+- **WHEN** the check findings include a defect
+- **THEN** the manifest can still be downloaded for hand-editing
+
+### Requirement: A manifest can be checked from the UI without running it
+
+The answer screen SHALL let a user check a manifest they supply — one loaded from a file as the run
+flow already accepts — and see its findings, without starting a run.
+
+The findings surface SHALL be the same one the generated-manifest review uses, so a hand-written and a
+generated manifest are reported identically.
+
+#### Scenario: Checking a supplied manifest
+
+- **WHEN** a user supplies a manifest file and asks for it to be checked
+- **THEN** the findings are shown and no run is started
+
+#### Scenario: Same surface for both origins
+
+- **WHEN** a hand-written manifest and a generated manifest carrying the same defects are checked
+- **THEN** the findings are presented identically
+
+### Requirement: A question-count shortfall is presented as a decision
+
+When generation fails with a question-count shortfall, the build wizard SHALL present it as a decision
+for the user rather than a dead end. It SHALL show both the estimated and the produced counts, and say
+that the extraction finished normally, so the gap may be a disagreement about how finely to split rather
+than missing questions. It SHALL show each section's produced count beside its estimate. It SHALL offer
+an explicit action to continue with the produced questions, an action to re-run the extraction with
+more reasoning, and an action to start again from upload.
+
+Continuing SHALL run as a tracked asynchronous operation in the same manner as the original generation,
+and SHALL NOT re-upload the documents. The notice SHALL be distinguished from an error by icon and
+text, not by colour alone, and SHALL follow the wizard's existing notification and view-state
+conventions.
+
+A truncated or empty generation SHALL continue to be presented as an error with no continue action.
+
+#### Scenario: Shortfall offers a continue action
+
+- **WHEN** generation reports a shortfall of 111 questions against an estimate of 168
+- **THEN** the wizard shows both counts and the per-section breakdown, states that extraction finished normally, and offers to continue with 111 questions, re-run with more reasoning, or start again
+
+#### Scenario: Continuing after a shortfall
+
+- **WHEN** the user chooses to continue with the produced questions
+- **THEN** generation resumes as a tracked operation without re-uploading, and the resulting manifest is reviewed with its findings as usual
+
+#### Scenario: Re-running with more reasoning
+
+- **WHEN** the user chooses to re-run the extraction after a shortfall
+- **THEN** a tracked operation repeats the extraction at higher reasoning effort without re-uploading, and its result is either reviewed as usual or presented as a shortfall again
+
+#### Scenario: Truncation offers no continue action
+
+- **WHEN** generation fails because a response was truncated
+- **THEN** the wizard shows the error with no action to continue
+
+### Requirement: The build wizard collects analysis instructions
+
+When the analysis path is chosen, the build wizard's upload step SHALL offer an optional, labelled
+multi-line field for instructions to the analysis, with an example of the kind of instruction that
+helps (granularity, scope, which questions to include). The field SHALL state its length limit and
+SHALL report an over-long value at the field rather than only on submit. Instructions SHALL be sent
+with the documents, and the triage step SHALL show the instructions the session is working to.
+
+The field SHALL NOT be shown on the extraction path, which makes no model call it could steer.
+
+#### Scenario: Instructions sent with the documents
+
+- **WHEN** a user enters instructions and starts analysis
+- **THEN** the instructions are uploaded with the documents and shown on the triage step
+
+#### Scenario: Extraction path shows no instructions field
+
+- **WHEN** the extraction path is chosen
+- **THEN** no instructions field is rendered
+
+#### Scenario: Over-long instructions
+
+- **WHEN** a user enters instructions over the limit
+- **THEN** the field reports the problem and analysis cannot be started
+
+### Requirement: The generated prompt is editable while the appended rules are not
+
+The generated-manifest review step SHALL present the model-written part of the prompt in an editable,
+labelled text area. It SHALL present the rules rag-cli appends below it, read-only and visibly
+distinct, stating that they are added by rag-cli and cannot be edited here.
+
+Downloading or running the generated manifest SHALL use the edited model-written part followed by the
+unchanged appended rules. An edit SHALL NOT be able to remove, reorder or alter the appended rules.
+
+The step SHALL indicate when the prompt has been edited and SHALL offer to restore the generated
+text. Leaving the step with unsaved edits SHALL follow the wizard's existing unsaved-progress guard.
+
+#### Scenario: Editing the generated prompt
+
+- **WHEN** a user edits the model-written part of the prompt and downloads the manifest
+- **THEN** the downloaded prompt is the edited part followed by the unchanged appended rules
+
+#### Scenario: Rules cannot be edited
+
+- **WHEN** the review step is shown
+- **THEN** the appended rules are displayed read-only, outside the editable area
+
+#### Scenario: Restoring the generated text
+
+- **WHEN** a user who has edited the prompt chooses to restore it
+- **THEN** the editable area returns to the generated text and the edited indicator clears
+
+### Requirement: Search page hides similar results behind a toggle
+
+The page SHALL show only hits the response marks as matching (hits without the flag count as matching). When other hits exist, the page SHALL show below the matching results a message giving their number and saying they do not match the query, with a toggle that shows or hides them. Similar results SHALL start hidden on every search, and shown ones SHALL render as cards marked as not matching.
+
+#### Scenario: Similar results start hidden
+
+- **WHEN** a search returns 2 matching hits and 8 hits with `matched: false`
+- **THEN** the 2 matching cards render
+- **AND** a message states that 8 similar results do not match the query, with a control to show them
+- **AND** no similar-result card is visible
+
+#### Scenario: Toggling similar results
+
+- **WHEN** the user activates the show control
+- **THEN** the 8 similar-result cards render below the message, each marked as not matching
+- **AND** the control now hides them again, and its expanded state is exposed to assistive tech
+
+#### Scenario: New search collapses similar results
+
+- **WHEN** similar results are shown and the user submits another query
+- **THEN** the new search's similar results start hidden
+
+### Requirement: Judge verdicts are shown in results review
+
+The batch results review surface SHALL show, on each question card whose result carries a verdict:
+- a rating badge (green, yellow or red);
+- the confidence score;
+- the verdict comment.
+
+The badge SHALL be distinct from the answer text. The comment SHALL appear in the card without being expanded. A not-judged result SHALL show a neutral "Not judged" badge and its reason.
+
+When the result set carries a `judge` summary, the surface SHALL show a summary strip with the count per rating. The surface SHALL also offer a filter that limits the cards to chosen ratings. Every card SHALL keep its spreadsheet row number (first answer = row 2) when the cards are filtered.
+
+A results file with no verdicts SHALL render exactly as before, with no badges, no summary strip and no filter.
+
+While a batch operation is in its judging phase, the running view SHALL show judging progress.
+
+#### Scenario: Verdict on a card
+
+- **WHEN** a result carries a red verdict with a comment
+- **THEN** its card shows a red badge, the score and the comment
+
+#### Scenario: Filtering to the rows that need attention
+
+- **WHEN** the reviewer filters to red and yellow
+- **THEN** only red and yellow cards are shown
+- **AND** each shows its original row number
+
+#### Scenario: Unjudged file
+
+- **WHEN** a user opens a results file with no verdicts
+- **THEN** the review surface renders without badges, summary strip or filter
+
+#### Scenario: Judging progress
+
+- **WHEN** a tracked batch operation reports phase `judging`
+- **THEN** the running view shows judging progress, not answering progress
+
+### Requirement: The build wizard offers a sheet scope for spreadsheet RFPs
+
+When the analysis path is chosen and the RFP document is a spreadsheet, the build wizard's upload step SHALL fetch the document's sheet inventory and list every sheet with its position, name and data-row
+count. Each sheet SHALL have a scope control offering Answer, Context only and Exclude, defaulting to Answer.
+
+The control SHALL state what each setting does. It SHALL prevent starting analysis when no sheet is set to
+Answer, saying why at the control. The chosen scope SHALL be sent with the documents, and the triage
+step SHALL show it beside the instructions the session works to.
+
+For a PDF, DOCX or CSV RFP the sheet list SHALL NOT be shown. The instructions field SHALL remain the way
+to scope those documents. Fetching the inventory SHALL render loading and error states. A failed fetch
+SHALL leave analysis available without a scope, with the reason shown.
+
+#### Scenario: Scoping a workbook
+
+- **WHEN** a user picks an eight-tab workbook as the RFP on the analysis path
+- **THEN** the upload step lists the eight tabs with row counts, each set to Answer
+- **AND** after the user sets "Read Me" to Context only and "App B Sizing & BoQ" to Exclude and starts analysis, the triage step shows that scope
+
+#### Scenario: Nothing left to answer
+
+- **WHEN** a user sets every sheet to Context only or Exclude
+- **THEN** the control reports that at least one sheet must be answered, and analysis cannot be started
+
+#### Scenario: Non-spreadsheet RFP
+
+- **WHEN** a user picks a PDF as the RFP on the analysis path
+- **THEN** no sheet list is shown
+
+#### Scenario: Inventory unavailable
+
+- **WHEN** fetching the sheet inventory fails because the tika service is down
+- **THEN** the upload step shows the reason, and analysis can still be started without a scope
+
+### Requirement: Consistency findings are shown once in results review
+
+When the result set's `judge` summary carries consistency findings, the results review surface SHALL list them once, in the summary area, and not repeat them on every card.
+
+Each listed finding SHALL show its comment and its rows by spreadsheet row number (first answer = row 2). Each row number SHALL be a control that brings that row's card into view, clearing a rating filter that would hide it. A broad finding SHALL be marked as not applied to rows. When findings were discarded by verification, the surface SHALL say how many.
+
+A card whose confidence the consistency pass lowered SHALL indicate that, showing the confidence from before the pass beside the current one.
+
+A results file without these fields SHALL render as before.
+
+#### Scenario: Findings listed once
+
+- **WHEN** a user opens a results file with one applied finding over rows 47 and 263 and one broad finding
+- **THEN** the summary area lists both findings once, the broad one marked as not applied to rows
+- **AND** no card repeats the broad finding
+
+#### Scenario: Jumping to a row
+
+- **WHEN** the reviewer has filtered to red and activates row 263 in a finding, and row 263 is yellow
+- **THEN** the filter is cleared and row 263's card is brought into view
+
+#### Scenario: Lowered confidence
+
+- **WHEN** a card's verdict records a confidence from before the pass of 5 and a current confidence of 3
+- **THEN** the card shows that the consistency pass lowered it from 5
+
+#### Scenario: Older results file
+
+- **WHEN** a user opens a judged results file with no `consistency_findings`
+- **THEN** the review surface renders as before
+

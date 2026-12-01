@@ -78,6 +78,8 @@ function validateManifest(root: unknown, locate: locate): BatchManifest {
 
   const bases = asStringList(raw.knowledge_bases);
   if (bases !== undefined) manifest.knowledge_bases = bases;
+  const kapaGroups = asStringList(raw.kapa_source_groups);
+  if (kapaGroups !== undefined) manifest.kapa_source_groups = kapaGroups;
 
   const domains = validateDomains(raw.domains, locate);
   if (domains !== undefined) manifest.domains = domains;
@@ -194,11 +196,15 @@ export interface SerializeOptions {
   // there is nothing to suggest, and a stub above a live block reads as if the
   // two were alternatives.
   domainsStub?: boolean;
+  // headerComments are written as `# ` lines above the manifest — the provenance a
+  // generated manifest carries, so a UI download records its origin (and an
+  // accepted question-count shortfall) as the CLI's file does.
+  headerComments?: string[];
 }
 
 // serializeManifest renders a BatchManifest as YAML the CLI's `answer batch`
 // accepts (rfp.Manifest / chat.BatchManifest shape). Questions carry id +
-// question; knowledge_bases and domains are emitted as block lists. Everything
+// question; knowledge_bases, kapa_source_groups and domains are emitted as block lists. Everything
 // parseManifest reads is written back, so an upload → preview → download round
 // trip returns a manifest that routes the same way.
 export function serializeManifest(manifest: BatchManifest, opts: SerializeOptions = {}): string {
@@ -209,6 +215,10 @@ export function serializeManifest(manifest: BatchManifest, opts: SerializeOption
   if (manifest.knowledge_bases && manifest.knowledge_bases.length > 0) {
     out.push("knowledge_bases:");
     for (const kb of manifest.knowledge_bases) out.push(`  - ${yamlScalar(kb)}`);
+  }
+  if (manifest.kapa_source_groups && manifest.kapa_source_groups.length > 0) {
+    out.push("kapa_source_groups:");
+    for (const g of manifest.kapa_source_groups) out.push(`  - ${yamlScalar(g)}`);
   }
   if (manifest.prompt) emitScalarField(out, "", "prompt", manifest.prompt);
   // Domains are emitted in document order, which is what breaks a specificity
@@ -242,7 +252,8 @@ export function serializeManifest(manifest: BatchManifest, opts: SerializeOption
     opts.domainsStub && !(manifest.domains && manifest.domains.length > 0)
       ? domainsStub(manifest.questions)
       : "";
-  return stub + body;
+  const header = (opts.headerComments ?? []).map((line) => `# ${line}\n`).join("");
+  return header + stub + body;
 }
 
 // DOMAINS_STUB_PREAMBLE is rfp.domainsStubPreamble verbatim. The CLI's built

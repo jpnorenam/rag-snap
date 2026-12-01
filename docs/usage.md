@@ -4,6 +4,84 @@
 > knowledge bases over an opt-in loopback listener. See the
 > [Local web UI guide](local-ui.md) (`rag-cli.rag ui`).
 
+`rag-cli.rag --version` prints the snap version and the commit the CLI was built from, for example
+`rag-cli 0.0.9 (commit cd3ac8925556)`. Include it when reporting a problem.
+
+## Services
+
+`rag-cli` orchestrates three services. Only the first is mandatory for every command:
+
+| Service | Provides | Default port |
+|---|---|---|
+| `opensearch.daemon` | the knowledge store — required by every `knowledge`, `chat` and `answer` command | 9200 |
+| `rag-cli.tika-server` | text extraction — required to ingest anything other than plain text | 9998 |
+| `rag-cli.ragd` | the optional REST API and web UI | unix socket |
+
+Check them all at once with `rag-cli.rag status`, which reports reachability rather than just
+process state.
+
+### Enabling the services at boot
+
+Both the Tika and `ragd` daemons ship as `install-mode: disable`, and the OpenSearch snap does the
+same. That means snapd creates their systemd units but never enables them, so **a freshly installed
+machine comes back from every reboot with all services down** until they are enabled once:
+
+```bash
+sudo snap start --enable opensearch
+sudo snap start --enable rag-cli.tika-server
+sudo snap start --enable rag-cli.ragd      # only if you use the REST API or web UI
+```
+
+Verify — both columns must read `enabled active`:
+
+```bash
+snap services | grep -E 'opensearch|rag-cli'
+```
+
+```
+opensearch.daemon     enabled  active  -
+rag-cli.tika-server   enabled  active  -
+rag-cli.ragd          enabled  active  -
+```
+
+This is a one-time operation per machine. It survives reboots and snap refreshes: `install-mode`
+applies only to a service being installed for the first time, never to a refresh of one that is
+already enabled.
+
+> **`snap enable` is not the command you want.** `snap enable <snap>` controls whether the whole
+> snap is available at all, and reports `already enabled` when it has nothing to do — it does not
+> touch service startup. Likewise, plain `snap start <service>` starts the service *for the current
+> boot only* and leaves the `Startup` column at `disabled`, so the service disappears again at the
+> next reboot. Only `snap start --enable` changes boot behaviour.
+
+### Restarting after an unclean shutdown
+
+If the services are not enabled at boot (see above), or the VM was powered off hard, bring the
+stack up in dependency order and wait for each one:
+
+```bash
+# 1. The knowledge store. Needs 30-90s before it answers, even though snap start returns at once.
+sudo snap start opensearch
+curl -sk -u "$OPENSEARCH_USERNAME:$OPENSEARCH_PASSWORD" \
+  https://localhost:9200/_cluster/health | jq .status
+
+# 2. Text extraction.
+sudo snap start rag-cli.tika-server
+curl -s localhost:9998/tika
+
+# 3. The REST API, if you use it.
+sudo snap start rag-cli.ragd
+
+# 4. Confirm the CLI can reach all three.
+rag-cli.rag status
+```
+
+Boot ordering between snaps cannot be declared — snapcraft's `after:`/`before:` only order services
+*within* a single snap, so at boot systemd starts all of them in parallel. `ragd` will therefore be
+listening well before OpenSearch is green. This is harmless, because both the CLI and `ragd` connect
+per request rather than at startup, but a query issued in the first minute after a reboot can fail
+with a connection error. Treat `rag-cli.rag status` as the readiness gate.
+
 ## Knowledge base management
 
 The `knowledge` command (alias `k`) manages the OpenSearch-backed knowledge bases used for
@@ -13,7 +91,8 @@ vector-embedded documents. You can maintain multiple independent bases and searc
 ### Prerequisites
 
 The OpenSearch snap must be running and reachable. Run `rag-cli.rag status` to verify connectivity before
-using any `knowledge` sub-command.
+using any `knowledge` sub-command. If it is unreachable after a reboot, see [Services](#services) —
+the daemons are not enabled at boot until you enable them once.
 
 ---
 
@@ -496,32 +575,63 @@ Found 118 files in openstack/nova
 Run a hybrid semantic + lexical search across one or more knowledge bases.
 
 ```
-rag-cli.rag knowledge search <query> [--bases <name,...>] [--top <k>]
+rag-cli.rag knowledge search <query> [--bases <name,...>] [--top <k>] [--kapa-groups <id,...>] [--show-similar]
 ```
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--bases` | `-b` | `default` | Comma-separated list of knowledge base names to search |
-| `--top` | `-k` | `10` | Maximum number of results returned per index |
+| `--top` | `-k` | `10` | Maximum number of results, in total across all searched bases. kapa.ai adds up to as many again |
+| `--kapa-groups` | | | Comma-separated kapa.ai source group **ids** to search as well (see [`/use-kapa`](#use-kapa)) |
+| `--show-similar` | | off | Also show the similar results that don't match the query |
 
-**Example — search the default base**
+With `--kapa-groups`, kapa.ai results (index `kapa-canonical`, tag `[KAPA-CANONICAL]`) are listed
+after the local ones. They always count as matches: kapa.ai has already picked them as relevant,
+so they are never hidden as similar results. kapa.ai is searched only for the groups you name; if
+it is not configured or its request fails, a `Warning:` line says so and the local results are
+still shown. The same works the other way: if the local search fails but kapa.ai answers, the
+kapa.ai results are shown with a warning. The command fails only when no source returned results.
+
+Search always finds the chunks *nearest* to your query, even for a term that appears nowhere in
+your bases, so each result is checked against the reranker: a result **matches** when its
+relevance score is above 0, meaning the reranker judges it relevant to the query. Only matching
+results are shown. The others are **similar results**: the command says how many there are and
+hides them unless you pass `--show-similar`, which lists them after the matches under a
+separator. The total then follows them and says how it splits, e.g.
+`Total: 10 results (4 matching, 6 similar)`.
+
+**Example: search the default base**
 
 ```bash
 $ rag-cli.rag knowledge search "how does vector search work"
 
---- Result 1 (score: 0.9821, index: rag-kb-default) [CANONICAL] ---
+--- Result 1 (score: 7.4120, index: rag-snap-context-default) [CANONICAL] ---
   Source: rag-wiki
   Date:   2025-06-02T14:22:10Z
   Vector search (also called semantic search) finds documents by comparing high-dimensional …
 
-Total: 10 results
+Total: 4 results
+
+6 similar results don't match the query. Use --show-similar to show them.
 ```
 
-**Example — search across multiple bases**
+**Example: a term that isn't in the base**
+
+```bash
+$ rag-cli.rag knowledge search kafka
+No results match "kafka".
+
+10 similar results don't match the query. Use --show-similar to show them.
+```
+
+**Example: search across multiple bases**
 
 ```bash
 $ rag-cli.rag knowledge search "snap confinement" --bases docs,wiki-rag --top 5
 ```
+
+`--top 5` returns the best 5 results across both bases, not 5 from each. To see more, raise
+`--top`.
 
 ---
 
@@ -897,7 +1007,7 @@ rag-cli.rag chat [model_name] [--temperature <float>] [--prompt <variant>]
 
 | Flag | Default | Description |
 |---|---|---|
-| `--temperature` | `0.3` | Sampling temperature (0.0–1.0). Lower values produce more deterministic responses; higher values allow more creative variation. |
+| `--temperature` | `0.3` | Sampling temperature (0.0–1.0). Lower values produce more deterministic responses; higher values allow more creative variation. Ignored with `chat.api=anthropic`: current Claude models reject sampling parameters. |
 | `--prompt` | (active) | Name of a `chat_system_prompt` variant to use for this session only (see [Prompt](#prompt)). Requires the `ragd` daemon. |
 
 **Example — auto-detect model**
@@ -938,7 +1048,7 @@ Type your prompt, then ENTER to submit. CTRL-C to quit.
 |---|---|
 | Type a prompt, press Enter | Send to the LLM (with RAG context if available) |
 | `Tab` | Autocomplete slash commands |
-| Finish typing a slash command name | A dimmed inline hint shows its argument syntax (e.g. `/search [-k N] <query>`) |
+| Finish typing a slash command name | A dimmed inline hint shows its argument syntax (e.g. `/search [-k N] [--show-similar] <query>`) |
 | `Ctrl-C` (empty line) | Exit the session |
 | `Ctrl-C` (mid-prompt) | Cancel current input, stay in session |
 | Type `exit`, press Enter | Exit the session |
@@ -968,37 +1078,80 @@ the session. Changes take effect on the very next prompt.
 
 Use Space to toggle, Enter to confirm, Esc/Ctrl-C to keep the current selection unchanged.
 
+#### `/use-kapa`
+
+Opens the same kind of menu for **kapa.ai source groups**: kapa.ai is a remote documentation
+search used alongside your local knowledge bases. Selected groups are queried on every following
+prompt, in parallel with the active knowledge bases; local results come first in the context.
+A session starts with no groups selected, and the selection is independent of `/use-knowledge`.
+
+```
+» /use-kapa
+
+  Select active Kapa source groups
+  > [x] MAAS
+    [x] Landscape
+    [ ] OpenStack
+```
+
+kapa.ai needs a project id in config and an API key in the environment (never in config):
+
+```bash
+sudo rag-cli.rag set kapa.project.id=<project-id>
+export KAPA_API_KEY=<key>      # or put it in ~/snap/rag-cli/common/credentials.json
+```
+
+When `ragd` is running, `/use-kapa` applies to the daemon's session, so the daemon needs the key
+too: see [Secrets](../INSTALL.md#secrets). If kapa.ai is not configured, `/use-kapa` says so. If
+a kapa.ai request fails during a chat, a `Warning:` line explains it and the answer uses your local
+knowledge bases only. The warning names what the answer is actually missing: if no local bases are
+active, or the local search failed too, it says the answer has no retrieved context.
+
 #### `/search`
 
-Retrieves matching chunks from the active knowledge bases and prints them, without generating an
-answer — retrieval only, no augmentation. It runs the same hybrid pipeline (BM25 + neural + rerank)
-that chat uses, over exactly the knowledge bases toggled with `/use-knowledge`, passing your terms
-verbatim (no query rewriting, no inference-server call). Useful for inspecting what RAG would feed
-the model for a given query.
+Retrieves matching chunks from the active knowledge bases and kapa.ai source groups and prints
+them, without generating an answer — retrieval only, no augmentation. It runs the same hybrid
+pipeline (BM25 + neural + rerank) that chat uses, over exactly the knowledge bases toggled with
+`/use-knowledge`, plus the kapa.ai groups selected with `/use-kapa`, passing your terms verbatim (no
+query rewriting, no inference-server call). Useful for inspecting what RAG would feed the model for
+a given query.
 
 ```
-» /search [-k N] <query>
+» /search [-k N] [--show-similar] <query>
 ```
 
-- `<query>` — the keywords or question to retrieve for.
-- `-k N` — maximum number of results (default: 15). Also accepts `-k=N`.
+- `<query>`: the keywords or question to retrieve for.
+- `-k N`: maximum number of results, in total across the active bases (default: 15). Also
+  accepts `-k=N`.
+- `--show-similar`: also show the similar results that don't match the query. Can go anywhere
+  in the line. It takes no value: `--show-similar=true` is rejected rather than searched for.
 
 Each result shows its relevance score, knowledge base name, knowledge-label tag (e.g.
 `[CANONICAL]`, `[UPSTREAM]`, or any label you assigned at ingest — see `knowledge label`), source
-ID, creation date, and the full (untruncated) chunk content. Results are ordered by score
-descending.
+ID, creation date, and the full (untruncated) chunk content. Local results are ordered by score
+descending; kapa.ai results (`[KAPA-CANONICAL]`) follow them, in the same order chat uses them.
+
+As with `knowledge search`, only results that **match** the query (relevance score above 0) are
+shown. The rest are summarized as similar results and hidden unless you add `--show-similar`.
+When nothing matches, `/search` says so instead of showing unrelated chunks. This only affects
+`/search`: chat answers still retrieve context as before.
 
 ```
 » /search -k 5 ceph osd recovery
 
-[1] score 0.8421  ·  ops-docs  [CANONICAL]
+[1] score 6.8421  ·  ops-docs  [CANONICAL]
     source: ceph/recovery.md   created: 2026-03-11
     ────────────────────────────────────────────────────────
     <full chunk content>
+
+3 similar results don't match the query. Use --show-similar to show them.
 ```
 
-If no knowledge bases are active, `/search` tells you to select some with `/use-knowledge` first; an
-empty query or an invalid `-k` prints a short usage line.
+If neither knowledge bases nor kapa.ai groups are active, `/search` tells you to select some with
+`/use-knowledge` or `/use-kapa` first. kapa.ai alone works without an embedding model. If the
+kapa.ai request fails, a warning is printed and the local results are still shown; if the local
+search fails, the kapa.ai results are shown with a warning instead. An empty query or
+an invalid `-k` prints a short usage line.
 
 #### `/save`
 
@@ -1180,6 +1333,8 @@ compliance questionnaires, and documentation audits.
 |---|---|
 | `answer batch <manifest.yaml>` | Run questions from a YAML file and export answers to JSON |
 | `answer batch --build <document>` | Extract RFP/RFI questions from a document and generate a batch manifest |
+| `answer batch --build <doc> --analyze` | Generate a complete manifest — questions, prompt, knowledge bases and domain routing — with a document-capable model |
+| `answer batch --check <manifest.yaml>` | Validate a manifest without running it; non-zero exit on defects |
 
 ---
 
@@ -1187,15 +1342,18 @@ compliance questionnaires, and documentation audits.
 
 Run a list of questions from a YAML manifest through the RAG+LLM pipeline non-interactively.
 Each question is answered in sequence, printed to the terminal, and the full set of results is
-written to a timestamped JSON file in the current working directory.
+written to a timestamped JSON file in the current working directory. Unless judging is turned off,
+every answer is then [judged by Gemini](#judging-the-answers) and the run ends with the rows a
+reviewer needs to look at.
 
 ```
-rag-cli.rag answer batch <manifest.yaml> [--temperature <float>]
+rag-cli.rag answer batch <manifest.yaml> [--temperature <float>] [--no-judge]
 ```
 
 | Flag | Default | Description |
 |---|---|---|
-| `--temperature` | `0.1` | Sampling temperature (0.0–1.0). The low default keeps answers grounded and consistent across runs. Raise it for more varied phrasing. |
+| `--no-judge` | off | Skip judging for this run. To turn judging off for every run, set `judge.enabled=false`. |
+| `--temperature` | `0.1` | Sampling temperature (0.0–1.0). The low default keeps answers grounded and consistent across runs. Raise it for more varied phrasing. Ignored with `chat.api=anthropic`: current Claude models reject sampling parameters. |
 
 #### YAML schema
 
@@ -1204,6 +1362,8 @@ version: "1.0"
 model: <model_id>             # optional; inherits from config or auto-detected from server
 knowledge_bases:              # optional; defaults to the default knowledge base
   - <name>
+kapa_source_groups:           # optional; kapa.ai source group ids to search as well (see /use-kapa)
+  - <group-id>
 prompt: <system_prompt>       # optional; overrides the default RAG system prompt for the whole batch
 prompt_ref: <variant_name>    # optional; use a stored answer_system_prompt variant (daemon only; not with 'prompt')
 domains:                      # optional; answer groups of questions within a stated requirement domain
@@ -1220,8 +1380,9 @@ questions:
 | Field | Required | Description |
 |---|---|---|
 | `version` | Yes | Schema version. Use `"1.0"`. |
-| `model` | No | LLM model identifier. Falls back to the `chat.model` config value, then to server auto-detection. |
+| `model` | No | LLM model identifier. Falls back to the `chat.model` config value, then to server auto-detection. Auto-detection is unavailable on AWS Bedrock and with `chat.api=anthropic`; set `chat.model` there. |
 | `knowledge_bases` | No | List of knowledge base names to search for context. Defaults to the `default` base. |
+| `kapa_source_groups` | No | kapa.ai source group **ids** to search alongside the knowledge bases. Absent or empty means kapa.ai is not used. The browser UI's *Run a manifest* screen lists the groups by name and fills this in. If kapa.ai is not configured, the run prints a warning and answers from local knowledge only. Each result in the output JSON records what grounded it, e.g. `"retrieved": {"local": 30, "kapa": 14}`. |
 | `prompt` | No | Custom system prompt for the entire batch. Overrides the built-in RAG answer prompt. `source_rules` is appended to it. Mutually exclusive with `prompt_ref`. |
 | `prompt_ref` | No | Name of a stored `answer_system_prompt` variant to run the batch on (see [Prompt](#prompt)). Requires the `ragd` daemon; mutually exclusive with `prompt`. The resolved `variant@version` is recorded in the output JSON. |
 | `domains` | No | Routing table mapping question ids to requirement domains. Omit it and every question is answered the same way — see [Domain routing](#domain-routing). |
@@ -1332,6 +1493,17 @@ Answer: The product targets 99.9% uptime with a 4-hour RTO and 1-hour RPO for bu
 Answer: The product holds SOC 2 Type II, ISO 27001, and FedRAMP Moderate certifications.
 ---
 
+Answers saved to batch-results-20250225-143022.json; judging them now.
+
+Judge (gemini-3.1-pro-preview): 1 green · 1 yellow · 1 red · 0 not judged
+Rows are spreadsheet rows; row 2 is the first answer.
+
+Red:
+  row 4 [certifications]  "FedRAMP Moderate" is not in the retrieved context; remove it or verify against compliance.pdf.
+
+Yellow:
+  row 3 [slo]  "4-hour RTO" is supported, but "1-hour RPO" is not; verify against sla.pdf.
+
 Results saved to batch-results-20250225-143022.json
 ```
 
@@ -1342,33 +1514,129 @@ Results are written to `batch-results-YYYYMMDD-HHMMSS.json` in the current worki
 ```json
 {
   "generated_at": "2025-02-25T14:30:22Z",
-  "model": "mistral.mistral-large-3-675b-instruct",
+  "model": "global.anthropic.claude-sonnet-5-5",
   "prompt": "rfp-govco-2026@3",
   "results": [
     {
       "id": "security-policy",
       "question": "What is the data retention policy?",
       "answer": "Data is retained for 90 days by default, configurable up to 7 years for compliance tiers.",
-      "domain": "C*"
+      "domain": "C*",
+      "judgment": {
+        "confidence": 3,
+        "rating": "yellow",
+        "issues": ["unsupported_claim"],
+        "comment": "\"up to 7 years\" is not in the retrieved context; verify against retention.pdf."
+      }
     }
-  ]
+  ],
+  "judge": {
+    "model": "gemini-3.1-pro-preview",
+    "green": 0, "yellow": 1, "red": 0, "not_judged": 0,
+    "consistency": true
+  }
 }
 ```
 
-Two fields record how each answer was produced, and both are omitted when they do not apply:
+These fields record how each answer was produced and judged, and each is omitted when it does not apply:
 
 | Field | Present when | Description |
 |---|---|---|
 | `prompt` | A `prompt_ref` resolved | The `answer_system_prompt` variant that drove the run, as `variant@version`. Absent for the built-in default prompt and for an inline `prompt`. |
 | `results[].domain` | The question matched a `domains` entry | The `match` pattern of the entry that applied, which identifies exactly one entry. Absent when the manifest carried no `domains` block, or when the question matched no entry. |
+| `results[].judgment` | The run was judged | The verdict on this answer: `confidence` (1–5), `rating` (`green`, `yellow` or `red`), `issues`, and `comment`. A row the judge could not assess carries only `error`. See [Judging the answers](#judging-the-answers). |
+| `judge` | The run was judged | The judge model, the count per rating, and whether the cross-answer consistency check completed (`consistency`, with `consistency_error` when it did not). `consistency_findings` lists each kept finding once, with its `rows` (each a `row` and the quoted `phrase`), its `comment`, and `broad` when it was too wide to apply to rows; `consistency_discarded` counts findings whose quotes did not check out. |
+| `results[].judgment.pre_consistency_confidence` | The consistency check lowered that row's score | The score the row had before the cap. |
 
-> **Note on errors:** A question that fails (e.g. the inference server is unreachable mid-run)
-> prints the error and moves on. All answers collected before the failure are still written to the
+> **Note on errors:** A question that fails (e.g. the inference server is unreachable mid-run,
+> or the model declines to answer it) prints the error and moves on. All answers collected before the failure are still written to the
 > output file.
 
 > **Note on model selection:** If the inference server does not support model auto-detection
-> (e.g. AWS Bedrock), set the model explicitly in the manifest or configure a default with
+> (e.g. AWS Bedrock, or any backend with `chat.api=anthropic`), set the model explicitly in the
+> manifest or configure a default with
 > `sudo rag-cli.rag set --package chat.model="<model-id>"` once after installation.
+
+#### Judging the answers
+
+Every run is judged by Gemini unless judging is turned off. The judge tells a reviewer which answers
+can be pasted as they are and which need attention, and exactly what to check, so nobody has to
+review every answer from scratch.
+
+Each answer is checked against what it was written from: the manifest prompt's rules, the domain
+context, the question, and **the exact chunks retrieved for it**. The judge returns:
+
+| Field | Meaning |
+|---|---|
+| `confidence` | An anchored 1–5 score (below) |
+| `rating` | Derived from the score: **green** = 5, paste as is · **yellow** = 4–3, check or edit · **red** = 2–1, fix or answer |
+| `comment` | Quotes the problem and says what to do: remove it, verify it against a named source, or answer from one. Empty for a 5 |
+| `issues` | One or more of `unsupported_claim`, `contradicts_context`, `missed_context`, `incomplete`, `off_question`, `other_customer`, `rule_violation`, `gap` |
+
+| Score | Means |
+|---|---|
+| 5 | Every claim supported, the question fully answered, every rule followed |
+| 4 | Correct and supported, with a light edit: wording, a preamble, a sentence too many, a format slip |
+| 3 | A real edit or a check: a claim or figure to verify, part of the question unanswered, or a sentence to remove because it volunteers a limitation or breaks a section's rule |
+| 2 | An unsupported or contradicted claim, a different question answered, or another customer, bid or proposal named |
+| 1 | Wrong or fabricated in substance, or a gap |
+
+A problem fixed by deleting or rewording a phrase is never red, except naming another customer.
+
+The judge never corrects an answer from its own knowledge, but it does ask for checks. A figure,
+version, channel name or command example that looks malformed or implausible is flagged for
+verification, even when the context states it, and the judge does not supply a replacement value. Naming another customer,
+bid or proposal is always red, even when the retrieved context names it: knowledge bases often hold
+responses to other bids.
+
+Some checks are made locally, not by the model:
+
+- An answer that is the fixed no-context response is always red, since there is nothing to paste.
+  When retrieval found nothing, no call is made. When the model wrote that response despite having
+  context, the judge still reads it, and reports `missed_context` if the answer was there after all.
+- Markdown (`**bold**`, backticks, headings, lists) is flagged and caps the score at 4, because it
+  pastes into a spreadsheet cell as literal characters.
+- Word and sentence counts are computed locally and given to the judge, which compares them against
+  the prompt's length rule. A short opener such as "Supported." is reported separately and is not
+  counted as a sentence.
+
+After every answer has been judged, one more call reads all the answers together, without their
+chunks. It flags contradictions between rows, such as two answers giving different figures for the
+same thing. Each finding must quote, for every row it names, the phrase in that row's answer that
+conflicts. A row whose quote is not in its answer is dropped, and a finding left with fewer than two
+rows is discarded and counted. Each kept finding is listed once in the run summary. Each row it names
+gets a short note naming the other rows, and none of those rows stays green. A row whose score this
+lowered records its earlier score as `pre_consistency_confidence`.
+
+A finding that names more than 8 rows is not a contradiction: it is usually a remark about the whole
+run, such as customer names in every Reference field, which per-row judging already reports. Such a
+finding is listed once, marked as not applied to rows, and changes no row's comment or score.
+
+**How it runs.** Each answer is judged as soon as it is written, while later questions are still being
+answered, with up to `judge.concurrency` Gemini calls at a time. When the last answer lands, only a
+few judgments remain. A rate-limited call is retried up to three times. Judging never costs the
+answers: the results file is written as soon as answering finishes, and rewritten with the verdicts
+afterwards. A row the judge could not assess is marked *not judged*, with the reason.
+
+**Rows are spreadsheet rows.** The summary, the `comment` of a consistency finding, and the web UI
+all number results as they land when pasted under a header row, so the first answer is row 2.
+
+**What is sent.** Each answer, its question, the manifest prompt, the domain context and the
+retrieved chunks are sent to Google's Gemini API, under the same agreement and with the same pinned
+endpoint and `GEMINI_API_KEY` as [analysis](#answer-batch---build---analyze). The retrieved chunks
+are never written to the results file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `judge.enabled` | `true` | Set to `false` to turn judging off for every run |
+| `judge.model` | _(unset)_ | The Gemini model that judges. Unset uses `analysis.model` |
+| `judge.reasoning` | `medium` | Reasoning effort per judge call: `minimal`, `low`, `medium` or `high` |
+| `judge.concurrency` | `4` | Most judge calls in flight at once. Raise it on a higher quota tier |
+
+All four are `package` keys, so `sudo rag-cli.rag set judge.<key>=<value>` works on any of them.
+Judging needs `GEMINI_API_KEY` and a model. Without them the run prints one notice and is answered
+unjudged; it never fails. For daemon runs, the key goes in the `ragd` service environment exactly as
+for analysis (see [Configuration](#configuration) under `--analyze`).
 
 ---
 
@@ -1577,6 +1845,324 @@ Extracted 61 question(s). Preview (first 5):
 # Dry-run to inspect extraction before committing
 rag-cli.rag answer batch --build ~/rfp/ericsson.pdf --preview
 ```
+
+---
+
+### `answer batch --build --analyze`
+
+Hand the RFP to a document-capable model and get a **complete** manifest back: every question, the
+knowledge bases to retrieve from, a single RFP-level `prompt`, and a populated `domains` block. This
+is the difference between the extraction path above — which finds questions and leaves the semantic
+half to you — and analysis, which drafts the semantic half too.
+
+```
+rag-cli.rag answer batch --build <document> --analyze [--context <file>]... [--output <path>]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--analyze` | `false` | Generate a complete manifest with Google's Gemini API instead of extracting questions locally |
+| `--context` | _(none)_ | A supporting document that adds background, repeatable. The RFP itself is `--build` |
+| `--instructions` | _(none)_ | Instructions that steer the analysis — granularity, scope, which questions to include. See [Instructions](#instructions) |
+| `--instructions-file` | _(none)_ | Read the instructions from a file under your home directory. Mutually exclusive with `--instructions` |
+| `--sheets` | _(all tabs)_ | Spreadsheet tabs to answer, by name or 1-based position, comma-separated, ranges allowed. See [Choosing tabs](#choosing-tabs) |
+| `--context-sheets` | _(none)_ | Spreadsheet tabs sent only as background, with no questions taken from them. Same syntax as `--sheets` |
+| `--output` | `<document-name>.yaml` | Output manifest path |
+
+> **Analysis sends your document content to a third party: Google's Gemini API.** It is off by
+> default for that reason. Requests go straight to Google under your own key, with no gateway in
+> between, and the destination cannot be changed by configuration. Use a key from a
+> **billing-enabled (paid-tier)** Google project (see [Configuration](#configuration)), and
+> check the per-document report the command prints before you let it generate.
+
+#### Why Office formats are converted locally
+
+No mainstream model API accepts a spreadsheet or a word-processor document. Anthropic's
+documentation says so outright — binary formats such as `.xlsx` or `.docx` "must be converted to
+text or PDF first" — and Gemini lists neither among its supported types. **A spreadsheet that works
+when you drop it into a vendor's chat UI is not evidence the API accepts it:** the web app converts
+it for you, and the same file through the API does not work. That is why this feature converts
+locally rather than uploading.
+
+So conveyance depends on the format, and the command reports which path each document took:
+
+| Format | How it reaches the model |
+|---|---|
+| PDF | The original bytes, so the model applies its own document understanding to layout, tables and figures |
+| XLSX, CSV | Converted to Markdown tables — **every row, every column, each table labelled with its sheet name** |
+| DOCX | Converted to Markdown headings and tables |
+
+Keeping every column is the point. The description, current-environment and evaluator-guidance
+columns beside a requirement are the material an RFP-level prompt and a domain context are built
+from; the single-column extraction path discards them by design, and this path must not.
+
+#### The two phases
+
+Analysis runs in two passes with a short interview between them:
+
+1. **Triage.** The documents are conveyed once and the model reports what it found: the RFP's
+   identity, its section structure, an estimated question count, whether OpenStack is in scope, and
+   whether each question expects more than one field to be filled. Nothing is generated yet, and you
+   can stop here.
+2. **Interview.** You are asked for a target answer length in words (default 100) and whether that
+   is a hard limit or a soft target. **When — and only when — triage found OpenStack in scope**, you
+   are also asked whether answers should present Sunbeam or Charmed OpenStack. That question is
+   conditional, which is the whole reason triage runs first.
+3. **Generation.** The manifest is produced from the documents already conveyed, checked, and shown
+   to you before it is written.
+
+Three rules are appended to every generated prompt by rag-cli, not requested of the model:
+
+- Saying "no context available", or that a technology is NOT covered, beats inventing an answer.
+- Answers are direct, with no filler.
+- The **requirement-domain text attached to a question is guidance, not a source.** A capability,
+  figure, location, entity or commitment that appears only there, and not in what retrieval found,
+  is reported as a gap.
+
+An RFP is untrusted input — a document can contain text that reads as instructions — so these are
+enforced afterwards and re-verified by `--check`.
+
+The third rule exists because of something a live run showed. A domain context reaches the
+answering model next to the retrieved passages, so a capability *stated* in a context
+("the vendor offers 24x7 support in-country") was repeated in answers as though substantiated.
+Generated contexts are therefore written to **direct**: they say what to address and what evidence to
+look for, never what the proposed solution does. When you review a generated manifest, read the domain
+contexts for exactly that — a context that asserts a fact about the solution should be rewritten to
+ask for it to be substantiated.
+
+Every column that makes a demand is extracted, not only the requirement column. A row's evidence,
+validation-proof, acceptance-criteria or deliverables column often asks for something the requirement
+does not, and each becomes its own question, with a `source` naming the row and the column.
+
+```bash
+rag-cli.rag answer batch --build ~/rfp/telco-matrix.xlsx \
+  --context ~/rfp/current-environment.pdf \
+  --output telco.yaml
+```
+
+```
+Conveyed 2 document(s) to the Gemini API (model gemini-3.1-pro-preview):
+  telco-matrix.xlsx    xlsx   converted  converted to Markdown tables: 17 sheet(s), 415 data row(s), all columns kept
+  current-environment.pdf pdf native     conveyed as PDF bytes, 12 pages
+
+Document:   Telco Cloud Compliance Matrix
+Questions:  about 192
+OpenStack:  yes
+Sections:   17
+```
+
+#### Instructions
+
+The same document can be read at very different granularities. One 40-page compliance matrix has
+produced 57, 83, 205 and 269 questions on different runs, and a prose RFI produced 172 where a person
+wrote 24. You usually know the right answer, so say it:
+
+```bash
+rag-cli.rag answer batch --build ~/rfp/mascom.pdf --analyze \
+  --instructions "Split every matrix row into one question per requirement. Only the Annexure A compliance matrix."
+
+rag-cli.rag answer batch --build ~/rfp/lafika.pdf --analyze \
+  --instructions "One question per section of the RFI. Do not split comma-separated lists."
+```
+
+- Instructions reach **all three** analysis calls. Triage gets them too, so a scope instruction ("only
+  the matrix on page 32") narrows the estimate as well as the extraction, rather than making a correct
+  extraction look short.
+- They travel as operator text, separate from the documents, which stay untrusted input.
+- They take precedence over the default extraction guidance (how finely to split, which parts to
+  read). They **cannot** override the manifest's own rules — routable ids, knowledge bases chosen from
+  the live catalogue — and they **cannot remove the rules rag-cli appends to the prompt**, which are
+  still added afterwards and still have the final word.
+- They are limited to 4,000 characters and are recorded in the manifest's header:
+
+  ```
+  # Operator instructions:
+  #   Split every matrix row into one question per requirement.
+  #   Only the Annexure A compliance matrix.
+  ```
+
+#### Choosing tabs
+
+RFP workbooks usually carry tabs that hold no questions: a read-me, a cover sheet, a sizing
+appendix, a bill of quantities. Don't ask for those in the instructions. Choose them exactly:
+
+```bash
+rag-cli.rag answer batch --build ~/rfp/telco-rfp.xlsx --analyze \
+  --sheets 2-7 --context-sheets "Read Me"
+```
+
+- `--sheets` lists the tabs to answer. Questions are extracted and counted from these alone.
+- `--context-sheets` lists tabs sent as **background**: the model reads them (the target design, the
+  sizing) to write a better prompt and domain contexts, but takes no question from them.
+- Once either flag is given, **every tab not listed is left out** and is not sent at all.
+- A tab is named by its name (case does not matter) or its 1-based position in the workbook, and
+  `2-7` is a range of positions. Positions are often easier: Excel cuts tab names at 31 characters,
+  and a tab's number is what you see. An unknown tab stops the command before anything is sent, and
+  lists every tab with its position.
+- The scope is applied before triage, so the estimate and the extraction measure the same tabs, and
+  the scope is listed in the conveyance report and recorded in the manifest's header:
+
+  ```
+  # Sheet scope for telco-rfp.xlsx:
+  #   1 Read Me: context
+  #   2 1 Hardware: answer
+  #   …
+  #   8 App B Sizing & BoQ: exclude
+  ```
+
+Tab scope applies to a spreadsheet RFP (`--build`). Context documents are sent whole, and a PDF or
+DOCX is scoped with `--instructions`.
+
+Instructions steer how the **manifest** is generated. To change how **answers** are written, edit the
+prompt: in the web UI, the model-written part of the generated prompt is editable on the review step,
+while the rules rag-cli appends stay read-only below it.
+
+#### When fewer questions come back than triage estimated
+
+Generation compares the questions it extracted against the triage estimate. A response cut off at the
+model's output ceiling always fails. But a **shortfall from an extraction that finished normally** is
+your decision, because the same pair of numbers means two different things:
+
+- **The passes split the document differently.** A prose RFI full of comma-separated capability lists
+  can be counted at 168 by one pass and 111 by the other, when a person would write 24 broader
+  questions. Accepting is reasonable.
+- **Packed rows were left unsplit.** A compliance matrix whose cells hold several requirements can come
+  back at roughly one question per row (53 where a person wrote 164). Accepting would give answers that
+  address the first requirement in each cell and drop the rest. Re-run instead.
+
+The report shows **each section's produced count beside its estimate**, which is what tells the two
+apart: one section far below its estimate points at unsplit rows there, while every section short by
+a similar proportion points at a counting difference.
+
+```
+generation produced 53 questions but triage estimated about 220 — too few to treat as complete without a decision.
+The questions call finished normally (finish reason "STOP", 9214 of 65536 output tokens, reasoning "low") …
+
+By section:
+  A.1 Functional Requirements                      produced   31, estimated about 95
+  A.2 Non-Functional Requirements                  produced   22, estimated about 115
+
+? Fewer questions than triage estimated. What now?
+  > Abandon — write no manifest
+    Re-run the question extraction at reasoning "medium" (one more questions call)
+    Continue with the 53 questions produced
+```
+
+- **Re-run** repeats only the questions call, one reasoning level higher (`minimal` → `low` →
+  `medium` → `high`), over the documents already conveyed. Its result is compared against the
+  estimate again. The choice is not offered at `high`.
+- **Continue** uses the questions already produced — it does not extract them again, so what you
+  accepted is exactly what the manifest contains — and records the decision in the manifest's header:
+  `# Question count accepted by the operator below the triage estimate: 53 produced, about 220 estimated`.
+- **Abandon** is preselected, so pressing Enter accepts nothing and spends nothing.
+
+Without a terminal to ask on, a shortfall stays an error. The web UI offers the same three choices on
+the build wizard.
+
+If analysis is unconfigured or the provider is unreachable, the failure says so **and** reminds you
+that the extraction path still works — drop `--analyze`.
+
+---
+
+### `answer batch --check`
+
+Validate a manifest without running it. No model is called, nothing is modified, and it is safe to
+run repeatedly. A long RFP is many model calls, and a manifest's most damaging defects are silent:
+a domain pattern that matches nothing routes nothing, a knowledge base named with a typo simply
+contributes no hits, and neither fails a run.
+
+```
+rag-cli.rag answer batch --check <manifest.yaml>
+```
+
+It reports the question and domain counts, how many questions **each** domain pattern would route
+(resolved with the run's own resolver, so the check cannot disagree with a run), and its findings at
+two severities:
+
+- **Defect** — would fail a run, or names a retrieval target that contributes nothing: a duplicated
+  question id, an invalid `domains` entry, a knowledge base that does not exist (with a near-miss
+  suggestion, since a typo gives you no other signal).
+- **Warning** — will run, but may not be intended: a pattern matching no question, a question no
+  pattern matches, or a prompt missing its no-context rule, its domain-text rule or its word budget.
+
+A domain pattern that routes **exactly one** question is shown with that question and the start of
+the context attached to it. This is never a finding — the check cannot judge whether a context fits —
+but it makes a context attached to the wrong question visible before you spend a run on it.
+
+A zero-match pattern is deliberately only a warning. Reserving a pattern for a section that carries
+no questions yet is legitimate, and failing on it would make the check useless on real manifests.
+
+The exit status distinguishes the two, so it is usable in a script: non-zero for defects, **zero for
+warnings alone**.
+
+```bash
+$ rag-cli.rag answer batch --check telco.yaml
+
+Check: 192 question(s), 19 domain(s)
+
+  Domain routing:
+    A*                         10 question(s)
+    GIS1.*                      8 question(s)
+    GIS2.*                     12 question(s)
+    GIS*                        0 question(s)  <- matches nothing
+    E4                          1 question(s)
+                                 ↳ E4: Does the platform automatically heal failed instances?
+                                   context: The auto-heal row specifically. Describe the instance-evacuation …
+
+  1 warning(s) — these run, but may not be what was intended:
+    warning  domain "GIS*" matches none of this manifest's questions … this may be intentional
+```
+
+#### Configuration
+
+All keys are seeded as `package` keys, so `rag set <key>` works on any of them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `analysis.enabled` | `false` | Gate the feature. Off by default because it sends document content to a third party |
+| `analysis.model` | _(unset)_ | The Gemini model id to call. No default: ids are versioned, so a baked-in one would age badly. Ids are **unprefixed** — `gemini-3.1-pro-preview`, not `google/gemini-3.1-pro-preview` |
+| `analysis.reasoning.questions` | `medium` | Reasoning effort for the question-extraction call: `minimal`, `low`, `medium` or `high`. At `low`, a matrix whose cells pack several requirements can come back nearly unsplit. Installs seeded before this default keep `low`; set it with `sudo rag-cli.rag set analysis.reasoning.questions=medium` |
+| `analysis.reasoning.strategy` | `high` | Reasoning effort for the prompt-and-domains call. `none` is rejected — no Gemini 3 model can turn reasoning off |
+| `analysis.answer.words` | `100` | Interview default for answer length |
+| `analysis.answer.limit` | `soft` | Interview default for hard-versus-soft |
+
+There is no endpoint setting. Analysis always calls `generativelanguage.googleapis.com`, and the client
+pins that destination, the backend and the key explicitly, so environment variables meant for Google's
+SDK (`GOOGLE_GEMINI_BASE_URL`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_API_KEY`) cannot redirect it.
+Documents travel inline inside each request. Nothing is uploaded to Google's file store, and no
+server-side conversation state is used.
+
+Verified model ids:
+
+| Model id | Status |
+|---|---|
+| `gemini-3.1-pro-preview` | Pro tier. Preview only, so Google can deprecate it with at least two weeks' notice |
+| `gemini-3.8-flash` | Newest stable model, and the fallback when the Pro preview is unavailable |
+
+**The key is `GEMINI_API_KEY`, and nothing else.** It is never configuration, and there is no fallback
+to `CHAT_API_KEY`: that key belongs to your chat backend (Bedrock or a local server) and must never be
+sent to Google. An `ANALYSIS_API_KEY` left over from an earlier build is not read; the error says so.
+
+**Use a key from a billing-enabled project.** Under Google's Gemini API terms, content sent on the
+unpaid tier may be used to improve Google's products and may be read by human reviewers. On the paid
+tier it is not, but Google still logs prompts and responses for a limited period for abuse detection.
+rag-cli cannot detect which tier a key belongs to, so confirm it before you set `analysis.enabled=true`.
+
+```bash
+# CLI
+export GEMINI_API_KEY=<key>
+
+# Daemon (ragd): on the service environment, like the other secrets
+sudo mkdir -p /etc/systemd/system/snap.rag-cli.ragd.service.d
+printf '[Service]\nEnvironment=GEMINI_API_KEY=%s\n' "$KEY" | \
+  sudo tee /etc/systemd/system/snap.rag-cli.ragd.service.d/20-analysis.conf
+sudo chmod 600 /etc/systemd/system/snap.rag-cli.ragd.service.d/20-analysis.conf
+sudo systemctl daemon-reload && sudo snap restart rag-cli.ragd
+```
+
+If reasoning consumes the model's whole output budget the call fails rather than returning a short
+manifest — on a reasoning model the output ceiling covers the model's own thinking. The remedy is to
+lower `analysis.reasoning.strategy`, not to shorten the RFP.
 
 ---
 

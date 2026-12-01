@@ -40,6 +40,8 @@ test-rfp/
 !ui/package.json
 !ui/package-lock.json
 !ui/tsconfig.json
+# Shared test fixtures read by both the Go and the UI tests.
+!testdata/*.json
 # Build artifacts and deps are not tracked (the UI build regenerates them).
 ui/node_modules/
 ui/.next/
@@ -76,3 +78,7 @@ hackathon-ux-harness-kit*/
 /*.txt
 /*.yaml
 !/rest-api.yaml
+/.idea/workspace.xml
+/.idea/vcs.xml
+/.idea/rag-snap.iml
+/.idea/inspectionProfiles/profiles_settings.xml

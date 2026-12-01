@@ -113,9 +113,39 @@ Set these with `sudo rag-cli.rag set --package <key>=<value>`. Substitute your r
 `127.0.0.1` below is just the common case; a remote/external OpenSearch cluster works the same
 way, just use its real host/port.
 
-**Chat via Bedrock:**
+`chat.api` selects the wire protocol the chat backend speaks: `openai` (OpenAI Chat
+Completions, the default) or `anthropic` (the Anthropic Messages API).
+
+**Chat via Bedrock: Claude Sonnet 5.5 (Anthropic Messages API):**
 
 ```bash
+sudo rag-cli.rag set --package chat.api="anthropic"
+sudo rag-cli.rag set --package chat.http.host="bedrock-runtime.us-east-2.amazonaws.com"
+sudo rag-cli.rag set --package chat.http.port="443"
+sudo rag-cli.rag set --package chat.http.tls="true"
+sudo rag-cli.rag set --package chat.http.path="anthropic"
+sudo rag-cli.rag set --package chat.model="global.anthropic.claude-sonnet-5-5"
+```
+
+This is the same `bedrock-runtime` host as Mistral, but a different API. Claude Sonnet 5.5
+supports the Anthropic Messages API there (path `anthropic`), not Chat Completions
+(`openai/v1`), so changing `chat.model` alone does not work. The model must be an inference
+profile: `global.anthropic.claude-sonnet-5-5` (routes worldwide, no regional premium) or
+`us.anthropic.claude-sonnet-5-5` (stays in US regions). The bare `anthropic.claude-sonnet-5-5`
+is not callable in `us-east-2`. With `chat.api=anthropic`:
+
+- `chat.model` is **required**. The Messages endpoint has no model listing.
+- `--temperature`, and the `temperature` field of REST requests, are **ignored**. Current Claude
+  models reject sampling parameters.
+- The AWS account must have model access to Claude Sonnet 5.5, and your Bedrock API key
+  (`CHAT_API_KEY`) must be allowed to invoke it (`bedrock:InvokeModel` on the inference
+  profile). See
+  [docs/bedrock_guide.md](docs/bedrock_guide.md).
+
+**Chat via Bedrock: OpenAI-compatible models (e.g. Mistral Large 3):**
+
+```bash
+sudo rag-cli.rag set --package chat.api="openai"
 sudo rag-cli.rag set --package chat.http.host="bedrock-runtime.us-east-2.amazonaws.com"
 sudo rag-cli.rag set --package chat.http.port="443"
 sudo rag-cli.rag set --package chat.http.tls="true"
@@ -126,6 +156,7 @@ sudo rag-cli.rag set --package chat.model="mistral.mistral-large-3-675b-instruct
 **Chat via a local Inference snap (instead of Bedrock):**
 
 ```bash
+sudo rag-cli.rag set --package chat.api="openai"
 sudo rag-cli.rag set --package chat.http.host="127.0.0.1"
 sudo rag-cli.rag set --package chat.http.port="8324"
 sudo rag-cli.rag set --package chat.http.path="v1"
@@ -145,10 +176,33 @@ sudo rag-cli.rag set --package knowledge.http.tls="true"
 sudo rag-cli.rag set --package tika.http.host="127.0.0.1"
 sudo rag-cli.rag set --package tika.http.port="9998"
 sudo rag-cli.rag set --package tika.http.path="tika"
-sudo snap start rag-cli.tika-server
+sudo snap start --enable rag-cli.tika-server
 ```
 
 Check everything with `rag-cli.rag status`.
+
+`--enable` matters: the Tika daemon ships disabled at boot, and plain `snap start` would run it
+only until the next reboot. The same applies to OpenSearch and, if you use the REST API or web UI,
+to `ragd`:
+
+```bash
+sudo snap start --enable opensearch
+sudo snap start --enable rag-cli.ragd
+```
+
+Confirm both columns read `enabled active` — `snap services | grep -E 'opensearch|rag-cli'`. See
+[Services](docs/usage.md#services) for the reasoning and for recovery after an unclean shutdown.
+
+If you run `ragd`, give your own user access to it so CLI commands don't need `sudo`. Under
+`sudo`, the snap can't read files in your home directory, such as a batch manifest. The default
+access group `rag` usually doesn't exist, so point it at a group you're already in:
+
+```bash
+sudo rag-cli.rag set --package api.socket.group=sudo
+sudo snap restart rag-cli.ragd
+```
+
+See [Using the CLI without `sudo`](docs/rest-api.md#using-the-cli-without-sudo) for the details.
 
 ---
 
@@ -163,6 +217,7 @@ shell before running commands:
 export OPENSEARCH_USERNAME="admin"
 export OPENSEARCH_PASSWORD="admin"      # or your cluster's real password
 export CHAT_API_KEY="bedrock-api-key-****"
+export KAPA_API_KEY="kapa-api-key-****"  # optional: only if you use kapa.ai (see below)
 ```
 
 The CLI inherits these directly from your shell, so this is enough for every `rag-cli.rag ...`
@@ -171,7 +226,7 @@ command.
 #### Credentials file
 
 Instead of exporting them in every shell, the CLI can read `OPENSEARCH_USERNAME`,
-`OPENSEARCH_PASSWORD` and `CHAT_API_KEY` from `~/snap/rag-cli/common/credentials.json`
+`OPENSEARCH_PASSWORD`, `CHAT_API_KEY` and `KAPA_API_KEY` from `~/snap/rag-cli/common/credentials.json`
 (`$SNAP_USER_COMMON/credentials.json`). The [AWS setup](docs/opensearch-on-aws.md) writes this file for
 you; you can also create it yourself:
 
@@ -184,20 +239,20 @@ printf '%s\n' '{"OPENSEARCH_USERNAME": "admin", "OPENSEARCH_PASSWORD": "...", "C
 - An exported variable always wins, even when it is set to an empty string
   (`export CHAT_API_KEY=` means "no API key").
 - The file is read only when a credential the command needs is not exported. It must be a
-  regular file owned by you with mode 0600, and must contain only those three keys, with string
+  regular file owned by you with mode 0600, and must contain only those four keys, with string
   values. Otherwise the command stops and says what to fix, without printing any value.
 - Only the CLI reads this file. `ragd` still takes its secrets from its service environment, as
   described below.
 
 **For the browser UI / REST API**, the daemon (`ragd`) runs as a separate systemd service with
-its own environment — your shell's `export` is invisible to it. Give it all three secrets with a
+its own environment — your shell's `export` is invisible to it. Give it the secrets with a
 root-only systemd drop-in (the auto-generated unit is regenerated on every restart, so don't edit
 it directly):
 
 ```bash
 sudo mkdir -p /etc/systemd/system/snap.rag-cli.ragd.service.d
-printf '[Service]\nEnvironment=CHAT_API_KEY=%s\nEnvironment=OPENSEARCH_USERNAME=%s\nEnvironment=OPENSEARCH_PASSWORD=%s\n' \
-  "$CHAT_API_KEY" "$OPENSEARCH_USERNAME" "$OPENSEARCH_PASSWORD" | \
+printf '[Service]\nEnvironment=CHAT_API_KEY=%s\nEnvironment=OPENSEARCH_USERNAME=%s\nEnvironment=OPENSEARCH_PASSWORD=%s\nEnvironment=KAPA_API_KEY=%s\n' \
+  "$CHAT_API_KEY" "$OPENSEARCH_USERNAME" "$OPENSEARCH_PASSWORD" "$KAPA_API_KEY" | \
   sudo tee /etc/systemd/system/snap.rag-cli.ragd.service.d/10-secrets.conf >/dev/null
 sudo chmod 600 /etc/systemd/system/snap.rag-cli.ragd.service.d/10-secrets.conf
 sudo systemctl daemon-reload
@@ -207,14 +262,32 @@ sudo snap restart rag-cli.ragd
 Confirm the running daemon actually has the keys:
 
 ```bash
-sudo sh -c "tr '\0' '\n' < /proc/\$(pgrep -x ragd)/environ" | grep -cE '^(CHAT_API_KEY|OPENSEARCH_USERNAME|OPENSEARCH_PASSWORD)='
-# should print 3
+sudo sh -c "tr '\0' '\n' < /proc/\$(pgrep -x ragd)/environ" | grep -cE '^(CHAT_API_KEY|OPENSEARCH_USERNAME|OPENSEARCH_PASSWORD|KAPA_API_KEY)='
+# should print 4 (3 if you don't use kapa.ai and left KAPA_API_KEY empty)
 ```
 
 > `ragd`'s app definition in `snap/snapcraft.yaml` declares no hardcoded `environment:` values
 > for these — a hardcoded value there would be reapplied by `snap run` *after* systemd and
 > silently override anything set via a drop-in. Because none are hardcoded, all three secrets
 > above take effect the same way, including a non-default OpenSearch username/password.
+
+`ragd` reads its secrets and config once at startup: after changing the drop-in or any config key
+(for example `kapa.project.id`), run `sudo snap restart rag-cli.ragd`.
+
+#### kapa.ai (optional)
+
+kapa.ai adds remote documentation search alongside your knowledge bases (`/use-kapa` in chat,
+`kapa_source_groups` in batch manifests). It needs the project id in config and the API key as the
+`KAPA_API_KEY` secret above:
+
+```bash
+sudo rag-cli.rag set kapa.project.id=<project-id>
+```
+
+> **Upgrading:** the API key used to be a config key, `kapa.api.key`. It is no longer read, and
+> refreshing the snap removes any stored value. Move the key to `KAPA_API_KEY`: export it (or add it
+> to `credentials.json`) for the CLI, and add it to the `ragd` drop-in for the browser UI and REST
+> API. Downgrading to a release that read `kapa.api.key` means setting it again.
 
 ---
 

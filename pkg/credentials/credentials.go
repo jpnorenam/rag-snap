@@ -22,6 +22,7 @@ var supported = map[string]bool{
 	"OPENSEARCH_USERNAME": true,
 	"OPENSEARCH_PASSWORD": true,
 	"CHAT_API_KEY":        true,
+	"KAPA_API_KEY":        true,
 }
 
 var (
@@ -51,7 +52,7 @@ func Path() string {
 // to an empty string, wins without touching the file. The file is read and
 // validated only when the fallback is enabled and the variable is unset; a
 // missing file is not an error.
-func Lookup(name string) (string, bool, error) {
+func Lookup(name string) (value string, found bool, err error) {
 	if v, ok := os.LookupEnv(name); ok {
 		return v, true, nil
 	}
@@ -108,7 +109,7 @@ func readFile(p string) (map[string]string, error) {
 	out := make(map[string]string, len(raw))
 	for k, v := range raw {
 		if !supported[k] {
-			return nil, fmt.Errorf("credentials file %s contains unsupported key %q (allowed: OPENSEARCH_USERNAME, OPENSEARCH_PASSWORD, CHAT_API_KEY)", p, k)
+			return nil, fmt.Errorf("credentials file %s contains unsupported key %q (allowed: OPENSEARCH_USERNAME, OPENSEARCH_PASSWORD, CHAT_API_KEY, KAPA_API_KEY)", p, k)
 		}
 		// json.Unmarshal accepts null for a string, so require a JSON string literal.
 		var s string

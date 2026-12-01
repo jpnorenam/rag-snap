@@ -57,6 +57,20 @@ definitions:
                     $ref: '#/definitions/batchDomainRequest'
                 type: array
                 x-go-name: Domains
+            judge:
+                description: |-
+                    Judge set to false skips judging for this run. Absent or true judges the
+                    answers whenever the daemon can (see answer-judge).
+                type: boolean
+                x-go-name: Judge
+            kapa_source_groups:
+                description: |-
+                    KapaSourceGroups selects the kapa.ai source groups to retrieve from, by id.
+                    Absent or empty means no kapa.ai retrieval.
+                items:
+                    type: string
+                type: array
+                x-go-name: KapaSourceGroups
             knowledge_bases:
                 items:
                     type: string
@@ -114,7 +128,7 @@ definitions:
         description: |-
             chatStartRequest is the body of POST /1.0/chat. All fields are optional: the
             model falls back to config/server lookup, and the active bases and
-            temperature default to the chat REPL's behaviour. Resume, when set, seeds the
+            temperature default to the chat REPL's behavior. Resume, when set, seeds the
             session from the saved chat with that id (its transcript and active bases).
         properties:
             bases:
@@ -122,6 +136,15 @@ definitions:
                     type: string
                 type: array
                 x-go-name: Bases
+            kapa_source_groups:
+                description: |-
+                    KapaSourceGroups is the initial kapa.ai source-group selection (ids), the
+                    start-time equivalent of set-active-kapa-groups. A session starts with none
+                    unless a client names some here (or resumes a chat that had some).
+                items:
+                    type: string
+                type: array
+                x-go-name: KapaSourceGroups
             model:
                 type: string
                 x-go-name: Model
@@ -290,6 +313,14 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: Count
+            kapa_groups:
+                description: |-
+                    KapaGroups also searches kapa.ai, scoped to these source-group ids. Absent
+                    or empty means kapa.ai is not queried.
+                items:
+                    type: string
+                type: array
+                x-go-name: KapaGroups
             query:
                 type: string
                 x-go-name: Query
@@ -310,6 +341,15 @@ definitions:
             type:
                 type: string
                 x-go-name: Type
+            warnings:
+                description: |-
+                    Warnings lists problems that degraded the response without failing it
+                    (for example a search whose kapa.ai scope could not be applied). Omitted
+                    when empty, so existing responses are unchanged.
+                items:
+                    type: string
+                type: array
+                x-go-name: Warnings
         title: syncResponse is the body of a successful, immediately-completed request.
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
@@ -323,7 +363,7 @@ info:
 
         ragd exposes knowledge management, hybrid search, interactive chat, and batch
         answering over a local unix socket. Every JSON response uses a uniform
-        sync/async/error envelope; long-running work is modelled as operations with a
+        sync/async/error envelope; long-running work is modeled as operations with a
         companion events websocket. Local access is authenticated by socket peer
         credentials (root or a member of the configured group); there is no
         per-route authorization.
@@ -347,7 +387,9 @@ paths:
         get:
             description: |-
                 Server metadata plus a read-only, secret-free summary of effective config and
-                backend readiness for diagnostics.
+                backend readiness for diagnostics. "version" is the installed snap version
+                ("dev" outside a snap) and "commit" the source commit the daemon was built
+                from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
             operationId: serverInfo
             responses:
                 "200":
@@ -357,6 +399,110 @@ paths:
             summary: Return server information.
             tags:
                 - server
+    /1.0/answer/analyze:
+        post:
+            consumes:
+                - multipart/form-data
+            description: |-
+                Accepts an RFP/RFI document plus any number of supporting context documents as
+                multipart/form-data ("file" for the primary document, repeated "context" fields for
+                the rest) and runs the first analysis phase as an asynchronous operation. Publishes
+                on the operation metadata: the triage (RFP identity, section structure, estimated
+                question count, whether OpenStack is in scope, whether questions carry several answer
+                fields, suggested knowledge bases), a per-document conveyance report saying which
+                documents were read natively and which were converted, and an opaque
+                "analysis_token" with its "expires_at" for the follow-up generation call. An optional
+                "instructions" field carries the operator's free-text instructions (granularity,
+                scope, which questions to include), applied to every analysis call for this session
+                and echoed as "instructions" in the metadata; over 4000 characters is a 400 before any
+                operation starts. An optional "sheets" field scopes a spreadsheet RFP's tabs: a JSON
+                object mapping sheet names or 1-based positions to "answer", "context" or "exclude",
+                where unnamed sheets are excluded once any is named. A malformed scope, or a scope on
+                a document that is not a spreadsheet, is a 400; a scope naming a sheet the workbook
+                lacks fails the operation before any model call, listing the sheets. The resolved
+                scope is echoed as "sheets" in the metadata and staged with the token, so generation
+                applies it. Generates no manifest and answers no question. Rejected with 400 when analysis is not
+                configured or no API key is present in the environment; the API key never appears in
+                any response.
+            operationId: answerAnalyze
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Triage RFP documents for manifest generation.
+            tags:
+                - answer
+    /1.0/answer/analyze/generate:
+        post:
+            description: |-
+                Takes the "analysis_token" from a completed POST /1.0/answer/analyze call together
+                with the interview answers — "answer_words", "answer_limit" ("hard" or "soft"), and
+                "openstack" ("sunbeam" or "charmed") when the triage reported OpenStack in scope —
+                and runs the second analysis phase as an asynchronous operation. The documents are
+                not re-uploaded: generation runs against the set the token refers to. Publishes the
+                generated "manifest" in the same JSON shape POST /1.0/answer/batch accepts, its
+                "check" findings, and the generating "model". It also publishes the prompt's two
+                halves: "prompt_generated", the model-written part, and "prompt_appended", the rules
+                rag-cli adds; joined with a blank line between them they are the manifest's prompt,
+                so a client can let the first be edited without touching the second. The session's
+                instructions are applied without being sent again. An unknown or expired token is a 400
+                stating that the session expired and the documents must be uploaded again. A
+                truncated response, or an empty response at the model's output ceiling, fails the
+                operation rather than completing with a short manifest, and cannot be accepted.
+
+                A question count materially short of the triage estimate, from an extraction that
+                finished normally, also fails the operation, with a structured "shortfall" object in
+                its metadata: "expected", "produced", "finish_reason", "answer_tokens", "ceiling",
+                "effort", "next_effort" (empty at the top of the ladder) and per-section "sections"
+                counts. The produced questions are retained on the session. Posting the same token and
+                interview answers again with "accept_shortfall": true continues from those questions
+                without another extraction, and the completed metadata carries "shortfall_accepted"
+                with both counts; with "retry_questions": true, only the extraction is re-run, at
+                "next_effort". Either flag on a session holding no shortfall, or both together, is a
+                400.
+            operationId: answerAnalyzeGenerate
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Generate a manifest from a triage token.
+            tags:
+                - answer
+    /1.0/answer/analyze/sheets:
+        post:
+            consumes:
+                - multipart/form-data
+            description: |-
+                Accepts one document as multipart/form-data in the "file" field and returns its sheet
+                inventory: per sheet its 1-based position in workbook order, its name and its data-row
+                count. Synchronous; makes no model call and needs no API key, and stages nothing. A
+                CSV is one sheet; a PDF or DOCX returns an empty list with its format, since sheet
+                scope does not apply to it. Unsupported file types, and a spreadsheet with no tables
+                or a CSV that does not parse, are a 400; a spreadsheet that cannot be converted
+                because the tika service is unavailable is a 500 saying so.
+            operationId: answerAnalyzeSheets
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: List a document's sheets.
+            tags:
+                - answer
     /1.0/answer/batch:
         post:
             description: |-
@@ -366,7 +512,23 @@ paths:
                 retrieval on completion. Each result under the operation metadata's "results"
                 key carries the question's "id", "question", "answer", and — when the
                 manifest's "domains" block routed it — the "domain" pattern that matched, so
-                the routing is auditable per answer. To derive a manifest from a document,
+                the routing is auditable per answer, and "retrieved" ({"local": n, "kapa": m})
+                when retrieval ran, recording how many local and kapa.ai hits grounded it.
+                Problems that degrade the run without failing it are listed under the
+                metadata's "warnings" key — for example a manifest selecting
+                "kapa_source_groups" while kapa.ai is not configured, or a kapa.ai request
+                failing for one question; the run continues on local knowledge in both cases.
+
+                Unless the request sets "judge" to false, the answers are judged by Gemini as they
+                are produced. A judged result carries a "judgment" (confidence, rating, issues,
+                comment — or an error when that row could not be judged), the metadata carries
+                "phase" ("answering" or "judging") with "judged_done" and "judged_total", and the
+                completed metadata carries a "judge" summary, including each cross-answer
+                "consistency_findings" entry once, with every row it names quoted, and the count
+                "consistency_discarded" of findings whose quotes did not check out. A verdict the
+                consistency check lowered carries "pre_consistency_confidence". When judging is wanted but the daemon
+                cannot judge, "judge_unavailable" says why and the run proceeds unjudged. Judging
+                never fails the operation. To derive a manifest from a document,
                 use the separate POST /1.0/answer/build endpoint (Tika extraction + optional
                 LLM refinement); this run endpoint accepts only a prepared manifest.
 
@@ -443,12 +605,43 @@ paths:
             summary: Extract questions from a chosen spreadsheet column.
             tags:
                 - answer
+    /1.0/answer/check:
+        post:
+            description: |-
+                Accepts a batch manifest in the same JSON shape POST /1.0/answer/batch accepts and
+                returns its check findings synchronously. Answers no question and calls no model.
+                The response carries the question and domain counts, the per-domain match counts
+                (resolved with the run's own routing, so the check cannot disagree with a run), and
+                the findings at two severities: a defect would fail a run or contribute nothing,
+                while a warning may be deliberate — a domain pattern reserved for a section with no
+                questions yet is the canonical example. When the knowledge store is unreachable, or
+                kapa is not configured, the corresponding reference checks are reported as not
+                performed ("references_checked", "kapa_checked") rather than as passing. Modifies
+                and stores nothing.
+            operationId: answerCheck
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+            summary: Check a manifest without running it.
+            tags:
+                - answer
     /1.0/chat:
         post:
             description: |-
                 Starts a chat session as a websocket-class operation. The operation metadata
                 carries the websocket connect URL and one-time secret; the client dials it to
                 hold the interactive, multi-turn session.
+
+                The body may name initial kapa.ai source groups by id in
+                "kapa_source_groups" (a session otherwise starts with none). The metadata's
+                "kapa_groups" is the effective selection; "kapa_unavailable" is true when
+                groups were requested (or restored from a resumed chat) but kapa.ai is not
+                configured on the daemon. Change the selection mid-session with a
+                "set-active-kapa-groups" message, acknowledged by "active-kapa-groups".
             operationId: chatStart
             parameters:
                 - in: body
@@ -593,6 +786,29 @@ paths:
             summary: Stream events over a websocket.
             tags:
                 - operations
+    /1.0/kapa/source-groups:
+        get:
+            description: |-
+                Lists the configured kapa.ai project's source groups, each with its id (the
+                value to send in a manifest's "kapa_source_groups") and display name. The
+                listing follows the upstream pagination to completion and reports each group
+                once. A successful listing is reused for a few minutes, so a group added
+                upstream can take that long to appear (or restart ragd). "configured" is false, with an empty "groups" list, when kapa.ai is
+                disabled or its project id (kapa.project.id / KAPA_PROJECT_ID) or API key
+                (KAPA_API_KEY in the daemon's environment) is missing. A failing upstream
+                request (rejected credentials, unreachable host, unexpected status) returns
+                a 502 rather than an empty list.
+            operationId: kapaSourceGroups
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "502":
+                    $ref: '#/responses/errorResponse'
+            summary: List kapa.ai source groups.
+            tags:
+                - kapa
     /1.0/knowledge:
         get:
             operationId: knowledgeList
@@ -966,7 +1182,7 @@ paths:
         post:
             description: |-
                 Resolves a Drive folder or file URL into the list of discovered .tar.gz
-                archives, distinguishing not found, no access, and unrecognised-URL errors.
+                archives, distinguishing not found, no access, and unrecognized-URL errors.
             operationId: gdriveResolve
             parameters:
                 - in: body
@@ -1378,7 +1594,28 @@ paths:
         post:
             description: |-
                 Runs hybrid (neural + lexical) retrieval over the named bases. Requires a
-                configured embedding model.
+                configured embedding model when bases are given. The count caps the total
+                number of local hits across all bases.
+
+                Each local hit's score is the cross-encoder reranker's relevance score: a
+                logit, positive when the reranker judges the chunk relevant to the query and
+                negative when it does not. Each hit carries "matched": true when its score
+                is greater than 0 (the match threshold, exclusive). Search always returns the
+                nearest chunks, even for a query that nothing matches, so clients should use
+                "matched" rather than comparing scores: the threshold is owned by the server
+                and may change with the reranker. A hit without "matched" comes from an
+                older daemon and counts as matching.
+
+                "kapa_groups" (source-group ids) additionally searches kapa.ai, concurrently,
+                for up to "count" more hits. Local hits are listed first, ordered by score,
+                followed by kapa.ai hits in kapa.ai's order (their scores are rank-derived and
+                not comparable); a kapa.ai hit has base "kapa.ai", label "kapa-canonical" and
+                is always "matched". Absent or empty "kapa_groups" means kapa.ai is not
+                queried. When kapa.ai is not configured or its request fails, the local hits
+                are still returned and the response's top-level "warnings" says kapa.ai could
+                not be applied. Likewise, when the local search fails but kapa.ai succeeds,
+                the kapa.ai hits are returned with a warning; the request fails only when no
+                queried source succeeded.
             operationId: search
             parameters:
                 - in: body

@@ -159,7 +159,7 @@ knowledge_init_and_extract() {
 	"$RAG" knowledge init 2>&1 | mask | tee "$log" || die "knowledge init failed"
 	EMB_MODEL_ID=$(model_id Embedding "$log")
 	RER_MODEL_ID=$(model_id Rerank "$log")
-	[ -n "$EMB_MODEL_ID" ] && [ -n "$RER_MODEL_ID" ] ||
+	[[ -n $EMB_MODEL_ID && -n $RER_MODEL_ID ]] ||
 		die "knowledge init did not report both model IDs"
 	rag_set knowledge.model.embedding "$EMB_MODEL_ID"
 	rag_set knowledge.model.rerank "$RER_MODEL_ID"

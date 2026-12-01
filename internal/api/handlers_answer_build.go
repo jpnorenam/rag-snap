@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -119,7 +118,7 @@ func (s *Server) handleAnswerBuild(w http.ResponseWriter, r *http.Request) {
 	stagedPath := tmp.Name()
 
 	tikaURL := s.clients.tikaURL()
-	inferenceURL := s.clients.openAIURL()
+	inference := s.clients.chatBackend()
 	model := s.clients.chatModelID()
 	tabular := format == "xlsx" || format == "csv"
 
@@ -132,7 +131,7 @@ func (s *Server) handleAnswerBuild(w http.ResponseWriter, r *http.Request) {
 			if tabular {
 				// Inspect pass: parse into tables and publish them for the
 				// client to choose a column; extract nothing here.
-				tables, err := parseTables(format, stagedPath, tikaURL)
+				tables, err := parseTables(ctx, format, stagedPath, tikaURL)
 				if err != nil {
 					return err
 				}
@@ -155,14 +154,14 @@ func (s *Server) handleAnswerBuild(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Free-text pass: extract in one shot (unchanged behavior).
-			questions, err := extractTextQuestions(stagedPath, tikaURL)
+			questions, err := extractTextQuestions(ctx, stagedPath, tikaURL)
 			if err != nil {
 				return err
 			}
 			if len(questions) == 0 {
 				return fmt.Errorf("no questions could be extracted from the document")
 			}
-			refined := maybeRefine(ctx, &questions, refine, inferenceURL, model)
+			refined := maybeRefine(ctx, &questions, refine, inference, model)
 			op.UpdateMetadata(map[string]any{
 				"questions": toBuildQuestionsJSON(questions),
 				"count":     len(questions),
@@ -240,7 +239,7 @@ func (s *Server) handleAnswerBuildExtract(w http.ResponseWriter, r *http.Request
 		refine = *req.Refine
 	}
 
-	inferenceURL := s.clients.openAIURL()
+	inference := s.clients.chatBackend()
 	model := s.clients.chatModelID()
 	token := req.BuildToken
 	colIdx := req.ColumnIndex
@@ -263,7 +262,7 @@ func (s *Server) handleAnswerBuildExtract(w http.ResponseWriter, r *http.Request
 				}
 				qs[i].Source = table.Name
 			}
-			refined := maybeRefine(ctx, &qs, refine, inferenceURL, model)
+			refined := maybeRefine(ctx, &qs, refine, inference, model)
 			// The token's purpose is served once a column has been extracted.
 			s.builds.consume(token)
 			op.UpdateMetadata(map[string]any{
@@ -285,15 +284,15 @@ func (s *Server) handleAnswerBuildExtract(w http.ResponseWriter, r *http.Request
 // and inference is configured; on any failure it keeps the raw questions
 // (matching the CLI's rfpMaybeRefineQuestions). Returns whether refinement was
 // attempted (for the "refined" metadata flag).
-func maybeRefine(ctx context.Context, questions *[]rfp.Question, refine bool, inferenceURL, model string) bool {
-	attempted := refine && inferenceURL != "" && model != ""
+func maybeRefine(ctx context.Context, questions *[]rfp.Question, refine bool, inference chat.BackendConfig, model string) bool {
+	attempted := refine && inference.BaseURL != "" && model != ""
 	if !attempted {
 		return false
 	}
 	if err := ctx.Err(); err != nil {
 		return attempted
 	}
-	if refined, _, err := chat.RefineQuestions(inferenceURL, model, *questions); err == nil && len(refined) > 0 {
+	if refined, _, err := chat.RefineQuestions(inference, model, *questions); err == nil && len(refined) > 0 {
 		*questions = refined
 	}
 	return attempted
@@ -312,7 +311,11 @@ func toBuildQuestionsJSON(questions []rfp.Question) []buildQuestionJSON {
 // parseTables parses a tabular document into rfp.SheetTable(s): Tika HTML for
 // XLSX (one table per sheet, names recovered from the workbook), a single
 // synthesized table for CSV.
-func parseTables(format, path, tikaURL string) ([]rfp.SheetTable, error) {
+//
+// The parsing itself lives in the rfp package so that this path, the CLI's and the
+// analysis path cannot disagree about how a sheet gets its name; this function is
+// only the Tika call in front of it.
+func parseTables(ctx context.Context, format, path, tikaURL string) ([]rfp.SheetTable, error) {
 	switch format {
 	case "xlsx":
 		if tikaURL == "" {
@@ -322,57 +325,16 @@ func parseTables(format, path, tikaURL string) ([]rfp.SheetTable, error) {
 		if err != nil {
 			return nil, fmt.Errorf("creating Tika client: %w", err)
 		}
-		htmlContent, err := tikaClient.ExtractHTML(path)
+		htmlContent, err := tikaClient.ExtractHTML(ctx, path)
 		if err != nil {
 			return nil, fmt.Errorf("tika extraction failed: %w", err)
 		}
-		sheets := rfp.ParseTikaHTMLSheets(htmlContent)
-		if names, err := rfp.XLSXSheetNames(path); err == nil {
-			usePage := false
-			for _, sh := range sheets {
-				if sh.PageIndex > 0 {
-					usePage = true
-					break
-				}
-			}
-			for i := range sheets {
-				idx := i
-				if usePage {
-					idx = sheets[i].PageIndex
-				}
-				if idx < len(names) {
-					sheets[i].Name = names[idx]
-				}
-			}
-		}
-		return sheets, nil
+		return rfp.SheetsFromTikaHTML(htmlContent, path), nil
 	case "csv":
-		return parseCSVTable(path)
+		return rfp.SheetsFromCSV(path)
 	default:
 		return nil, fmt.Errorf("not a tabular format: %s", format)
 	}
-}
-
-// parseCSVTable reads a CSV file into a single-table shape so it flows through
-// the same column-selection path as a spreadsheet sheet.
-func parseCSVTable(path string) ([]rfp.SheetTable, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("opening file: %w", err)
-	}
-	defer f.Close()
-
-	rd := csv.NewReader(f)
-	rd.LazyQuotes = true
-	rd.FieldsPerRecord = -1
-	rows, err := rd.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("reading CSV: %w", err)
-	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("CSV file is empty")
-	}
-	return []rfp.SheetTable{{Name: "CSV", Rows: rows, PageIndex: 0}}, nil
 }
 
 // inspectTables builds the client-facing table/column descriptors and the
@@ -501,7 +463,7 @@ func columnAvgLen(t rfp.SheetTable, col int) int {
 // extractTextQuestions extracts questions from a PDF/DOCX via Tika HTML in
 // list/paragraph mode across all pages, then applies the TOC filter. Unchanged
 // free-text path.
-func extractTextQuestions(path, tikaURL string) ([]rfp.Question, error) {
+func extractTextQuestions(ctx context.Context, path, tikaURL string) ([]rfp.Question, error) {
 	if tikaURL == "" {
 		return nil, fmt.Errorf("tika service is not configured — cannot extract from this document type")
 	}
@@ -509,7 +471,7 @@ func extractTextQuestions(path, tikaURL string) ([]rfp.Question, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating Tika client: %w", err)
 	}
-	htmlRaw, err := tikaClient.ExtractHTML(path)
+	htmlRaw, err := tikaClient.ExtractHTML(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("tika extraction failed: %w", err)
 	}

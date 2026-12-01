@@ -1,13 +1,16 @@
 package basic
 
 import (
+	"context"
 	"fmt"
 	"net/url"
-	"os"
+	"time"
 
+	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/pkg/credentials"
 	"github.com/jpnorenam/rag-snap/pkg/storage"
 	"github.com/spf13/cobra"
 )
@@ -17,26 +20,28 @@ const (
 
 	// [chat] Inference snap API URLs
 	openAi             = "openai"
-	confOpenAiHttpHost = "chat.http.host"
-	confOpenAiHttpPort = "chat.http.port"
-	confOpenAiHttpPath = "chat.http.path"
-	confOpenAiHttpTLS  = "chat.http.tls"
+	confOpenAIHTTPHost = "chat.http.host"
+	confOpenAIHTTPPort = "chat.http.port"
+	confOpenAIHTTPPath = "chat.http.path"
+	confOpenAIHTTPTLS  = "chat.http.tls"
 	confChatModel      = "chat.model"
 
 	// [knowledge] OpenSearch snap API URLs
 	opensearch             = "opensearch"
-	confOpenSearchHttpHost = "knowledge.http.host"
-	confOpenSearchHttpPort = "knowledge.http.port"
-	confOpenSearchHttpTLS  = "knowledge.http.tls"
+	confOpenSearchHTTPHost = "knowledge.http.host"
+	confOpenSearchHTTPPort = "knowledge.http.port"
+	confOpenSearchHTTPTLS  = "knowledge.http.tls"
 
 	// [tika] Tika snap API URLs
 	tika             = "tika"
-	confTikaHttpHost = "tika.http.host"
-	confTikaHttpPort = "tika.http.port"
-	confTikaHttpPath = "tika.http.path"
-	confTikaHttpTLS  = "tika.http.tls"
+	confTikaHTTPHost = "tika.http.host"
+	confTikaHTTPPort = "tika.http.port"
+	confTikaHTTPPath = "tika.http.path"
+	confTikaHTTPTLS  = "tika.http.tls"
 )
 
+// Group returns the cobra command group that the basic commands belong to,
+// shown in help under title.
 func Group(title string) *cobra.Group {
 	return &cobra.Group{
 		ID:    groupID,
@@ -57,7 +62,7 @@ func getConfigString(ctx *common.Context, key string) (string, error) {
 }
 
 // buildServiceURL constructs an HTTP URL from host, port, and optional path.
-func buildServiceURL(host any, port any, path any, secure bool) string {
+func buildServiceURL(host, port, path any, secure bool) string {
 	u := url.URL{
 		Host: fmt.Sprintf("%s:%v", host, port),
 		Path: fmt.Sprintf("%v", path),
@@ -80,10 +85,10 @@ func addDebugFlags(cobraCmd *cobra.Command, ctx *common.Context) {
 	var configFile string
 
 	cobraCmd.PersistentFlags().BoolVar(&debug, "debug", false, "Enable debug mode (requires --config)")
-	cobraCmd.PersistentFlags().MarkHidden("debug") // Todo: this isn't working, debug flag still shows up in help.
+	_ = cobraCmd.PersistentFlags().MarkHidden("debug") // Only fails for an unknown flag. Todo: this isn't working, debug flag still shows up in help.
 
 	cobraCmd.PersistentFlags().StringVar(&configFile, "config", "", "Path to config file (required with --debug)")
-	cobraCmd.PersistentFlags().MarkHidden("config") // Todo: this isn't working, debug flag still shows up in help.
+	_ = cobraCmd.PersistentFlags().MarkHidden("config") // Only fails for an unknown flag. Todo: this isn't working, debug flag still shows up in help.
 
 	original := cobraCmd.PersistentPreRunE
 	cobraCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
@@ -133,66 +138,100 @@ func getConfigBool(ctx *common.Context, key string, fallback bool) bool {
 	return val == "true" || val == "1"
 }
 
-// buildKapaClient reads kapa configuration and environment variables and
-// returns a ready-to-use KapaClient. Returns nil when Kapa is disabled or
-// credentials are not configured.
+// buildKapaClient reads kapa configuration (kapa.enabled, kapa.project.id) and
+// environment variables (KAPA_API_KEY, KAPA_PROJECT_ID) and returns a
+// ready-to-use KapaClient, or nil when Kapa is disabled or not configured. The
+// API key comes from the environment or, when not exported, the CLI's
+// credentials file — never from config. The rule itself lives in
+// knowledge.ResolveKapaClient, shared with the daemon.
 func buildKapaClient(ctx *common.Context) *knowledge.KapaClient {
-	enabled := getConfigBool(ctx, knowledge.ConfKapaEnabled, true)
-	if !enabled {
-		return nil
-	}
-	apiKey, _ := getConfigString(ctx, knowledge.ConfKapaAPIKey)
-	if v := os.Getenv("KAPA_API_KEY"); v != "" {
-		apiKey = v
-	}
-	projectID, _ := getConfigString(ctx, knowledge.ConfKapaProjectID)
-	if v := os.Getenv("KAPA_PROJECT_ID"); v != "" {
-		projectID = v
-	}
-	if apiKey != "" && projectID != "" {
-		return knowledge.NewKapaClient(projectID, apiKey)
-	}
-	return nil
+	return knowledge.ResolveKapaClient(kapaSettings(ctx))
 }
 
-func serverApiUrls(ctx *common.Context) (map[string]string, error) {
-	openAiHost, err := getConfigString(ctx, confOpenAiHttpHost)
-	if err != nil {
-		return nil, err
-	}
-	openAiPort, err := getConfigString(ctx, confOpenAiHttpPort)
-	if err != nil {
-		return nil, err
-	}
-	openAiBasePath, err := getConfigString(ctx, confOpenAiHttpPath)
-	if err != nil {
-		return nil, err
-	}
-	openAiTLS := getConfigBool(ctx, confOpenAiHttpTLS, false)
+// kapaStatusTimeout bounds the project-name lookup in `rag status`, so a slow
+// or unreachable kapa.ai cannot stall the command.
+const kapaStatusTimeout = 5 * time.Second
 
-	openSearchHost, err := getConfigString(ctx, confOpenSearchHttpHost)
-	if err != nil {
-		return nil, err
+// kapaStatus reports for `rag status` whether buildKapaClient would succeed
+// and, if not, what is missing. When it would, it also names the project.
+func kapaStatus(ctx *common.Context) knowledge.KapaStatus {
+	enabled, projectID, apiKey := kapaSettings(ctx)
+	st := knowledge.NewKapaStatus(enabled, projectID, apiKey)
+	client := knowledge.ResolveKapaClient(enabled, projectID, apiKey)
+	if client == nil {
+		return st
 	}
-	openSearchPort, err := getConfigString(ctx, confOpenSearchHttpPort)
-	if err != nil {
-		return nil, err
+	lookupCtx, cancel := context.WithTimeout(context.Background(), kapaStatusTimeout)
+	defer cancel()
+	if name, err := client.ProjectName(lookupCtx); err != nil {
+		st.ProjectError = err.Error()
+	} else {
+		st.Project = name
 	}
-	openSearchTLS := getConfigBool(ctx, confOpenSearchHttpTLS, true)
+	return st
+}
 
-	tikaHost, err := getConfigString(ctx, confTikaHttpHost)
+// kapaSettings reads the kapa client inputs. The CLI finds the API key in the
+// environment or, when not exported, its credentials file. A malformed
+// credentials file leaves the key unset; commands that need the file for other
+// secrets report the file problem themselves.
+func kapaSettings(ctx *common.Context) (enabled bool, projectID, apiKey string) {
+	return knowledge.KapaSettings(ctx.Config, func(name string) string {
+		v, _, _ := credentials.Lookup(name)
+		return v
+	})
+}
+
+// chatBackend resolves the inference backend: the wire protocol selected by
+// chat.api (unset → openai) and the chat base URL from serverApiUrls. The daemon
+// resolves the same key the same way (internal/api clientCache.chatBackend).
+func chatBackend(ctx *common.Context, apiUrls map[string]string) (chat.BackendConfig, error) {
+	value, _ := config.GetString(ctx.Config, chat.ConfAPI)
+	api, err := chat.ResolveAPI(value)
+	if err != nil {
+		return chat.BackendConfig{}, err
+	}
+	return chat.BackendConfig{API: api, BaseURL: apiUrls[openAi]}, nil
+}
+
+func serverAPIURLs(ctx *common.Context) (map[string]string, error) {
+	openAiHost, err := getConfigString(ctx, confOpenAIHTTPHost)
 	if err != nil {
 		return nil, err
 	}
-	tikaPort, err := getConfigString(ctx, confTikaHttpPort)
+	openAiPort, err := getConfigString(ctx, confOpenAIHTTPPort)
 	if err != nil {
 		return nil, err
 	}
-	tikaBasePath, err := getConfigString(ctx, confTikaHttpPath)
+	openAiBasePath, err := getConfigString(ctx, confOpenAIHTTPPath)
 	if err != nil {
 		return nil, err
 	}
-	tikaTLS := getConfigBool(ctx, confTikaHttpTLS, false)
+	openAiTLS := getConfigBool(ctx, confOpenAIHTTPTLS, false)
+
+	openSearchHost, err := getConfigString(ctx, confOpenSearchHTTPHost)
+	if err != nil {
+		return nil, err
+	}
+	openSearchPort, err := getConfigString(ctx, confOpenSearchHTTPPort)
+	if err != nil {
+		return nil, err
+	}
+	openSearchTLS := getConfigBool(ctx, confOpenSearchHTTPTLS, true)
+
+	tikaHost, err := getConfigString(ctx, confTikaHTTPHost)
+	if err != nil {
+		return nil, err
+	}
+	tikaPort, err := getConfigString(ctx, confTikaHTTPPort)
+	if err != nil {
+		return nil, err
+	}
+	tikaBasePath, err := getConfigString(ctx, confTikaHTTPPath)
+	if err != nil {
+		return nil, err
+	}
+	tikaTLS := getConfigBool(ctx, confTikaHTTPTLS, false)
 
 	return map[string]string{
 		openAi:     buildServiceURL(openAiHost, openAiPort, openAiBasePath, openAiTLS),

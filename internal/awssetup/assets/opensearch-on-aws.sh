@@ -427,7 +427,7 @@ bootstrap() {
 write_credentials() {
 	local dir=${CFG[RAG_SNAP_USER_COMMON]} f mode existing
 	f=$dir/credentials.json
-	[ -d "$dir" ] && [ -O "$dir" ] || die "$dir must exist and be owned by $(id -un); run any rag-cli.rag command once and rerun"
+	[[ -d $dir && -O $dir ]] || die "$dir must exist and be owned by $(id -un); run any rag-cli.rag command once and rerun"
 	mode=$(stat -c %a "$dir")
 	((8#$mode & 8#022)) && die "$dir is writable by group or others; fix its permissions and rerun"
 	# AWS policy: replace the file, after confirming over different credentials.

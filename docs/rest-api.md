@@ -59,13 +59,13 @@ sudo snap restart rag-cli.ragd
 sudo snap logs -f rag-cli.ragd
 ```
 
-Backend secrets (`OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `CHAT_API_KEY`) are set on
-the **daemon's** service environment, not on each CLI invocation and never in `snapctl`
+Backend secrets (`OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `CHAT_API_KEY`, and
+`GEMINI_API_KEY` for RFP analysis) are set on the **daemon's** service environment, not on each CLI invocation and never in `snapctl`
 config. The daemon reads the rest of its configuration (`chat.*`, `knowledge.*`, `tika.*`,
 `api.socket.*`) from `snapctl` at startup.
 
-To give the daemon an inference API key (e.g. for OpenRouter or AWS Bedrock) and/or your real
-OpenSearch credentials, inject them via a root-only systemd drop-in, then restart the daemon:
+To give the daemon an inference API key (e.g. for AWS Bedrock) and/or your real OpenSearch
+credentials, inject them via a root-only systemd drop-in, then restart the daemon:
 
 ```bash
 sudo mkdir -p /etc/systemd/system/snap.rag-cli.ragd.service.d
@@ -76,6 +76,10 @@ sudo chmod 600 /etc/systemd/system/snap.rag-cli.ragd.service.d/10-secrets.conf
 sudo systemctl daemon-reload
 sudo snap restart rag-cli.ragd
 ```
+
+To enable RFP analysis on the daemon, add `Environment=GEMINI_API_KEY=<key>` to the same drop-in.
+It is the only variable analysis reads (there is no fallback to `CHAT_API_KEY`), and the key must
+belong to a billing-enabled Google project — see [`answer batch --analyze`](usage.md#configuration).
 
 The drop-in file is `root:root 0600`, so the secrets are never world-readable and never pass
 through the `snapctl` config store or the `GET /1.0` config summary. `ragd`'s app definition
@@ -128,6 +132,42 @@ newgrp rag   # or log out and back in
 
 A connection from a user outside the group and not `root` is rejected with HTTP `403` and a
 message naming the group to join.
+
+### Using the CLI without `sudo`
+
+The default group, `rag`, usually doesn't exist on a fresh host, so until you act only `root`
+can reach the daemon. Running the CLI as `sudo` is **not** a workaround: the snap's `home`
+interface doesn't let `root` read files in another user's home directory, so any command that
+takes a file from your home fails:
+
+```
+$ sudo rag-cli.rag answer batch ./prompt.yaml
+Error: loading batch manifest: reading manifest file: open ./prompt.yaml: permission denied
+```
+
+Run without `sudo` and give your own user access instead. The quickest way is to point
+`api.socket.group` at a group you're already in. The daemon reads this key at startup, so
+restart it after the change:
+
+```bash
+sudo rag-cli.rag set --package api.socket.group=sudo   # any existing group you belong to
+sudo snap restart rag-cli.ragd
+rag-cli.rag -v answer batch ./prompt.yaml              # no sudo
+```
+
+To keep access narrower than `sudo`, create the dedicated group instead:
+`sudo groupadd rag && sudo usermod -aG rag "$USER"`, then start a new login session.
+
+> **Symptom of missing access:** a CLI user who can't reach the daemon falls back to **direct
+> mode** without a warning. Direct mode talks to OpenSearch and the inference server itself,
+> using `OPENSEARCH_USERNAME`/`OPENSEARCH_PASSWORD`/`CHAT_API_KEY` from your shell, not the
+> daemon's drop-in. If those aren't exported, `chat` may work under `sudo` (via `ragd`) while
+> `answer batch` without `sudo` can't reach the knowledge base. Older builds then answered every
+> question with *"The provided context does not contain enough information to answer this
+> question."* without calling the model. Behind a proxy you'd see only the keyword-extraction
+> request and no answer request. Current builds stop with a `knowledge base not available in
+> direct mode` error instead. Exporting the credentials also makes direct mode work, but routing
+> through the daemon keeps the secrets out of your shell and runs the same path as chat and the UI.
 
 ---
 
@@ -230,7 +270,8 @@ SOCK=/var/snap/rag-cli/common/ragd/unix.socket
 # Discover the API: version, auth state, and feature extensions
 curl --unix-socket "$SOCK" http://ragd/
 
-# Server info: effective (secret-free) config summary and backend readiness
+# Server info: snap version and build commit, effective (secret-free) config
+# summary, and backend readiness
 curl --unix-socket "$SOCK" http://ragd/1.0
 
 # List knowledge bases (sync)
@@ -295,7 +336,7 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | Method & path | Kind | Purpose |
 |---|---|---|
 | `GET /` | sync | API discovery: version, auth state, `api_extensions` |
-| `GET /1.0` | sync | Server info: config summary + backend readiness |
+| `GET /1.0` | sync | Server info: snap `version` and build `commit`, config summary, backend readiness |
 | `GET /1.0/operations`, `GET /1.0/operations/{id}` | sync | List / inspect operations |
 | `GET /1.0/operations/{id}/wait` | sync | Long-poll an operation to completion |
 | `DELETE /1.0/operations/{id}` | sync | Cancel a cancellable operation |
@@ -313,9 +354,13 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `DELETE /1.0/knowledge-engine/models/{id}` | sync | Undeploy and delete a model (`?force=true` if in use) |
 | `POST /1.0/search` | sync | Hybrid search |
 | `POST /1.0/chat` | async (ws) | Start an interactive chat session |
-| `POST /1.0/answer/batch` | async | Run a prepared batch manifest |
+| `POST /1.0/answer/batch` | async | Run a prepared batch manifest (optionally with `kapa_source_groups`) |
+| `GET /1.0/kapa/source-groups` | sync | List the kapa.ai project's source groups |
 | `POST /1.0/answer/build` | async | Extract questions from a document (spreadsheets return a column choice) |
 | `POST /1.0/answer/build/extract` | async | Extract questions from a chosen spreadsheet column |
+| `POST /1.0/answer/analyze` | async | Triage RFP documents for manifest generation |
+| `POST /1.0/answer/analyze/generate` | async | Generate a complete manifest from a triage token |
+| `POST /1.0/answer/check` | sync | Check a manifest without running it |
 | `GET /1.0/prompts`, `GET /1.0/prompts/{name}` | sync | Read the prompt templates |
 | `PUT /1.0/prompts/{name}` | sync | Customize a prompt template |
 | `DELETE /1.0/prompts/{name}` | sync | Reset a prompt to its built-in default |
@@ -326,6 +371,116 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 
 The full, authoritative contract is the generated [`rest-api.yaml`](../rest-api.yaml)
 OpenAPI specification at the repository root.
+
+---
+
+## Search
+
+`POST /1.0/search` takes a `query`, the `bases` to search, and an optional `count` (default 15).
+It returns hits ordered by relevance score, highest first:
+
+```bash
+curl --unix-socket "$SOCK" -X POST http://ragd/1.0/search \
+  -H 'Content-Type: application/json' \
+  -d '{"bases":["default","docs"],"query":"kafka","count":4}' | jq '.metadata'
+```
+
+```json
+[
+  { "score": 9.1,  "base": "docs",    "source_id": "b1", "created_at": "2026-11-01", "label": "canonical", "content": "…", "matched": true },
+  { "score": 7.5,  "base": "default", "source_id": "a1", "created_at": "2026-11-01", "label": "canonical", "content": "…", "matched": true },
+  { "score": 0,    "base": "default", "source_id": "a2", "created_at": "2026-11-01", "label": "canonical", "content": "…", "matched": false },
+  { "score": -1.0, "base": "docs",    "source_id": "b2", "created_at": "2026-11-01", "label": "canonical", "content": "…", "matched": false }
+]
+```
+
+- **`count` caps the total across all bases.** Searching two bases with `count: 4` returns at most
+  4 hits: the best 4 across both, not 4 from each. To see more, raise `count`.
+- **`matched` tells whether a hit matches the query.** It's `true` when the relevance score is
+  above 0. The score comes from the cross-encoder reranker, and a positive score means the reranker
+  judges the passage relevant. Search always returns the nearest chunks, even for a term that
+  appears nowhere in the bases, so read `matched` rather than assuming every hit is relevant.
+  The CLI and the web UI show matched hits and hide the rest as "similar results".
+- **kapa.ai hits always match.** With `kapa_groups` (see [kapa.ai source groups](#kapaai-source-groups)),
+  up to `count` kapa.ai hits follow the local ones with `"matched": true`. Their scores are
+  rank-derived (1, ½, ⅓, …), not reranker scores, so the threshold below doesn't apply to them.
+- Clients should use `matched` rather than comparing scores themselves: the threshold belongs to
+  the server and may change with the reranker. A hit without `matched` comes from an older daemon;
+  treat it as matching.
+
+### The match threshold
+
+`matched` is `true` when `score > 0`. The threshold is exclusive, so a score of exactly 0 does
+not match.
+
+The score is the output of the cross-encoder reranker (by default
+`ms-marco-MiniLM-L-12-v2`, deployed by `knowledge init`). It reads the query and the chunk together
+and outputs a **relevance logit**: sigmoid(score) is its estimate of the probability that the
+chunk is relevant to the query. That makes 0 the reranker's own decision boundary, not a tuned
+number:
+
+| Score | Probability of relevant | Typical meaning |
+|---|---|---|
+| +8 | ~99.9% | Clearly answers the query |
+| +2 | ~88% | Relevant |
+| 0 | 50% | Boundary: does not match |
+| −4 | ~2% | Unrelated |
+| −10 | ~0% | Noise |
+
+Scores are not normalized to 0–1 and can't be compared across rerankers. Some things to know:
+
+- Short keyword queries tend to score lower than full questions, so a relevant chunk can land
+  just below 0 and show up as a similar result.
+- The reranker reads about the first 512 tokens of each chunk.
+- The threshold only filters the candidates retrieval found; it can't add results.
+
+---
+
+## kapa.ai source groups
+
+kapa.ai is a remote retrieval source used alongside the local knowledge bases. `ragd` builds its
+kapa.ai client once at startup from `kapa.enabled` and `kapa.project.id` (config) and
+`KAPA_API_KEY` (environment; `KAPA_PROJECT_ID` overrides the project). The key is never read from
+config: give it to the daemon in the same root-only systemd drop-in as `CHAT_API_KEY`, then
+`sudo snap restart rag-cli.ragd`.
+
+```bash
+curl --unix-socket "$SOCK" http://ragd/1.0/kapa/source-groups
+# {"type":"sync", …, "metadata": {"configured": true,
+#   "groups": [{"id": "74e10295-…", "name": "MAAS"}, {"id": "2ac5de52-…", "name": "Landscape"}]}}
+```
+
+- `configured: false` with an empty `groups` list means kapa.ai is disabled or its project id or
+  API key is missing. `configured: true` with an empty list is a project with no groups.
+- A failing kapa.ai request (rejected key, unreachable host) returns **502** instead of an empty list.
+
+A batch manifest selects groups by id with `kapa_source_groups`; absent or empty means no kapa.ai
+retrieval:
+
+```json
+{"version": "1.0", "knowledge_bases": ["maas"],
+ "kapa_source_groups": ["74e10295-…"],
+ "questions": [{"id": "Q1", "question": "How does MAAS commission servers?"}]}
+```
+
+Chat sessions and search take a selection the same way. `POST /1.0/chat` accepts
+`"kapa_source_groups": [...]` (a session otherwise starts with none), and its operation metadata
+reports the effective `kapa_groups` and `kapa_unavailable` (also inside `chat` when resuming a saved
+chat, which restores its selection). On the websocket, `{"type": "set-active-kapa-groups",
+"kapa_groups": [...]}` changes the selection and is acknowledged by an `active-kapa-groups` frame
+carrying the effective selection, or an `error` when kapa.ai is not configured. A non-fatal
+`warning` frame reports a kapa.ai request that failed during a turn; the turn still completes.
+`POST /1.0/search` accepts `"kapa_groups": [...]`, with or without `bases`. kapa.ai hits follow the
+local ones, with base `kapa.ai` and label `kapa-canonical`. When kapa.ai cannot be applied, the
+local hits are returned and the response's top-level `warnings` says why.
+
+Each result records what grounded it under `retrieved`, for example
+`"retrieved": {"local": 30, "kapa": 14}`, so you can confirm kapa.ai took part in a daemon run
+(the CLI's results file carries the same counts). Problems that degrade a run without failing it are
+listed under the operation metadata's `warnings` key: groups selected while kapa.ai is not configured, or a kapa.ai request failing for
+one question. The run continues on local knowledge in both cases. A problem that recurs across
+questions is one entry naming them (`questions Q1, Q3: …`, with ids past the tenth counted as
+`and N more`), so an outage does not produce one entry per question.
 
 ---
 
@@ -394,7 +549,12 @@ Per-service detail:
   to `model_state: DEPLOYED`). Each configured model carries a `deployed` flag. **A configured
   model ID that is not deployed breaks retrieval, and nothing else reports it until a search
   fails** — this flag is how you see it. Fix it with `rag-cli.rag knowledge init`.
-- **`inference`** — the LLM model name the chat backend serves (`llm_model`).
+- **`inference`** — the LLM model name the chat backend serves (`llm_model`). When the backend
+  cannot list models (AWS Bedrock's OpenAI-compatible route, or any `chat.api=anthropic` setup),
+  this is the configured `chat.model`, and with `chat.api=anthropic` health is a connection check
+  only, so no tokens are spent. With no `chat.model` configured there, the entry is `unreachable`
+  with guidance. Under `chat.api=anthropic`, the optional `temperature` in chat and
+  answer-batch request bodies is accepted but ignored.
 - **`tika`** — the Tika server version (`version`).
 - **`ragd`** — the API version and the enabled listeners (unix socket, and the loopback address
   when the loopback listener is on). The localhost token is never included.
@@ -426,10 +586,33 @@ sudo curl -s --unix-socket /var/snap/rag-cli/common/ragd/unix.socket -X DELETE \
 ```
 
 **Secrets never come back out.** The service credentials (`OPENSEARCH_USERNAME`,
-`OPENSEARCH_PASSWORD`, `CHAT_API_KEY`) are environment variables and are not config keys at all.
+`OPENSEARCH_PASSWORD`, `CHAT_API_KEY`, `KAPA_API_KEY`) are environment variables and are not config keys at all.
 The config keys that *are* secrets — any key whose last segment is `secret`, `password`, or
 `token`, today `gdrive.client.secret` — are redacted on read: the key is listed and stays
 writable, but its value is replaced with `<redacted>`. They are write-only through the API.
+### `POST /1.0/answer/batch`
+
+Runs a prepared batch manifest, in the JSON shape of the CLI's YAML manifest, as an async
+operation. While it runs, the metadata carries `questions_total`, `questions_done`, and `results`,
+which grows as each answer is produced. On completion it adds `generated_at`, `model` and `prompt`.
+
+**Judging.** Unless the body sets `"judge": false`, each answer is judged by Gemini as it is
+produced, against the chunks it was grounded on (see [Judging the answers](usage.md#judging-the-answers)).
+A judged run adds the following to the metadata:
+
+| Key | When | Meaning |
+|---|---|---|
+| `phase` | Always | `answering`, then `judging` once every question is answered, then `done` |
+| `judged_done`, `judged_total` | Judged runs | Verdicts so far, against answers so far |
+| `results[].judgment` | Once that row is judged | `{confidence, rating, issues, comment}`, or `{error}` for a row that could not be judged |
+| `judge` | On completion of a judged run | `{model, green, yellow, red, not_judged, consistency, consistency_error?, consistency_findings?, consistency_discarded?}`. Each finding is `{rows: [{row, phrase}], comment, broad?}`, listed once for the run; a `broad` one was applied to no row. A verdict whose score the consistency check lowered carries `pre_consistency_confidence` |
+| `judge_unavailable` | Judging is on but cannot run | Why, for example a missing `GEMINI_API_KEY` in the daemon's service environment. The run proceeds unjudged |
+
+Results are published before their verdicts, so a client can show answers while they are judged.
+Judging never fails the operation. A daemon that will judge advertises `answer_judge` in
+`api_extensions`. Turning judging off with `judge.enabled=false` removes the entry and adds no
+`judge_unavailable`, since that is a choice, not a fault.
+
 ### `POST /1.0/answer/build`
 
 Derives a batch manifest from an uploaded RFP/RFI document. Accepts
@@ -465,3 +648,126 @@ returns `400` (re-upload the document); a column that yields no questions after
 the `min_length` filter fails the operation with a column-naming message so the
 client can pick a different column or lower the minimum without starting a batch
 run.
+
+### `POST /1.0/answer/analyze/sheets`
+
+Lists a document's sheets so a client can offer a tab scope before analysis.
+`multipart/form-data` with the document in `file`. Synchronous: returns `{format, sheets}`, where
+each sheet has `position` (1-based, workbook order), `name` and `data_rows`. It makes no model
+call, needs no API key and stages nothing. A CSV is one sheet; a PDF or DOCX returns an empty
+`sheets` list. An unsupported file type, a workbook with no tables or a CSV that does not
+parse is a `400`; a workbook that cannot be converted because
+Tika is unavailable is a `500` saying so.
+
+### `POST /1.0/answer/analyze`
+
+First of the two RFP-analysis passes. `multipart/form-data`: `file` is the RFP, and any
+number of repeated `context` fields are supporting documents. An optional `instructions`
+field carries the operator's free-text instructions (granularity, scope, which questions to
+include). They are applied to every analysis call for the session, including generation,
+without being sent again. Over 4,000 characters is a `400` before any operation starts.
+An optional `sheets` field scopes a spreadsheet RFP's tabs: a JSON object mapping sheet names
+(matched ignoring case) or 1-based positions to `answer`, `context` or `exclude`, for example
+`{"1":"context","2":"answer","3":"answer"}`. A key is matched against sheet names before
+positions, so a client that has the sheet list should send names: in a workbook with tabs
+named `1` or `2`, a position key can name a different tab. Once any sheet is named, unnamed sheets are
+excluded. A malformed `sheets` value, or one sent with a primary document that is not an `.xlsx`,
+is a `400` before any operation starts. A sheet the workbook lacks, or a scope with nothing to
+answer, fails the operation before any model call, with a message listing the sheets.
+Runs as an async operation and publishes `analysis_token`, `expires_at`, `model`, `triage`,
+`report`, `instructions` (the instructions the session is working to, empty when none) and,
+for a spreadsheet, `sheets`: every sheet with `position`, `name`, `data_rows` and its resolved
+`scope`. The scope is staged with the token, so generation applies it without it being sent again.
+
+`triage` is what the model found without generating anything: the RFP's identity, its
+section structure with the id prefix each section uses, an estimated question count,
+`openstack_in_scope`, and `multi_field_answers`. `report` says per document whether it was
+read `native`ly (a PDF, as bytes) or `converted` — no model API accepts a spreadsheet or a
+word-processor document, so those become table-preserving Markdown first, and a client
+should show which happened.
+
+Returns `400` when analysis is not configured or no API key is present in the environment;
+the key never appears in any response. An upload larger than the staging bound is rejected
+before anything is conveyed, naming the limit and the measured value.
+
+The staged entry holds the conveyed document **content**, not a reference to it — base64
+PDF bytes have no server-side handle to point at — so the session is bounded by bytes as
+well as by count, and its TTL is short. `expires_at` is published so a client can tell the
+operator their session has a lifetime.
+
+### `POST /1.0/answer/analyze/generate`
+
+Second pass. JSON body: `{analysis_token, answer_words, answer_limit, openstack?, accept_shortfall?, retry_questions?}` —
+`answer_limit` is `"hard"` or `"soft"`, and `openstack` (`"sunbeam"` or `"charmed"`) is
+meaningful only when the triage reported OpenStack in scope. The documents are **not**
+re-uploaded; generation runs against the set the token refers to.
+
+Publishes `manifest` (in the shape `POST /1.0/answer/batch` accepts, so a client can post
+it back unchanged), `check` (see below) and `model`. An unknown or expired token returns
+`400` stating that the session expired and the documents must be uploaded again — a
+recoverable error, so a client should return to its upload step rather than dead-ending.
+
+The metadata also carries the prompt's two halves: `prompt_generated`, the part the model
+wrote, and `prompt_appended`, the rules rag-cli adds. `prompt_generated` (trimmed) +
+`"\n\n"` + `prompt_appended` is exactly `manifest.prompt`, so a client can let the first be
+edited and re-join it without being able to touch the rules. Both are omitted together when
+the prompt does not end with the exact rules block; show the prompt whole and read-only
+then.
+
+A truncated response, or an **empty** response at the model's output ceiling, fails the
+operation rather than completing with a short manifest, and **cannot be accepted**. On a
+reasoning model the output ceiling covers the model's own reasoning, so an empty response is
+a budget failure and must never be read as "the model found nothing".
+
+A question count materially short of the triage estimate, from an extraction that finished
+normally, also fails the operation — but as a decision for the operator, not a dead end. The
+failed operation's metadata carries a `shortfall` object; read it rather than parsing the
+error text:
+
+```json
+{
+  "expected": 220, "produced": 53,
+  "finish_reason": "STOP", "answer_tokens": 9214, "ceiling": 65536,
+  "effort": "low", "next_effort": "medium",
+  "sections": [
+    {"name": "A.1 Functional Requirements", "id_prefix": "FR_", "estimated": 95, "produced": 31},
+    {"name": "A.2 Non-Functional Requirements", "id_prefix": "NFR_", "estimated": 115, "produced": 22}
+  ]
+}
+```
+
+A section's `produced` is `-1` when it has no id prefix to attribute questions by. The
+produced questions stay on the session (they are not sent to the client). Post the same token
+and interview answers again with **one** of:
+
+- `"accept_shortfall": true` — continue from the retained questions without extracting them
+  again. The completed metadata carries `shortfall_accepted: {expected, produced}`, which a
+  client should record with the manifest.
+- `"retry_questions": true` — re-run only the extraction, at `next_effort`. Refused when
+  `next_effort` is empty (already at the highest effort).
+
+Either flag on a session holding no shortfall, or both together, is a `400`. The session's
+lifetime is unchanged, so an expired token is still the expired-session `400`.
+
+### `POST /1.0/answer/check`
+
+Checks a manifest without running it. Accepts the same JSON body as
+`POST /1.0/answer/batch`; answers no question, calls no model, and stores nothing.
+Synchronous.
+
+Returns the question and domain counts, `domain_matches` (how many questions each pattern
+would route, resolved with the run's own routing so the check cannot disagree with a run),
+`prompt` assertions (`no_context_rule`, `directness_rule`, `domain_text_rule`,
+`length_stated`, `length_hard`), and `findings` at two severities. An entry in
+`domain_matches` routing exactly one question also carries `only_question: {id, text}` and
+`context_preview`, so a client can show the question beside the context attached to it —
+informational only, never a finding:
+
+- `defect` — would fail a run, or names a retrieval target that contributes nothing.
+- `warning` — will run, but may not be intended. A pattern reserved for a section with no
+  questions yet is the canonical example, so a zero-match pattern is never a defect.
+
+`references_checked` and `kapa_checked` are reported **separately**, and each is `false`
+when that check did not run: the knowledge store may be unreachable, and this daemon does
+not wire kapa retrieval at all, so it cannot report whether a source group exists. A client
+must present a check that did not run as such rather than implying it passed.

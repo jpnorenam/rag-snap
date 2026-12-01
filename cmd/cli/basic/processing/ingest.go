@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -31,9 +32,10 @@ type IngestResult struct {
 	TikaMetadata  *TikaMetadata // may be nil if metadata extraction fails
 }
 
-// Ingest extracts content from a file using Tika and splits it into chunks
-// ready for indexing.
-func Ingest(tikaURL, filePath, sourceID string) (*IngestResult, error) {
+// Ingest extracts content from a file and splits it into chunks ready for
+// indexing. Markdown and plain-text files are read directly; everything else
+// goes through Tika.
+func Ingest(ctx context.Context, tikaURL, filePath, sourceID string) (*IngestResult, error) {
 	// 1. Compute file checksum and size
 	checksum, fileSize, err := checksumAndSize(filePath)
 	if err != nil {
@@ -44,31 +46,15 @@ func Ingest(tikaURL, filePath, sourceID string) (*IngestResult, error) {
 		return nil, err
 	}
 
-	// 2. Extract content via Tika
-	stopProgress := common.StartProgressSpinner("Extracting content")
 	tika, err := NewTikaClient(tikaURL)
 	if err != nil {
-		stopProgress()
 		return nil, err
 	}
 
-	rawHTML, err := tika.ExtractHTML(filePath)
-	stopProgress()
+	// 2-3. Extract content as Markdown
+	content, err := extractMarkdown(ctx, tika, filePath)
 	if err != nil {
-		return nil, fmt.Errorf("content extraction failed: %w", err)
-	}
-
-	rawHTML = strings.TrimSpace(rawHTML)
-	if rawHTML == "" {
-		return nil, fmt.Errorf("no content extracted from %s", filepath.Base(filePath))
-	}
-
-	// 3. Convert HTML to Markdown (preserves table structure)
-	stopProgress = common.StartProgressSpinner("Converting to Markdown")
-	content, err := HTMLToMarkdown(rawHTML)
-	stopProgress()
-	if err != nil {
-		return nil, fmt.Errorf("HTML to Markdown conversion failed: %w", err)
+		return nil, err
 	}
 
 	content = strings.TrimSpace(content)
@@ -78,10 +64,10 @@ func Ingest(tikaURL, filePath, sourceID string) (*IngestResult, error) {
 
 	// 4. Extract metadata (non-fatal on error)
 	var tikaMeta *TikaMetadata
-	tikaMeta, _ = tika.ExtractMetadata(filePath)
+	tikaMeta, _ = tika.ExtractMetadata(ctx, filePath)
 
 	// 5. Chunk the Markdown content (structure-aware)
-	stopProgress = common.StartProgressSpinner("Chunking content")
+	stopProgress := common.StartProgressSpinner("Chunking content")
 	chunks := ChunkMarkdown(content, sourceID, ChunkOptions{
 		Size:    DefaultChunkSize,
 		Overlap: DefaultChunkOverlap,
@@ -100,8 +86,41 @@ func Ingest(tikaURL, filePath, sourceID string) (*IngestResult, error) {
 	}, nil
 }
 
+// extractMarkdown returns the file's content as Markdown. Markdown and
+// plain-text files are read as-is so their line structure survives (see
+// textSourceExtensions); other formats are extracted by Tika and converted
+// from its XHTML.
+func extractMarkdown(ctx context.Context, tika *TikaClient, filePath string) (string, error) {
+	if content, ok, err := readTextSource(filePath); err != nil {
+		return "", err
+	} else if ok {
+		return content, nil
+	}
+
+	stopProgress := common.StartProgressSpinner("Extracting content")
+	rawHTML, err := tika.ExtractHTML(ctx, filePath)
+	stopProgress()
+	if err != nil {
+		return "", fmt.Errorf("content extraction failed: %w", err)
+	}
+
+	rawHTML = strings.TrimSpace(rawHTML)
+	if rawHTML == "" {
+		return "", fmt.Errorf("no content extracted from %s", filepath.Base(filePath))
+	}
+
+	// Convert HTML to Markdown (preserves table structure)
+	stopProgress = common.StartProgressSpinner("Converting to Markdown")
+	content, err := HTMLToMarkdown(rawHTML)
+	stopProgress()
+	if err != nil {
+		return "", fmt.Errorf("HTML to Markdown conversion failed: %w", err)
+	}
+	return content, nil
+}
+
 // checksumAndSize computes the SHA-256 hex digest and file size.
-func checksumAndSize(filePath string) (string, int64, error) {
+func checksumAndSize(filePath string) (checksum string, size int64, err error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return "", 0, err

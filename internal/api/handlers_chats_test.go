@@ -17,8 +17,10 @@ import (
 // chatStartMeta is the connect + resume metadata carried in the async envelope's
 // nested operation metadata.
 type chatStartMeta struct {
-	Model     string `json:"model"`
-	Websocket struct {
+	Model           string   `json:"model"`
+	KapaGroups      []string `json:"kapa_groups"`
+	KapaUnavailable bool     `json:"kapa_unavailable"`
+	Websocket       struct {
 		URL    string `json:"url"`
 		Secret string `json:"secret"`
 	} `json:"websocket"`
@@ -28,6 +30,10 @@ type chatStartMeta struct {
 		Turns        []chatstore.Turn `json:"turns"`
 		Bases        []string         `json:"bases"`
 		DroppedBases []string         `json:"dropped_bases"`
+		// kapa.ai selection restored from the saved chat, and whether it could
+		// not be applied because kapa.ai is not configured.
+		KapaGroups      []string `json:"kapa_groups"`
+		KapaUnavailable bool     `json:"kapa_unavailable"`
 	} `json:"chat"`
 }
 
@@ -380,7 +386,7 @@ func getMeta(t *testing.T, client *http.Client, path string, out any) {
 // statusOf issues a request and returns the HTTP status code.
 func statusOf(t *testing.T, client *http.Client, method, path string) int {
 	t.Helper()
-	req, err := http.NewRequest(method, "http://unix"+path, nil)
+	req, err := http.NewRequest(method, "http://unix"+path, http.NoBody)
 	if err != nil {
 		t.Fatalf("new request %s %s: %v", method, path, err)
 	}
