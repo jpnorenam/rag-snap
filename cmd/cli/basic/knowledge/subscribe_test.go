@@ -209,3 +209,21 @@ func TestUnsubscribe(t *testing.T) {
 		}
 	})
 }
+
+// A name OpenSearch cannot use is refused before anything is recorded, so it
+// never stays taken by a subscription whose syncs cannot create the base.
+func TestSubscribeRefusesAnInvalidName(t *testing.T) {
+	c, store := newLockTestClient(t)
+	calls := fakeReplace(t, nil)
+	before := len(store.docs)
+	drive := &fakeSyncDrive{archives: []DriveArchive{roArchive()}, download: archiveDownload(t)}
+	opts := subscribeOpts(drive)
+	opts.Name = "Team Docs"
+	_, err := c.Subscribe(context.Background(), opts)
+	if !errors.Is(err, ErrInvalidBaseName) || !strings.Contains(err.Error(), "choose another name") {
+		t.Fatalf("err = %v, want an invalid-name refusal", err)
+	}
+	if len(store.docs) != before || drive.downloads != 0 || len(*calls) != 0 {
+		t.Errorf("the refusal recorded or downloaded something")
+	}
+}

@@ -106,6 +106,11 @@ func (c *OpenSearchClient) ListIndexes(ctx context.Context) ([]IndexInfo, error)
 // name is refused: it must be deleted first. A name used by a subscription is
 // refused with a NameTakenError.
 func (c *OpenSearchClient) CreateIndex(ctx context.Context, indexName string) error {
+	if name, err := KnowledgeBaseNameFromIndex(indexName); err == nil {
+		if err := ValidateBaseName(name); err != nil {
+			return err
+		}
+	}
 	legacy, err := c.IsLegacy(ctx, indexName)
 	if err != nil {
 		return err

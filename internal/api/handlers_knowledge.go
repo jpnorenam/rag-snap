@@ -202,8 +202,11 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := client.CreateIndex(r.Context(), index); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, knowledge.ErrNameTaken) {
+		switch {
+		case errors.Is(err, knowledge.ErrNameTaken):
 			status = http.StatusConflict
+		case errors.Is(err, knowledge.ErrInvalidBaseName):
+			status = http.StatusBadRequest
 		}
 		respondError(w, status, err.Error())
 		return
@@ -657,6 +660,8 @@ func sourceErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, knowledge.ErrKnowledgeBaseNotFound), errors.Is(err, knowledge.ErrSourceNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, knowledge.ErrInvalidBaseName):
+		return http.StatusBadRequest
 	case errors.Is(err, knowledge.ErrLegacyKnowledgeBase), errors.Is(err, knowledge.ErrReadOnly), errors.Is(err, knowledge.ErrSubscribed),
 		errors.Is(err, knowledge.ErrNameTaken), errors.Is(err, knowledge.ErrSourceProcessing):
 		return http.StatusConflict

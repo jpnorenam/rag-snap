@@ -296,6 +296,9 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		kbName = manifest.KBName
 		fmt.Printf("Using knowledge base name from manifest: %q\n", kbName)
 	}
+	if err := ValidateBaseName(kbName); err != nil {
+		return err
+	}
 	targetIndex := FullIndexName(kbName)
 
 	// The checks run before taking the lock, to refuse early, and again once

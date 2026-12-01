@@ -54,6 +54,11 @@ func (c *OpenSearchClient) BeginSubscribe(ctx context.Context, opts SubscribeOpt
 	if name == "" {
 		return nil, errors.New("a knowledge base name is required")
 	}
+	// Before anything is recorded: an unusable name would otherwise stay
+	// taken by a subscription whose syncs can never create the base.
+	if err := ValidateBaseName(name); err != nil {
+		return nil, fmt.Errorf("%w; choose another name for the subscription", err)
+	}
 	if err := c.checkNameFree(ctx, name); err != nil {
 		return nil, err
 	}

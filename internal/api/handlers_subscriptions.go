@@ -87,6 +87,8 @@ func subscriptionErrorStatus(err error) (status int, message string) {
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, errDriveNotConnected):
 		return http.StatusPreconditionFailed, err.Error()
+	case errors.Is(err, knowledge.ErrInvalidBaseName):
+		return http.StatusBadRequest, err.Error()
 	case strings.Contains(err.Error(), "Drive returned HTTP"), strings.Contains(err.Error(), "Drive API returned HTTP"):
 		return driveErrorStatus(err), driveErrorMessage(err)
 	default:
