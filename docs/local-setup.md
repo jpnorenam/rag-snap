@@ -4,7 +4,7 @@ Automate the installation and configuration of a local (loopback-only) OpenSearc
 
 ## Overview
 
-`local-setup.sh` installs OpenSearch as a snap, bootstraps TLS certificates and security, and configures rag-cli to use it — all on a single machine with loopback-only binding (no network exposure).
+`local-setup.sh` installs OpenSearch as a snap, bootstraps TLS certificates and security, and configures rag-cli to use it — all on a single machine, with OpenSearch bound to loopback only. Tika, which rag-cli's own `tika-server` daemon runs, listens on all interfaces on port 9998; see [Security Notes](#security-notes).
 
 **Use cases:**
 - Development and testing with a dedicated OpenSearch instance
@@ -20,7 +20,7 @@ Automate the installation and configuration of a local (loopback-only) OpenSearc
 
 - Ubuntu (tested on 24.04)
 - Sudo access
-- Enough free memory for the default 6 GiB OpenSearch heap, plus headroom for OpenSearch's own overhead, Tika, the operating system and anything else running on the machine. 4 GB of RAM is not sufficient for the default heap.
+- Enough free memory for OpenSearch, Tika, the operating system and anything else running on the machine. By default the OpenSearch heap is 3/8 of RAM (see [Heap Configuration](#heap-configuration)); 8 GB of RAM or more is recommended.
 - At least 20 GB free disk space
 
 ## Quick Start
@@ -74,11 +74,14 @@ Stops OpenSearch and Tika services with `--disable` (prevents auto-start).
 ./local-setup.sh destroy
 ```
 
-**Destructive operation.** Prompts for confirmation, then:
-- Stops and removes the OpenSearch snap
+**Destructive operation: every knowledge base is deleted.** The OpenSearch snap is removed with `--purge`, which deletes its data, and that cannot be undone. Export anything you want to keep first, with `rag-cli.rag knowledge export <name>`; `knowledge import` restores it later without re-embedding.
+
+Prompts for confirmation, then:
+- Stops OpenSearch and Tika, and removes the OpenSearch snap with all of its data
 - Removes sysctl configuration (if we created it)
-- Clears state markers
-- **Preserves:** credentials, secrets (for reuse)
+- Removes the OpenSearch username and password from `credentials.json`, when they are the ones this setup wrote
+- Clears the OpenSearch and TLS passwords from `secrets.env`, and the state markers
+- **Preserves:** `settings.env`, the chat API key and Google Drive secrets, and any other key in `credentials.json`, so a later `setup` asks nothing again
 
 **Ownership check:** Refuses to destroy an OpenSearch snap not installed by this script. This prevents accidental removal of OpenSearch installations managed by other tools or users.
 
@@ -89,7 +92,7 @@ Stops OpenSearch and Tika services with `--disable` (prevents auto-start).
 Hand-editable file with deployment answers:
 
 ```bash
-OPENSEARCH_HEAP_GIB=6
+OPENSEARCH_HEAP_GIB=auto
 OPENSEARCH_CHANNEL=2/stable
 CHAT_HOST=bedrock-runtime.us-east-1.amazonaws.com
 CHAT_PORT=443
@@ -97,6 +100,8 @@ CHAT_PATH=openai/v1
 CHAT_TLS=true
 CHAT_MODEL=mistral.mistral-large-3-675b-instruct
 ```
+
+The chat questions default to rag-cli's current `chat.http.*` values, or, when none are set, to a local Inference snap: `127.0.0.1`, port `8324`, path `v1`, no TLS. `CHAT_PATH` is the API's base path (`v1`, or `openai/v1` for Bedrock): rag-cli appends `chat/completions` itself, so setup rejects a path that already ends in it.
 
 Every value is read literally after the `=`: put a comment on its own line, not
 after a value.
@@ -178,9 +183,9 @@ On destroy, the file is removed **only if** `SYSCTL_FILE_CREATED=yes` **and** it
 
 OpenSearch heap is configured via `OPENSEARCH_HEAP_GIB` in `settings.env`.
 
-**Default:** 6 GiB
+**Default:** `auto`: the bootstrap sizes the heap at 3/8 of RAM, rounded to the nearest GiB and kept between 1 and 31 GiB (6 GiB on a 16 GB machine).
 
-**Validation:** Must be a positive integer.
+**Validation:** `auto` or a positive integer number of GiB, which overrides the calculation.
 
 **Changing heap:** Edit `settings.env` and rerun `./local-setup.sh setup`. The new value is applied even if setup was previously completed - no reinstall required. If the daemon is running, it will be restarted with the new heap size.
 
@@ -248,6 +253,7 @@ sudo sysctl -p /etc/sysctl.d/60-rag-local-opensearch.conf
 ## Security Notes
 
 - **Loopback only:** `network.host`, `http.host` and `transport.host` are set to `127.0.0.1`, and any conflicting `http.*`/`transport.*` override is removed, so neither REST nor transport is reachable from the network. This is applied after `opensearch.setup` runs — that command rewrites `network.host` itself, defaulting it to `[_local_, _site_]` — and before the daemon starts, on first setup and on every rerun. Before reporting success, setup reads the node's own `http.bound_address` and `transport.bound_address`, requires a non-empty list for each, and fails if anything other than loopback is listening; a working `localhost` request on its own would not show that. The block list `opensearch.setup` writes for `network.host` is replaced by the single-line values, with its list items removed. A bare `network`, `http` or `transport` mapping is refused, naming the keys to set by hand.
+- **Tika is not loopback-bound:** setup starts rag-cli's `tika-server` daemon, which listens on `0.0.0.0:9998` on every install, not only this one. Tika has no authentication; on a machine reachable from an untrusted network, block port 9998 with a host firewall.
 - **Self-signed TLS:** rag-cli connects over TLS with certificate validation disabled
 - **Credentials:** Stored in `$SNAP_USER_COMMON/credentials.json` (mode 0600, snap-confined). Setup merges into that file: it sets the OpenSearch username and password, replaces `CHAT_API_KEY` only when you supply a new one, and leaves every other key alone. A file whose contents are not a JSON object is reported and left untouched.
 - **Secrets on disk:** `secrets.env` is mode 0600 and resides in the deployment directory (mode 0700)

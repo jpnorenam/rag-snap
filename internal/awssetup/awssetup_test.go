@@ -82,12 +82,14 @@ func TestWriteRejectsUnsafeLocations(t *testing.T) {
 }
 
 func TestScriptsParse(t *testing.T) {
-	for _, s := range []string{"assets/opensearch-on-aws.sh", "assets/bootstrap-opensearch.sh"} {
+	for _, s := range []string{"assets/opensearch-on-aws.sh", "assets/bootstrap-opensearch.sh", "assets/local-setup.sh", "assets/common.sh"} {
 		if out, err := exec.Command("bash", "-n", s).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v\n%s", s, err, out)
 		}
 		if _, err := exec.LookPath("shellcheck"); err == nil {
-			if out, err := exec.Command("shellcheck", "-s", "bash", s).CombinedOutput(); err != nil {
+			// -x with the script's own directory follows `source common.sh`, so
+			// variables defined in one file and read in the other are not flagged.
+			if out, err := exec.Command("shellcheck", "-s", "bash", "-x", "-P", "SCRIPTDIR", s).CombinedOutput(); err != nil {
 				t.Errorf("shellcheck %s:\n%s", s, out)
 			}
 		}

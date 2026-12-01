@@ -194,7 +194,7 @@ protect_state() { chmod 600 "$TF_DIR"/terraform.tfstate* "$TF_DIR"/*.tfplan 2>/d
 preflight() {
 	phase "Preflight" preflight
 	local c
-	for c in curl ssh ssh-keygen scp sudo snap getent jq; do need "$c"; done
+	for c in curl ssh ssh-keygen scp sudo snap getent; do need "$c"; done
 	command -v "$RAG" >/dev/null 2>&1 || die "$RAG not found; install the ${CFG[RAG_SNAP_INSTANCE]} snap"
 	if [ "$(snap services "${CFG[RAG_SNAP_INSTANCE]}.ragd" 2>/dev/null | awk 'NR==2{print $3}')" = active ]; then
 		die "${CFG[RAG_SNAP_INSTANCE]}.ragd is running, so rag-cli commands would be served by the daemon, whose secrets this script does not manage (see INSTALL.md, Secrets). Stop it with 'sudo snap stop ${CFG[RAG_SNAP_INSTANCE]}.ragd' and rerun."
@@ -295,12 +295,6 @@ ensure_ssh_key() {
 		mkdir -p "$DIR/ssh"
 		ssh-keygen -q -t ed25519 -N '' -C "${CFG[DEPLOYMENT_ID]}" -f "$SSH_KEY"
 	fi
-}
-
-rag_get() { # rag_get <key> <fallback>: current rag-cli value, else fallback
-	local v
-	v=$("$RAG" get "$1" 2>/dev/null) || v=
-	echo "${v:-$2}"
 }
 
 # ami_name_filter <release>: Canonical's image-name pattern for the release,
@@ -425,7 +419,7 @@ bootstrap() {
 }
 
 write_credentials() {
-	local dir=${CFG[RAG_SNAP_USER_COMMON]} f mode existing
+	local dir=${CFG[RAG_SNAP_USER_COMMON]} f mode tmp existing key
 	f=$dir/credentials.json
 	[[ -d $dir && -O $dir ]] || die "$dir must exist and be owned by $(id -un); run any rag-cli.rag command once and rerun"
 	mode=$(stat -c %a "$dir")
@@ -438,7 +432,20 @@ write_credentials() {
 				die "kept the existing $f; export OPENSEARCH_USERNAME/OPENSEARCH_PASSWORD yourself or rerun and allow the replacement"
 		fi
 	fi
-	write_credentials_json "$f" "${CFG[OPENSEARCH_ADMIN_PASSWORD]}" "${CFG[CHAT_API_KEY]:-}" '{}'
+	# Written with printf rather than common.sh's write_credentials_json, so
+	# the AWS flow does not need jq on the workstation: the file is replaced,
+	# not merged, valid() rejects '"' and '\' in the password, and the API key
+	# is escaped here.
+	key=${CFG[CHAT_API_KEY]:-}
+	key=${key//\\/\\\\}
+	key=${key//\"/\\\"}
+	tmp=$(mktemp "$dir/.credentials.json.XXXXXX")
+	{
+		printf '{\n  "OPENSEARCH_USERNAME": "admin",\n  "OPENSEARCH_PASSWORD": "%s"' "${CFG[OPENSEARCH_ADMIN_PASSWORD]}"
+		[ -n "$key" ] && printf ',\n  "CHAT_API_KEY": "%s"' "$key"
+		printf '\n}\n'
+	} >"$tmp"
+	mv -f "$tmp" "$f"
 	say "wrote $f"
 }
 

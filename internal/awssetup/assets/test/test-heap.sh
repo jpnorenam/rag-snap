@@ -267,7 +267,7 @@ effective_heap() {
     printf "%s" "${CFG[OPENSEARCH_HEAP_GIB]}"'
 }
 
-for v in 6 1 12 31; do
+for v in auto 6 1 12 31; do
   if local_valid_heap "$v"; then
     pass "valid_heap accepts $v"
   else
@@ -275,7 +275,7 @@ for v in 6 1 12 31; do
   fi
 done
 
-for v in 0 -5 abc 3.5 ""; do
+for v in 0 -5 abc 3.5 "" Auto; do
   if ! local_valid_heap "$v"; then
     pass "valid_heap rejects '$v'"
   else
@@ -283,10 +283,10 @@ for v in 0 -5 abc 3.5 ""; do
   fi
 done
 
-if [ "$(effective_heap unset 2>/dev/null)" = 6 ]; then
-  pass "validate_heap applies the local default of 6 GiB when unset"
+if [ "$(effective_heap unset 2>/dev/null)" = auto ]; then
+  pass "validate_heap defaults to auto (the bootstrap's RAM sizing) when unset"
 else
-  no "Default heap" "Expected 6, got '$(effective_heap unset 2>&1)'"
+  no "Default heap" "Expected auto, got '$(effective_heap unset 2>&1)'"
 fi
 
 if [ "$(effective_heap 10 2>/dev/null)" = 10 ]; then

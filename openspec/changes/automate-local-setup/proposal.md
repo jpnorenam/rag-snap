@@ -34,7 +34,7 @@ cd ~/rag-local
 - ragd NOT started (user enables manually when needed)
 
 **Shared implementation:**
-Extract reusable functions from `opensearch-on-aws.sh` into `common.sh` (settings/secrets/state I/O, secret generation/masking, rag-cli configuration with verification, knowledge init with model ID extraction). Both local and AWS scripts call the same bootstrap implementation in `bootstrap-opensearch.sh` for TLS setup, admin password hashing, security initialization, and bounded readiness waits. Local passes explicit parameters for heap configuration (6 GiB default from settings, not RAM-based), network binding (127.0.0.1), and sysctl policy (vm.max_map_count minimum 262144 only).
+Extract reusable functions from `opensearch-on-aws.sh` into `common.sh` (settings/secrets/state I/O, secret generation/masking, rag-cli configuration with verification, knowledge init with model ID extraction). Both local and AWS scripts call the same bootstrap implementation in `bootstrap-opensearch.sh` for TLS setup, admin password hashing, security initialization, and bounded readiness waits. Local passes explicit parameters for heap configuration (an explicit GiB value from settings; the default, `auto`, leaves the bootstrap's RAM-based sizing), network binding (127.0.0.1), and sysctl policy (vm.max_map_count minimum 262144 only).
 
 **State tracking:**
 - `OPENSEARCH_INSTALLED_BY_US` tracks installation ownership; cleared after successful removal

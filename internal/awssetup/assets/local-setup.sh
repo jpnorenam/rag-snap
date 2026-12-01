@@ -72,6 +72,7 @@ URL=https://$BIND_ADDRESS:9200
 PHASE=""
 
 die() {
+	# shellcheck disable=SC2016 # the single quotes are literal text inside double quotes; $PHASE expands
 	echo "error${PHASE:+ in phase '$PHASE'}: $*" >&2
 	exit 1
 }
@@ -89,19 +90,24 @@ save_secrets() { save_env "$SECRETS" "${SECRET_KEYS[@]}"; }
 save_state() { save_env "$STATE" "${STATE_KEYS[@]}"; }
 
 # Validation
-valid_heap() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }
+# "auto" lets the bootstrap size the heap from RAM (3/8 of it, 1-31 GiB).
+valid_heap() { [[ $1 == auto || $1 =~ ^[1-9][0-9]*$ ]]; }
 valid_channel() { [[ $1 =~ ^[0-9]+/(stable|candidate|beta|edge)$ ]]; }
 valid_port() { [[ $1 =~ ^[0-9]+$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535)); }
 valid_bool() { [[ $1 == true || $1 == false ]]; }
 valid_yesno() { [[ $1 == yes || $1 == no ]]; }
+valid_host() { [[ $1 =~ ^[A-Za-z0-9.-]+$ ]]; }
+# The base path the OpenAI client appends chat/completions to: the same
+# characters the AWS script accepts, and not already ending in that endpoint.
+valid_chat_path() { [[ $1 =~ ^[A-Za-z0-9._/-]*$ && $1 != */chat/completions && $1 != */chat/completions/ ]]; }
 
 # Gate the effective heap, whether just entered or loaded from settings.env,
 # before anything is generated, installed, configured or started.
 validate_heap() {
 	PHASE="settings"
-	has OPENSEARCH_HEAP_GIB || CFG[OPENSEARCH_HEAP_GIB]=6
+	has OPENSEARCH_HEAP_GIB || CFG[OPENSEARCH_HEAP_GIB]=auto
 	valid_heap "${CFG[OPENSEARCH_HEAP_GIB]}" ||
-		die "OPENSEARCH_HEAP_GIB must be a positive integer number of GiB (the local default is 6); got '${CFG[OPENSEARCH_HEAP_GIB]}'"
+		die "OPENSEARCH_HEAP_GIB must be auto (3/8 of RAM, the default) or a positive integer number of GiB; got '${CFG[OPENSEARCH_HEAP_GIB]}'"
 }
 
 # Prompt for settings
@@ -148,14 +154,21 @@ collect_settings() {
 	valid_channel "${CFG[OPENSEARCH_CHANNEL]}" ||
 		die "OPENSEARCH_CHANNEL is '${CFG[OPENSEARCH_CHANNEL]}'; expected a channel such as 2/stable (N/stable|candidate|beta|edge)"
 	
-	ask OPENSEARCH_HEAP_GIB "OpenSearch heap size in GiB" "6"
+	ask OPENSEARCH_HEAP_GIB "OpenSearch heap size in GiB, or auto for 3/8 of RAM" "auto"
 	validate_heap
 	
-	ask CHAT_HOST "Inference API host" "localhost"
-	ask CHAT_PORT "Inference API port" "8000"
+	# Defaults: rag-cli's current values, else the local Inference snap's
+	# (see INSTALL.md). CHAT_PATH is the API's base path: the client appends
+	# chat/completions itself, so it is "v1" or "openai/v1", never the full
+	# endpoint.
+	ask CHAT_HOST "Inference API host" "$(rag_get chat.http.host 127.0.0.1)"
+	valid_host "${CFG[CHAT_HOST]}" || die "CHAT_HOST is '${CFG[CHAT_HOST]}'; expected a host name or IP address"
+	ask CHAT_PORT "Inference API port" "$(rag_get chat.http.port 8324)"
 	valid_port "${CFG[CHAT_PORT]}" || die "CHAT_PORT is '${CFG[CHAT_PORT]}'; expected a port between 1 and 65535"
-	ask CHAT_PATH "Inference API path" "/v1/chat/completions"
-	ask CHAT_TLS "Inference API uses TLS?" "false"
+	ask CHAT_PATH "Inference API base path (the client appends chat/completions)" "$(rag_get chat.http.path v1)"
+	valid_chat_path "${CFG[CHAT_PATH]}" ||
+		die "CHAT_PATH is '${CFG[CHAT_PATH]}'; expected the API's base path, such as v1 or openai/v1, not the chat/completions endpoint"
+	ask CHAT_TLS "Inference API uses TLS?" "$(rag_get chat.http.tls false)"
 	valid_bool "${CFG[CHAT_TLS]}" || die "CHAT_TLS is '${CFG[CHAT_TLS]}'; expected true or false"
 	ask CHAT_MODEL "Model identifier" "default"
 	
@@ -286,7 +299,10 @@ bootstrap_opensearch() {
 	EOF
 	
 	# Run bootstrap - it handles fresh setup and reruns
-	sudo bash "$BOOTSTRAP" --node-name rag-local --channel "${CFG[OPENSEARCH_CHANNEL]}" --secrets-file "$secrets_file" --skip-sysctl --heap "${CFG[OPENSEARCH_HEAP_GIB]}" --bind "$BIND_ADDRESS" || {
+	# Without --heap the bootstrap sizes the heap from RAM.
+	local heap_args=()
+	[ "${CFG[OPENSEARCH_HEAP_GIB]}" = auto ] || heap_args=(--heap "${CFG[OPENSEARCH_HEAP_GIB]}")
+	sudo bash "$BOOTSTRAP" --node-name rag-local --channel "${CFG[OPENSEARCH_CHANNEL]}" --secrets-file "$secrets_file" --skip-sysctl "${heap_args[@]}" --bind "$BIND_ADDRESS" || {
 		rm -f "$secrets_file"
 		die "bootstrap failed"
 	}
@@ -453,7 +469,7 @@ mode_setup() {
 	say "==> Setup complete!"
 	say ""
 	say "OpenSearch is running on https://127.0.0.1:9200 (loopback-bound)"
-	say "Tika is running on http://127.0.0.1:9998/tika"
+	say "Tika is running on http://127.0.0.1:9998/tika (the rag-cli tika-server daemon listens on all interfaces)"
 	say "Knowledge base initialized with embedding and rerank models"
 	say ""
 	say "You can now use: ${CFG[RAG_SNAP_INSTANCE]}.rag chat"
@@ -514,7 +530,11 @@ mode_destroy() {
 	fi
 	
 	# Confirm
-	confirm "This will stop services and remove the managed OpenSearch installation. Continue?" || {
+	# --purge deletes OpenSearch's data with the snap: every knowledge base.
+	say "This stops OpenSearch and Tika and removes the OpenSearch snap together with its data:"
+	say "every knowledge base in it is deleted and cannot be recovered."
+	say "To keep a knowledge base, cancel and run '$RAG knowledge export <name>' first."
+	confirm "Delete the managed OpenSearch installation and all of its knowledge bases?" || {
 		say "Cancelled"
 		exit 0
 	}
@@ -562,13 +582,13 @@ mode_destroy() {
 	
 	# Clear deployment secrets
 	for key in TLS_ROOT_PASS TLS_ADMIN_PASS TLS_NODE_PASS OPENSEARCH_ADMIN_PASSWORD; do
-		unset CFG[$key]
+		unset "CFG[$key]"
 	done
 	save_secrets
 	
 	# Clear obsolete state
 	for key in OPENSEARCH_SETUP_COMPLETED KNOWLEDGE_INIT_COMPLETED EMBEDDING_MODEL_ID RERANK_MODEL_ID SYSCTL_FILE_CREATED SYSCTL_FILE_CONTENT OPENSEARCH_INSTALLED_BY_US DRIVE_IMPORT_LAST_ATTEMPT; do
-		unset CFG[$key]
+		unset "CFG[$key]"
 	done
 	save_state
 	

@@ -52,6 +52,7 @@ load_env() { # load_env <file> <allowed keys...>
 		elif [[ $val == [\"\']* ]]; then
 			die "$file line $n: unbalanced quotes in the value of $key"
 		fi
+		# shellcheck disable=SC2004 # CFG is an associative array (declared by the caller): $key is the key
 		CFG[$key]=$val
 	done <"$file"
 }
@@ -78,6 +79,12 @@ gen_secret() {
 }
 
 # --- rag-cli configuration with verification ----------------------------------
+
+rag_get() { # rag_get <key> <fallback>: current rag-cli value, else fallback
+	local v
+	v=$("$RAG" get "$1" 2>/dev/null) || v=
+	echo "${v:-$2}"
+}
 
 rag_set() { # rag_set <key> <value>: package-scope set, then verify the effective value
 	sudo "$RAG" set --package "$1=$2" || die "sudo $RAG set --package $1=... failed"
@@ -132,10 +139,12 @@ write_credentials_json() {
 	local f=$1 pass=$2 key=$3 base=$4 tmp
 	tmp=$(mktemp "$f.XXXXXX")
 	chmod 600 "$tmp"
-	printf '%s' "$base" | jq \
-		--arg pass "$pass" --arg key "$key" \
-		'. + {OPENSEARCH_USERNAME: "admin", OPENSEARCH_PASSWORD: $pass}
-		 + (if $key != "" then {CHAT_API_KEY: $key} else {} end)' >"$tmp" || {
+	# The secrets reach jq through its environment, not --arg: arguments are
+	# readable by every local user in /proc/<pid>/cmdline while jq runs, its
+	# environment only by the same user and root.
+	printf '%s' "$base" | RAG_SETUP_PASS=$pass RAG_SETUP_KEY=$key jq \
+		'. + {OPENSEARCH_USERNAME: "admin", OPENSEARCH_PASSWORD: $ENV.RAG_SETUP_PASS}
+		 + (if $ENV.RAG_SETUP_KEY != "" then {CHAT_API_KEY: $ENV.RAG_SETUP_KEY} else {} end)' >"$tmp" || {
 		rm -f "$tmp"
 		die "could not write $f"
 	}

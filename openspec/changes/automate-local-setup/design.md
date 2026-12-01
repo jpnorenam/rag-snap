@@ -20,7 +20,7 @@ Current AWS implementation provides patterns for data-only `.env` format, secret
 - Code reuse via shared implementation
 - Idempotent operations with actual state verification
 - Safe destroy (remove only managed resources, clear ownership after removal)
-- Heap configuration: 6 GiB default, validate and apply edited values
+- Heap configuration: `auto` default (the bootstrap's 3/8-of-RAM sizing), validate and apply edited values
 - Loopback binding for OpenSearch  
 - Local sysctl: vm.max_map_count minimum 262144, never lower existing higher values
 - Refuse to modify unmanaged OpenSearch
@@ -48,7 +48,7 @@ Current AWS implementation provides patterns for data-only `.env` format, secret
 
 **Shared bootstrap (bootstrap-opensearch.sh):**
 Bootstrap handles TLS setup, admin hash, heap configuration, security-init, and bounded waits. Local calls it with explicit parameters:
-- `--heap` : Local passes OPENSEARCH_HEAP_GIB (default 6); AWS omits this, triggering auto-calculation
+- `--heap` : Local passes OPENSEARCH_HEAP_GIB when it is a number; with `auto` (the default), and always for AWS, it is omitted, triggering auto-calculation
 - `--skip-sysctl` : Local manages sysctl independently
 - `--bind` : Local passes 127.0.0.1 to limit REST and transport to loopback; AWS omits this, leaving remote access as it is
 - `--node-name` : Node identifier
@@ -135,7 +135,7 @@ Clear OPENSEARCH_INSTALLED_BY_US so a subsequent manual installation is not trea
 
 **Local-specific parameters:**
 
-**Heap:** Local passes `--heap ${OPENSEARCH_HEAP_GIB}` (default 6) to bootstrap. Bootstrap applies the specified value, writing both Xms and Xmx to match. When no `--heap` parameter is provided (AWS case), bootstrap auto-calculates from RAM using the existing 3/8 formula (rounded, bounded 1-31 GiB). Validation happens at two boundaries, each before anything is mutated: the local script gates the effective setting, entered or saved, before it generates secrets, installs or configures OpenSearch, changes sysctl settings or starts services; bootstrap rejects an invalid, empty or missing `--heap` value with status 2 as it parses arguments, before it reads the secrets file. The writer itself stays single, shared and applied before the daemon is started, so heap changes on rerun restart the daemon only if it is already active, and recovery from an oversized heap that prevented startup needs no OpenSearch HTTP response.
+**Heap:** Local passes `--heap ${OPENSEARCH_HEAP_GIB}` to bootstrap when the setting is a number; the default, `auto`, omits it, as AWS does. Bootstrap applies the specified value, writing both Xms and Xmx to match. When no `--heap` parameter is provided (AWS case), bootstrap auto-calculates from RAM using the existing 3/8 formula (rounded, bounded 1-31 GiB). Validation happens at two boundaries, each before anything is mutated: the local script gates the effective setting, entered or saved, before it generates secrets, installs or configures OpenSearch, changes sysctl settings or starts services; bootstrap rejects an invalid, empty or missing `--heap` value with status 2 as it parses arguments, before it reads the secrets file. The writer itself stays single, shared and applied before the daemon is started, so heap changes on rerun restart the daemon only if it is already active, and recovery from an oversized heap that prevented startup needs no OpenSearch HTTP response.
 
 **Network binding:** The shared bootstrap writes `network.host`, `http.host` and `transport.host` as 127.0.0.1 into `/var/snap/opensearch/current/etc/opensearch/opensearch.yml`, removing any `*.bind_host` override that would win over them, and preserving the rest of the file with its ownership and mode. This runs after `opensearch.setup`, which rewrites `network.host` itself and defaults it to `[_local_, _site_]`, and before the daemon is started, on fresh installs and on reruns alike. An unchanged configuration is left alone. The heap and the binding are both written before any restart, so a running daemon is restarted once and never comes back up on the superseded binding. The block list `opensearch.setup` writes for `network.host` is replaced together with its items; a bare `network`/`http`/`transport` mapping, which would need a YAML parser, is refused instead. Readiness then checks the node's own `http.bound_address` and `transport.bound_address`, requiring a non-empty list for each and checking every entry, since a working localhost request does not prove other interfaces are excluded and one list alone proves nothing. Parsing uses jq, which the local caller's preflight already requires.
 

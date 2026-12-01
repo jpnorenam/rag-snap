@@ -32,7 +32,7 @@ The script SHALL collect deployment settings interactively or load from saved `s
 
 #### Scenario: First-time setup with prompts
 - **WHEN** user runs `./local-setup.sh` and no `settings.env` exists
-- **THEN** script prompts for: OpenSearch channel (default 2/stable), heap size in GiB (default 6), inference endpoint details, optional inference API key, optional Google Drive import settings
+- **THEN** script prompts for: OpenSearch channel (default 2/stable), heap size in GiB or `auto` (default `auto`), inference endpoint details (defaulting to rag-cli's current `chat.http.*` values, else a local Inference snap at 127.0.0.1:8324 with base path `v1` and no TLS), optional inference API key, optional Google Drive import settings
 
 #### Scenario: Rerun with saved settings
 - **WHEN** user runs `./local-setup.sh` and `settings.env` exists with valid values
@@ -52,10 +52,14 @@ The script SHALL collect deployment settings interactively or load from saved `s
 
 #### Scenario: Apply the local default when heap is unset
 - **WHEN** settings are collected without a heap answer, or saved settings omit OPENSEARCH_HEAP_GIB
-- **THEN** script uses 6 GiB as the effective heap
+- **THEN** script uses `auto` and calls the bootstrap without `--heap`, so the heap is 3/8 of RAM (rounded, 1-31 GiB)
+
+#### Scenario: Reject a chat endpoint as the chat base path
+- **WHEN** the effective CHAT_PATH ends in `chat/completions`, or holds characters outside letters, digits, `.`, `_`, `/` and `-`
+- **THEN** script exits naming CHAT_PATH and explaining that it is the API's base path (such as `v1` or `openai/v1`), before any host change
 
 #### Scenario: Reject an invalid heap before any deployment change
-- **WHEN** the effective OPENSEARCH_HEAP_GIB is empty, zero, negative, fractional or non-numeric, whether just entered or loaded from saved settings
+- **WHEN** the effective OPENSEARCH_HEAP_GIB is neither `auto` nor a positive integer (empty, zero, negative, fractional or other text), whether just entered or loaded from saved settings
 - **THEN** script exits naming the setting, the rejected value and the expected form, before generating deployment secrets, installing or configuring OpenSearch, changing sysctl settings or starting any service
 
 ### Requirement: OpenSearch installation and management

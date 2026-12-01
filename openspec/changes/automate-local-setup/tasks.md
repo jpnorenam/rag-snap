@@ -22,7 +22,7 @@
 
 - [x] 3.1 Implement preflight: check bash, curl, sudo, snap, ${RAG_SNAP_INSTANCE} installed, ragd inactive
 - [x] 3.2 Implement settings collection: load settings.env if exists, else prompt (channel, heap, inference, optional API key, Drive), save via save_env
-- [x] 3.3 Add validation: heap positive integer (6 GiB default when unset, gated before any provisioning step), channel pattern
+- [x] 3.3 Add validation: heap `auto` or a positive integer (`auto` default when unset, gated before any provisioning step), channel pattern
 
 ## 4. Setup: OpenSearch Installation
 
@@ -96,7 +96,7 @@
 
 - [x] 13.1 Unit tests for common.sh functions
 - [x] 13.2 Test export from installed snap
-- [x] 13.3 Test fresh setup default heap (6 GiB)
+- [x] 13.3 Test fresh setup default heap (`auto`: 3/8 of RAM)
 - [x] 13.4 Test fresh setup custom heap
 - [x] 13.5 Test heap edit recovery: oversized heap prevents startup, lower value in settings, rerun setup, verify recovery without requiring OpenSearch reachable
 - [x] 13.6 Test safe reruns with actual state verification

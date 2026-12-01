@@ -10,7 +10,7 @@ import (
 )
 
 // TestPrepareScriptCommandShape pins the command path: prepare-script is the
-// parent and aws is its only subcommand.
+// parent of the aws and local subcommands, in that order.
 func TestPrepareScriptCommandShape(t *testing.T) {
 	cmd := PrepareScriptCommand(&common.Context{})
 	var names []string
@@ -19,38 +19,42 @@ func TestPrepareScriptCommandShape(t *testing.T) {
 			names = append(names, c.Name())
 		}
 	}
-	if len(names) != 1 || names[0] != "aws" {
-		t.Fatalf("prepare-script subcommands = %v, want [aws]", names)
+	if strings.Join(names, ",") != "aws,local" {
+		t.Fatalf("prepare-script subcommands = %v, want [aws local]", names)
 	}
 	if cmd.Name() != "prepare-script" {
 		t.Errorf("parent command name = %q", cmd.Name())
 	}
 }
 
-// TestPrepareScriptAWSHelp documents --output on the aws subcommand.
-func TestPrepareScriptAWSHelp(t *testing.T) {
-	cmd := PrepareScriptCommand(&common.Context{})
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"aws", "--help"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("help failed: %v", err)
-	}
-	if !strings.Contains(out.String(), "--output") {
-		t.Errorf("aws --help does not document --output:\n%s", out.String())
+// TestPrepareScriptHelp documents --output on each subcommand.
+func TestPrepareScriptHelp(t *testing.T) {
+	for _, sub := range []string{"aws", "local"} {
+		cmd := PrepareScriptCommand(&common.Context{})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{sub, "--help"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s --help failed: %v", sub, err)
+		}
+		if !strings.Contains(out.String(), "--output") {
+			t.Errorf("%s --help does not document --output:\n%s", sub, out.String())
+		}
 	}
 }
 
-// TestPrepareScriptAWSRequiresOutput rejects a missing --output before any export.
-func TestPrepareScriptAWSRequiresOutput(t *testing.T) {
-	cmd := PrepareScriptCommand(&common.Context{})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"aws"})
-	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "output") {
-		t.Fatalf("missing --output was not rejected: %v", err)
+// TestPrepareScriptRequiresOutput rejects a missing --output before any export.
+func TestPrepareScriptRequiresOutput(t *testing.T) {
+	for _, sub := range []string{"aws", "local"} {
+		cmd := PrepareScriptCommand(&common.Context{})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{sub})
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "output") {
+			t.Fatalf("%s: missing --output was not rejected: %v", sub, err)
+		}
 	}
 }
 

@@ -62,7 +62,7 @@ heap_text() { printf -- '-Xms%sg\n-Xmx%sg\n' "$1" "$1"; }
 
 # make_sandbox <name>: build a self-contained sandbox and echo its root.
 # Scenario shape is read from these variables:
-#   SC_SETTINGS_HEAP  heap requested through settings.env (local default is 6)
+#   SC_SETTINGS_HEAP  heap requested through settings.env (local default is auto)
 #   SC_SAVED_HEAP     heap already on disk, empty for none
 #   SC_MARKER         yes|no   daemon-started marker (installation initialized)
 #   SC_CERTS          yes|no   TLS material present
@@ -141,7 +141,7 @@ make_sandbox() {
 		if [ "$SC_SETTINGS_SHAPE" = full ]; then
 			echo 'CHAT_HOST="localhost"'
 			echo 'CHAT_PORT="8000"'
-			echo 'CHAT_PATH="/v1/chat/completions"'
+			echo 'CHAT_PATH="v1"'
 			echo 'CHAT_TLS="false"'
 			echo 'CHAT_MODEL="default"'
 			echo 'DRIVE_IMPORT="no"'
@@ -883,9 +883,10 @@ fi
 
 # ---------------------------------------------------------------------------
 echo ""
-echo "Scenario C: fresh uninitialized installation"
-SC_SETTINGS_HEAP=6 SC_SAVED_HEAP= SC_MARKER=no SC_CERTS=no SC_SECINIT=no \
-	SC_DAEMON=no SC_INSTALLED=yes SC_SECRETS=yes SC_STATE=yes SC_MEMINFO= \
+echo "Scenario C: fresh uninitialized installation, default (auto) heap"
+# auto omits --heap, so the bootstrap sizes the heap from RAM: 3/8 of 16 GiB.
+SC_SETTINGS_HEAP=auto SC_SAVED_HEAP= SC_MARKER=no SC_CERTS=no SC_SECINIT=no \
+	SC_DAEMON=no SC_INSTALLED=yes SC_SECRETS=yes SC_STATE=yes SC_MEMINFO=16777216 \
 	SC_MEM_LIMIT_GIB=8
 C=$(make_sandbox scenario-c)
 CONF_C=$C/sysroot/var/snap/opensearch/current/etc/opensearch
@@ -901,9 +902,9 @@ else
 fi
 
 if [ -f "$HEAP_C" ] && grep -qx -- '-Xms6g' "$HEAP_C" && grep -qx -- '-Xmx6g' "$HEAP_C"; then
-	ok "local default heap written: -Xms6g and -Xmx6g"
+	ok "auto heap sized from RAM and written: -Xms6g and -Xmx6g"
 else
-	no "local default heap not written" "heap.options: $(cat "$HEAP_C" 2>&1 | tr '\n' ' ')"
+	no "auto heap not sized from RAM" "heap.options: $(cat "$HEAP_C" 2>&1 | tr '\n' ' ')"
 fi
 
 SEQ_C=$(sed 's/ heap=.*//' "$C/events.log" | grep -E '^(opensearch-setup|daemon-start|security-init)$' | tr '\n' ' ')

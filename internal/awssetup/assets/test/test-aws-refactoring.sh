@@ -32,7 +32,7 @@ echo "=============================================="
 
 # The shared functions live in common.sh and must not be redefined here.
 duplicated=
-for fn in mask has load_env save_env gen_secret rag_set model_id say confirm \
+for fn in mask has load_env save_env gen_secret rag_get rag_set model_id say confirm \
 	knowledge_init_and_extract drive_import_guidance drive_import_folder \
 	configure_rag_cli start_tika_and_wait write_credentials_json; do
 	grep -q "^${fn}()" "$AWS_SCRIPT" && duplicated="$duplicated $fn"

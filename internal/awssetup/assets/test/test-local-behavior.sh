@@ -46,7 +46,10 @@ EOF
 chmod +x "$TEST_DIR/bin/rag-cli.rag"
 
 echo "Test: Script rejects sudo invocation"
-output=$(sudo bash "$LOCAL_SETUP" setup 2>&1 || true)
+# sudo sets SUDO_USER, which the guard checks alongside EUID 0. Setting it here
+# exercises the guard without running the real sudo, which would prompt for a
+# password in CI and, with cached credentials, start a real setup.
+output=$(SUDO_USER=tester bash "$LOCAL_SETUP" setup 2>&1 || true)
 if echo "$output" | grep -q "do not run this script with sudo"; then
 	pass "Rejects sudo invocation with helpful message"
 else
