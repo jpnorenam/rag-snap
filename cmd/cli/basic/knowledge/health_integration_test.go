@@ -112,6 +112,22 @@ func TestIntegrationSourceHealth(t *testing.T) {
 	if _, err := c.VerifySource(ctx, alias, "missing.pdf", time.Now()); !errors.Is(err, ErrSourceNotFound) {
 		t.Fatalf("verifying a missing source: %v", err)
 	}
+	// Sources from a web page or a repository are confirmed by a check of
+	// their origin, never by hand.
+	for id, origin := range map[string]Origin{
+		"page":           {Kind: OriginURL, Location: "https://example.com/"},
+		"repo:README.md": {Kind: OriginGitHub, Location: "o/r:README.md"},
+	} {
+		if err := c.IndexSourceMetadata(ctx, SourceMetadata{
+			KB: kb, Generation: gen, IndexName: alias, SourceID: id, Status: StatusCompleted,
+			Origin: origin, IngestedAt: old, UpdatedAt: old, LastCheckedAt: old, LastChangedAt: old,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.VerifySource(ctx, alias, id, time.Now()); !errors.Is(err, ErrVerifyRefreshable) {
+			t.Fatalf("verifying %s (%s): %v", id, origin.Kind, err)
+		}
+	}
 	if err := c.SetReadOnly(ctx, alias, true); err != nil {
 		t.Fatal(err)
 	}

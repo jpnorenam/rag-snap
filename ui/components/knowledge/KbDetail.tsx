@@ -262,7 +262,8 @@ export default function KbDetail({ name, notify }: Props) {
     }
   };
 
-  // onVerify marks a source as still right. The row is updated from the
+  // onVerify marks an uploaded source as still right (web pages and
+  // repository files are confirmed by a check of their origin instead). The row is updated from the
   // response (the sources index is search-eventually-consistent, so a re-fetch
   // could still show the old state); on failure the row keeps its state.
   const onVerify = async (src: SourceMetadata) => {
@@ -638,7 +639,18 @@ export default function KbDetail({ name, notify }: Props) {
                               Refresh
                             </button>
                           )}
-                          {actions.forget && src.health.state !== "error" && src.health.state !== "update_available" && (
+                          {actions.forget && refreshable(src) && src.health.state !== "error" && src.health.state !== "update_available" && (
+                            <button
+                              type="button"
+                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
+                              aria-label={`Check ${src.source_id} against its origin`}
+                              disabled={runningRefresh}
+                              onClick={() => void startRefresh("check", { source: src.source_id })}
+                            >
+                              Check
+                            </button>
+                          )}
+                          {actions.forget && !refreshable(src) && src.health.state !== "error" && src.health.state !== "update_available" && (
                             <button
                               type="button"
                               className="p-button--base u-no-margin--bottom source-health-cell__verify"

@@ -74,11 +74,19 @@ func (c *OpenSearchClient) ReviewInterval(ctx context.Context, indexName string,
 // has finished.
 var ErrSourceProcessing = errors.New("source is still being ingested")
 
+// ErrVerifyRefreshable is returned when verifying a source that comes from a
+// web page or a repository: whether it is still right is answered by
+// checking its origin ('knowledge check'), and a check that finds it
+// unchanged restarts its clock.
+var ErrVerifyRefreshable = errors.New("source is kept up to date from its origin and cannot be marked as checked by hand; " +
+	"run 'knowledge check' on it instead (an unchanged source restarts its review clock)")
+
 // VerifySource records that a user checked the source and it is still right:
 // its last-verified time becomes at, which restarts its review clock. Only
 // the time is recorded; verified_by stays empty, so no personal data travels
-// in exported archives. Legacy and read-only bases, and sources still being
-// ingested, are refused. It returns the updated record.
+// in exported archives. Legacy and read-only bases, sources still being
+// ingested, and sources from a web page or repository (see
+// ErrVerifyRefreshable) are refused. It returns the updated record.
 func (c *OpenSearchClient) VerifySource(ctx context.Context, indexName, sourceID string, at time.Time) (*SourceMetadata, error) {
 	if err := c.RefuseLegacy(ctx, indexName); err != nil {
 		return nil, err
@@ -92,6 +100,9 @@ func (c *OpenSearchClient) VerifySource(ctx context.Context, indexName, sourceID
 	}
 	if meta.Status == StatusProcessing {
 		return nil, fmt.Errorf("%w: '%s'", ErrSourceProcessing, sourceID)
+	}
+	if meta.Origin.Refreshable() {
+		return nil, fmt.Errorf("'%s': %w", sourceID, ErrVerifyRefreshable)
 	}
 	verified := at.UTC().Format(DateFormat)
 	// Wait until searchable: users list the base right after verifying, and

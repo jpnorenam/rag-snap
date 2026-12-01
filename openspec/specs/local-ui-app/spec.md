@@ -1477,8 +1477,10 @@ SHALL say so in muted text.
 
 ### Requirement: "Looks good" in the base detail
 
-Every completed source in a writable custom base SHALL have a "Looks good" action that verifies
-it. While the request runs the button SHALL be disabled with a spinner; on success the row's
+Every completed uploaded source in a writable custom base SHALL have a "Looks good" action that
+verifies it. A source from a web page or a repository SHALL NOT have "Looks good": it SHALL have a
+"Check" action instead, which checks that source against its origin as an operation (an unchanged
+source restarts its clock). While the request runs the button SHALL be disabled with a spinner; on success the row's
 state updates without reloading the page; on failure a negative notification SHALL say what
 happened and the row SHALL keep its state.
 
@@ -1491,6 +1493,11 @@ happened and the row SHALL keep its state.
 
 - **WHEN** the user opens a subscribed base's detail
 - **THEN** no "Looks good" action is shown
+
+#### Scenario: Web page source
+
+- **WHEN** the user opens a base with a stale source ingested from a URL
+- **THEN** that source offers "Check", not "Looks good"
 
 ### Requirement: Review interval setting in the base detail
 
@@ -1542,7 +1549,7 @@ with only uploaded files, and a read-only base, SHALL NOT offer them.
 ### Requirement: Update available in the base detail
 
 A source whose origin changed SHALL show "Update available" in its Health cell, with an icon
-whose shape differs from the other states, and a "Refresh" action in place of "Looks good". The
+whose shape differs from the other states, and a "Refresh" action in place of "Check". The
 Health filter SHALL include "Update available". A source removed upstream SHALL say so in the
 cell's title.
 

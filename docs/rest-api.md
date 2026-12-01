@@ -346,7 +346,7 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `GET`/`DELETE /1.0/knowledge/{name}` | sync | Inspect / delete a base |
 | `PATCH /1.0/knowledge/{name}` | sync / async | Set a base's default label (async when backfilling existing data) or review interval |
 | `GET`/`DELETE /1.0/knowledge/{name}/sources[/{id}]` | sync | List / inspect / forget sources |
-| `POST /1.0/knowledge/{name}/sources/{id}/verify` | sync | Mark a source as still right ("Looks good"), restarting its review clock |
+| `POST /1.0/knowledge/{name}/sources/{id}/verify` | sync | Mark an uploaded file as still right ("Looks good"), restarting its review clock |
 | `POST /1.0/knowledge/{name}/check` | async | Check URL sources and repository ingests against their origin |
 | `POST /1.0/knowledge/{name}/refresh` | async | Re-ingest what changed at the origin, add new repository files, forget removed ones |
 | `GET /1.0/knowledge/{name}/groups` | sync | List a base's repository ingests with their last check |
@@ -453,7 +453,8 @@ Subscribed (Google Drive) bases have neither: their `subscription` state is thei
 checked the source and it is still right. `last_verified_at` becomes now, which restarts its
 clock; `verified_by` stays empty (only the time is recorded, so no personal data travels in
 exported archives). Returns the source record with its `health`. `404` for an unknown base or
-source; `409` for a read-only or legacy base, or a source still being ingested.
+source; `409` for a read-only or legacy base, a source still being ingested, or a source from a web page
+or repository (check it against its origin instead: an unchanged source restarts its clock).
 
 ```bash
 curl -s --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/pricing/sources/sku-book.pdf/verify
@@ -581,7 +582,7 @@ Times are `yyyy-MM-dd HH:mm:ss` in UTC. `file_path` is no longer returned; `orig
 | `POST /1.0/knowledge/{name}/sources` | The base is read-only or legacy; or a single file/URL source already exists and `force` is not set |
 | `DELETE /1.0/knowledge/{name}/sources/{id}` | The base is read-only or legacy |
 | `PATCH /1.0/knowledge/{name}` | The base is read-only or legacy |
-| `POST /1.0/knowledge/{name}/sources/{id}/verify` | The base is read-only or legacy, or the source is still being ingested |
+| `POST /1.0/knowledge/{name}/sources/{id}/verify` | The base is read-only or legacy, the source is still being ingested, or it comes from a web page or repository |
 | `POST /1.0/knowledge/{name}/check`, `…/refresh` | The base is read-only or legacy, or a check or refresh of it is running |
 | `DELETE /1.0/knowledge/{name}` | The base is subscribed to a Drive archive (remove the subscription instead), or read-only |
 | `GET /1.0/knowledge/{name}/sources/{id}` | The base is legacy |

@@ -130,8 +130,10 @@ Its subscription sync state SHALL remain its only health signal.
 ### Requirement: Verifying a source
 
 A user SHALL be able to verify a source, which sets its last-verified time to the current time
-and leaves its verified-by value empty. Verifying SHALL be refused for a source in a read-only
-or legacy base, and for a source still being ingested.
+and leaves its verified-by value empty. Only uploaded files can be verified: a source from a web
+page or a repository is confirmed by checking its origin, and a check that finds it unchanged
+restarts its clock. Verifying SHALL be refused for a web page or repository source, for a source
+in a read-only or legacy base, and for a source still being ingested.
 
 #### Scenario: Verifying a stale source
 
@@ -144,6 +146,12 @@ or legacy base, and for a source still being ingested.
 
 - **WHEN** a user verifies a source in a subscribed (read-only) base
 - **THEN** the request is refused with an error stating the base is read-only
+
+#### Scenario: Web page or repository source
+
+- **WHEN** a user verifies a source ingested from a URL or a repository
+- **THEN** the request is refused with an error pointing to `knowledge check`, and the source is
+  unchanged
 
 ### Requirement: Health from the command line
 
@@ -166,14 +174,14 @@ mode with the same output.
 ### Requirement: Update available until refreshed
 
 A source SHALL stay `update available` until it is refreshed or re-ingested, or until a later
-check finds it unchanged. Verifying it ("Looks good") SHALL NOT clear the state: the origin
-still differs from what the base serves.
+check finds it unchanged. It cannot be verified (only uploaded files can), so the state cannot
+be hidden while the origin still differs from what the base serves.
 
 #### Scenario: Verifying does not hide a change
 
 - **GIVEN** a source that is `update available`
 - **WHEN** the user verifies it
-- **THEN** its last-verified time is updated and its state is still `update available`
+- **THEN** the request is refused and its state is still `update available`
 
 #### Scenario: Refreshed
 

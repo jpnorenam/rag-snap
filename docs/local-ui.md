@@ -156,10 +156,13 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
   the source is (or was) due for review. The **Show** chips above the table filter the sources by
   state, each with its count: a hidden state is struck through, and when nothing is left the page
   says so.
-- **Looks good** under a source's state records that you checked it and it is still right. Its clock
-  restarts and it shows **Fresh**; only the time is recorded, not who checked
+- **Looks good** under an uploaded file's state records that you checked it and it is still right.
+  Its clock restarts and it shows **Fresh**; only the time is recorded, not who checked
   (`rag-cli.rag k verify <kb> <id>`). If the content is out of date, re-ingest it instead: changed
   content also restarts the clock. A failed source has no **Looks good**; re-ingest it.
+- **Check**, in place of **Looks good** for a web page or repository file, compares that source
+  with its origin (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources)).
+  If it is unchanged its clock restarts; these sources cannot be marked as checked by hand.
 - **Review every N days**, under the default label, is the base's interval: **(default)** is the
   `knowledge.review.days` setting (30 days, changed on the [Status](#status) page or with
   `sudo rag-cli.rag set knowledge.review.days=<days>`), and **(this base)** is the base's own.
@@ -193,7 +196,7 @@ from it. Uploaded files cannot: they have no origin to read again.
   repository ingest are added, and files gone upstream are removed. Unchanged sources are not
   re-embedded. A source that cannot be fetched keeps its content; its Health cell then says
   **Last check failed** (hover it for the error). CLI: `rag-cli.rag k refresh <kb>`.
-- An **Update available** source offers **Refresh** in its Health cell, in place of **Looks good**,
+- An **Update available** source offers **Refresh** in its Health cell, in place of **Check**,
   to refresh just that source.
 - **Repository ingests**, below the sources, lists each repository the base was ingested from:
   branch, path and extensions, how many files it holds, and its last check, including how many new

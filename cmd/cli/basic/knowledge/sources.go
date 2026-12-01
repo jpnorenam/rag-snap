@@ -84,6 +84,17 @@ type Origin struct {
 	GroupID string `json:"group_id,omitempty"`
 }
 
+// Refreshable reports whether content from this origin can be checked and
+// refreshed from where it came (a web page or a repository), as opposed to
+// an upload only the user can replace.
+func (o Origin) Refreshable() bool {
+	switch o.Kind {
+	case OriginURL, OriginGitHub, OriginGitea:
+		return true
+	}
+	return false
+}
+
 // SourceMetadata is the record of one ingested source in one generation of a
 // knowledge base.
 type SourceMetadata struct {

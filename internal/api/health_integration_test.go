@@ -146,7 +146,7 @@ func TestIntegrationSourceHealthEndpoints(t *testing.T) {
 		t.Errorf("a subscribed base's source has health %+v", h)
 	}
 
-	// Verify: 200 with fresh health; 404 unknown; 409 processing and read-only.
+	// Verify: 200 with fresh health; 404 unknown; 409 processing, read-only and web page.
 	status, env = apiCall(t, client, http.MethodPost, base+"/sources/stale.pdf/verify", "")
 	var verified sourceView
 	_ = json.Unmarshal(env["metadata"], &verified)
@@ -154,7 +154,21 @@ func TestIntegrationSourceHealthEndpoints(t *testing.T) {
 		verified.LastVerifiedAt == nil || verified.VerifiedBy != "" {
 		t.Errorf("verify: %d %+v", status, verified)
 	}
+	// A web page is confirmed by checking its origin, not by hand: 409.
+	gen, err := c.ResolveGeneration(ctx, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.IndexSourceMetadata(ctx, knowledge.SourceMetadata{
+		KB: kb, Generation: gen, IndexName: index, SourceID: "page", Status: knowledge.StatusCompleted,
+		Origin: knowledge.Origin{Kind: knowledge.OriginURL, Location: "https://example.com/"}, IngestedAt: at(45),
+		UpdatedAt: at(45), LastCheckedAt: at(45), LastChangedAt: at(45),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSourcesIndex(t, osURL)
 	for path, want := range map[string]int{
+		base + "/sources/page/verify":                  http.StatusConflict,
 		base + "/sources/missing.pdf/verify":           http.StatusNotFound,
 		base + "/sources/busy.pdf/verify":              http.StatusConflict,
 		subBase + "/sources/synced.pdf/verify":         http.StatusConflict,

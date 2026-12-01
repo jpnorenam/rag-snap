@@ -1637,8 +1637,9 @@ paths:
                 Records that the source was checked and is still right: last_verified_at
                 becomes now, which restarts its review clock (its health becomes fresh).
                 Only the time is recorded; verified_by stays empty. Returns the source's
-                metadata with its health. A read-only or legacy base, or a source still
-                being ingested, fails with 409.
+                metadata with its health. A read-only or legacy base, a source still being
+                ingested, or a web page or repository source (checked against its origin
+                instead) fails with 409.
             operationId: sourceVerify
             parameters:
                 - description: The knowledge base name.

@@ -157,7 +157,7 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge subscription check [name]` | Check subscriptions for newer archives |
 | `knowledge subscription sync <name>` | Replace a subscribed base with the newest archive |
 | `knowledge subscription remove <name>` | Remove a subscription and delete its base |
-| `knowledge verify <name> <source-id>...` | Mark sources as checked and still right, restarting their review clock |
+| `knowledge verify <name> <source-id>...` | Mark uploaded files as checked and still right, restarting their review clock |
 | `knowledge review-interval <name> [<days>]` | Show or set how often a base's sources are reviewed (`--clear` for the default) |
 | `knowledge check <name>` | Check URL and repository sources for changes at their origin |
 | `knowledge refresh <name>` | Re-ingest what changed at the origin, add new repository files, remove deleted ones |
@@ -758,7 +758,7 @@ Description:    -
 | `Ingested at` | When the source first entered the base. A forced re-ingest keeps it. |
 | `Last checked` | When the source was last read from its origin. |
 | `Last changed` | When its content last changed. A forced re-ingest with identical content leaves it unchanged. |
-| `Last verified` | When someone last confirmed the source is still correct with [`knowledge verify`](#knowledge-verify) (or "Looks good" in the UI); `never` until then. Only the time is recorded. |
+| `Last verified` | When someone last confirmed the source is still correct with [`knowledge verify`](#knowledge-verify) (or "Looks good" in the UI), or when a check last found it unchanged; `never` until then. Only the time is recorded. |
 | `Review` | The base's [review interval](#knowledge-review-interval): its own (`this base`) or `knowledge.review.days` (`default`). |
 | `Health` | The source's [health state](#source-health), its age, and when it is or was due for review. Not shown while the source is being ingested or for a subscribed base. |
 | `Check result` | The last [check or refresh](#knowledge-check-and-knowledge-refresh) against the origin and when it ran, with the error if the last attempt failed. Shown once a URL or repository source has been checked. |
@@ -1322,7 +1322,7 @@ and in a banner.
 
 ### `knowledge verify`
 
-Mark one or more sources as checked and still right. Each source's review clock restarts, so it
+Mark one or more uploaded files as checked and still right. Each source's review clock restarts, so it
 becomes fresh. Only the time is recorded, not who verified it, so exported archives carry no
 personal data.
 
@@ -1337,8 +1337,10 @@ Could not verify 'pricing': source not found: 'pricing'
 Error: 1 of 2 source(s) could not be verified
 ```
 
-Every source is attempted; the command fails when any could not be verified. Sources in a
-read-only (subscribed) base, and sources still being ingested, cannot be verified. If a source's
+Every source is attempted; the command fails when any could not be verified. Sources from a web
+page or a repository cannot be verified: run [`knowledge check`](#knowledge-check-and-knowledge-refresh)
+on them instead, which restarts the clock of each one it finds unchanged. Sources in a read-only
+(subscribed) base, and sources still being ingested, cannot be verified either. If a source's
 content is out of date, re-ingest it instead (`knowledge ingest … --force`): a change in content
 also restarts its clock.
 
