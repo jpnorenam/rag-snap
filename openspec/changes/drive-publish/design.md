@@ -106,6 +106,12 @@ Drive UI. If Drive refuses the parent:
   subscribers. This changes the spec's folder requirement and the UI modal, so the change pauses
   for a decision before group 2.
 
+**Result (2026-12-01, snap 81c494d):** Drive accepted the parent. With the publish connection
+(daemon mode), `knowledge publish e2e-publish --folder <testing-rag-snap>` uploaded
+`e2e-publish-export.tar.gz` (4.7 KB) into a folder made in the Drive web UI, and the read-only
+connection's listing of that folder shows it beside the hand-uploaded archives. No fallback is
+needed.
+
 Verifying a folder owned by another account (shared with edit access) is out of reach for now
 (no second account) and stays an open question; the fallback covers it too.
 
