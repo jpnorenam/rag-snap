@@ -329,6 +329,24 @@ export async function exportKnowledge(name: string): Promise<OperationView> {
   return metadata;
 }
 
+// publishKnowledge starts publishing a base to a Drive folder as a tracked
+// operation.
+export async function publishKnowledge(name: string, folderUrl: string): Promise<OperationView> {
+  const { metadata } = await postAsync<OperationView>(`/1.0/knowledge/${encodeURIComponent(name)}/publish`, {
+    folder_url: folderUrl,
+  });
+  return metadata;
+}
+
+// PublishReport is a finished publish's operation metadata.
+export interface PublishReport {
+  base: string;
+  file: { id: string; name: string; size: number; web_link: string };
+  folder_id: string;
+  removed: number;
+  warnings?: string[];
+}
+
 // downloadExportArchive fetches a completed export's archive to the browser.
 // opId is the bare operation id (not the /1.0/operations/ path).
 export async function downloadExportArchive(

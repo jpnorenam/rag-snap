@@ -9,6 +9,7 @@ import BatchIngestModal from "@/components/knowledge/BatchIngestModal";
 import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
 import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
+import PublishModal from "@/components/knowledge/PublishModal";
 import SourceHealthLabel from "@/components/common/SourceHealthLabel";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
@@ -49,6 +50,9 @@ import {
 } from "@/lib/sourceHealth";
 import { baseActions, baseState, type BaseActions } from "@/lib/kbState";
 import { knowledgeTabHref } from "@/lib/knowledgeTabs";
+import { healthWarning } from "@/lib/baseWarnings";
+import { publishedText, uploadProgressText } from "@/lib/publish";
+import type { PublishReport } from "@/lib/api/knowledge";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -89,6 +93,7 @@ export default function KbDetail({ name, notify }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showInterval, setShowInterval] = useState(false);
+  const [showPublish, setShowPublish] = useState(false);
   // hiddenStates are the health states the filter hides; verifying holds the
   // sources whose "Looks good" request is in flight.
   const [hiddenStates, setHiddenStates] = useState<ReadonlySet<HealthState>>(new Set());
@@ -98,6 +103,7 @@ export default function KbDetail({ name, notify }: Props) {
   // Check and refresh operations started here, so their report is shown when
   // they end.
   const refreshOps = useRef<Set<string>>(new Set());
+  const publishOps = useRef<Set<string>>(new Set());
   const [ingests, setIngests] = useState<RepoIngest[] | null>(null);
 
   const load = useCallback(async () => {
@@ -127,6 +133,19 @@ export default function KbDetail({ name, notify }: Props) {
       (op.resources.knowledge ?? []).includes(resourcePath)
   ).length;
 
+  // A publish of this base running (started here or elsewhere), for the
+  // button's in-flight label with upload progress.
+  const runningPublish = operations.find(
+    (op) =>
+      statusOf(op) === "running" &&
+      op.description.startsWith("Publishing ") &&
+      (op.resources.knowledge ?? []).includes(resourcePath)
+  );
+  const publishLabel = runningPublish
+    ? uploadProgressText(Number(runningPublish.metadata?.bytes_done ?? 0), Number(runningPublish.metadata?.bytes_total ?? 0)) ??
+      "Exporting…"
+    : null;
+
   // A check or refresh of this base running (started here or elsewhere)
   // disables the actions, which the base lock would refuse anyway.
   const runningRefresh = operations.some(
@@ -153,6 +172,21 @@ export default function KbDetail({ name, notify }: Props) {
           notify({ kind: "negative", message: op.err || "The check or refresh failed." });
         }
         void load();
+        return;
+      }
+      if (publishOps.current.has(op.id)) {
+        publishOps.current.delete(op.id);
+        const report = op.metadata as unknown as PublishReport | undefined;
+        if (!succeeded || !report?.file) {
+          notify({ kind: "negative", message: op.err || "Publishing failed." });
+          return;
+        }
+        notify({
+          kind: "positive",
+          message: publishedText(report),
+          link: report.file.web_link ? { href: report.file.web_link, text: `Open ${report.file.name} in Drive` } : undefined,
+          details: report.warnings,
+        });
         return;
       }
       if (exportOps.current.has(op.id)) {
@@ -391,6 +425,22 @@ export default function KbDetail({ name, notify }: Props) {
           {actions.export && (
             <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
               Export
+            </button>
+          )}
+          {actions.forget && (sources ?? []).length > 0 && (
+            <button
+              type="button"
+              className="p-button u-no-margin--bottom"
+              disabled={!!runningPublish}
+              onClick={() => setShowPublish(true)}
+            >
+              {publishLabel ? (
+                <>
+                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> {publishLabel}
+                </>
+              ) : (
+                "Publish to Drive"
+              )}
             </button>
           )}
         </div>
@@ -717,6 +767,20 @@ export default function KbDetail({ name, notify }: Props) {
             </table>
           </div>
         </section>
+      )}
+
+      {showPublish && (
+        <PublishModal
+          name={name}
+          health={healthWarning(name, health)}
+          onStarted={(op) => {
+            setShowPublish(false);
+            publishOps.current.add(op.id);
+            track(op);
+            notify({ kind: "positive", message: `Publishing “${name}” to Google Drive…` });
+          }}
+          onClose={() => setShowPublish(false)}
+        />
       )}
 
       {showInterval && health && (

@@ -26,6 +26,8 @@ export interface Notice {
   snippet?: string;
   // Optional list under the message, e.g. each failed source of a refresh.
   details?: string[];
+  // Optional link after the message, opened in a new tab (e.g. a published file).
+  link?: { href: string; text: string };
 }
 
 // NoticeBanner renders a Notice with the sanctioned notification markup.
@@ -37,6 +39,13 @@ export function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () 
     >
       <div className="p-notification__content">
         <p className="p-notification__message">{notice.message}</p>
+        {notice.link && (
+          <p className="p-notification__message">
+            <a href={notice.link.href} target="_blank" rel="noopener noreferrer">
+              {notice.link.text}
+            </a>
+          </p>
+        )}
         {notice.details && notice.details.length > 0 && (
           <ul className="p-notification__message notice__details">
             {notice.details.map((d) => (

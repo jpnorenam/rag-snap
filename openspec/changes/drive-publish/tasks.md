@@ -17,8 +17,8 @@
 
 ## 3. UI
 
-- [ ] 3.1 API types and verbs (`publishKnowledge`, publish connect/disconnect, `publish` in the status) and a report-to-text helper; unit tests
-- [ ] 3.2 "Publish to Drive" on a writable custom base's page and its modal (folder link validated, health caution, connect-or-publish, last folder per base in `localStorage`), tracked as an operation with progress and an end notification with the file link
+- [x] 3.1 API types and verbs (`publishKnowledge`, publish connect/disconnect, `publish` in the status) and a report-to-text helper; unit tests
+- [x] 3.2 "Publish to Drive" on a writable custom base's page and its modal (folder link validated, health caution, connect-or-publish, last folder per base in `localStorage`), tracked as an operation with progress and an end notification with the file link
 - [ ] 3.3 Update the `ui-conventions` skill if the modal adds a pattern, and `docs/local-ui.md`
 
 ## 4. Docs and integration

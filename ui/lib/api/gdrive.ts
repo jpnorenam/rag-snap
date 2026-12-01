@@ -10,6 +10,17 @@ export interface GdriveStatus {
   pending: boolean;
   account?: string;
   error?: string;
+  // publish is the separate publish (drive.file) connection; absent on an
+  // older daemon.
+  publish?: GdriveConnection;
+}
+
+// GdriveConnection is one Drive connection's state.
+export interface GdriveConnection {
+  connected: boolean;
+  pending: boolean;
+  account?: string;
+  error?: string;
 }
 
 // GdriveArchive is one discovered .tar.gz archive.
@@ -36,6 +47,17 @@ export async function gdriveStatus(): Promise<GdriveStatus> {
 // gdriveConnect starts the OAuth flow and returns the consent URL to open.
 export async function gdriveConnect(): Promise<{ consent_url: string }> {
   return postSync<{ consent_url: string }>("/1.0/knowledge/gdrive/connect");
+}
+
+// gdrivePublishConnect starts the publish (drive.file) OAuth flow and returns
+// the consent URL to open.
+export async function gdrivePublishConnect(): Promise<{ consent_url: string }> {
+  return postSync<{ consent_url: string }>("/1.0/knowledge/gdrive/publish/connect");
+}
+
+// gdrivePublishDisconnect deletes only the publish token.
+export async function gdrivePublishDisconnect(): Promise<void> {
+  await postSync("/1.0/knowledge/gdrive/publish/disconnect");
 }
 
 // gdriveDisconnect deletes the stored Drive token.
