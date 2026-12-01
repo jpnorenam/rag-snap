@@ -40,8 +40,9 @@ See proposal.md for why. What exists:
 (`drive.readonly` or `drive.file`) and the cache file (`gdrive-token.json` or
 `gdrive-publish-token.json`, same directory, mode 0600). The flow, PKCE, refresh and storage code
 take the kind; the existing exported functions keep their names and use `readOnly`, and
-publish twins (`StartPublishOAuthFlow`, `PublishAccessToken`, `DeletePublishToken`) use
-`publish`. The daemon keeps a second flow slot so a publish consent never supersedes a
+`…For(kind)` variants (`StartDriveOAuthFlowFor`, `DriveAccessTokenFor`, `SaveDriveTokenFor`,
+`DeleteDriveTokenFor`, `LoadOrAuthenticateDriveFor`) take either kind. Token files are written
+atomically (temporary file and rename), since both kinds are refreshed from several places. The daemon keeps a second flow slot so a publish consent never supersedes a
 read-only one, and the reverse.
 
 *Alternative:* one token asked for both scopes. Rejected (user decision): a subscriber's token
@@ -52,9 +53,11 @@ would then be able to write.
 `UploadDriveArchive(ctx, folderID, name, path, token, progress)` opens a resumable session
 (`POST …/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true` with
 `{name, parents: [folderID], mimeType: "application/gzip"}`), then `PUT`s 8 MiB chunks with
-`Content-Range`. A chunk that fails on the network or with 5xx is retried after asking the
-session how much it holds (`Content-Range: bytes */<size>`), up to five times with backoff; 4xx
-ends the upload. Progress reports bytes sent. The result is the file's id, name, size and
+`Content-Range`. A chunk that fails on the network, with 5xx/429, with 401, or with a 308 that
+takes no bytes is retried after asking the session how much it holds (`Content-Range: bytes
+*/<size>`), up to five times in a row with backoff; any other 4xx ends the upload. The access
+token comes from a token source asked before every request, so a token that expires during a long
+export or upload is replaced (a 401 retries with the fresh one). Progress reports bytes sent. The result is the file's id, name, size and
 `webViewLink`.
 
 ### 3. Trim to two, by trashing
@@ -72,9 +75,12 @@ trim failure is a warning in the report.
 1. Parse the folder URL (`ParseDriveURL`, folder kind only); refuse subscribed, legacy and
    empty bases; check the publish token exists (before any export).
 2. Take the base lock with a new action `publish` ("a publish of 'docs' is running"), so a
-   refresh or rebuild cannot change the base mid-export; renew it during a long upload.
-3. Export to a temp directory and compress (`ExportKnowledgeBase`), upload, trim, remove the
-   temp directory.
+   refresh or rebuild cannot change the base mid-export; a ticker renews it for the whole run
+   (export and upload), and a renewal that finds it taken over stops the run. The base name is
+   normalised to its canonical lowercase form first, so the archive name always matches what
+   subscribers follow.
+3. Export to a temp directory and compress (`ExportKnowledgeBase`, quietly: `ExportOptions.Out`),
+   upload, trim, remove the temp directory.
 4. Return a `PublishReport` (file id, name, size, link, removed count, warnings), including the
    base's health warning line when it has one.
 
