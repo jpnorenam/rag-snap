@@ -87,6 +87,19 @@ func (c *OpenSearchClient) Rebuild(ctx context.Context, indexName string, opts R
 // the lock before downloading. It does not release the lock. opts.Owner is
 // unused: the lock is already taken.
 func (c *OpenSearchClient) rebuildLocked(ctx context.Context, indexName string, lock *baseLock, opts RebuildOptions) (RebuildResult, error) {
+	if lock == nil {
+		return RebuildResult{}, errors.New("rebuild without its rebuild lock")
+	}
+	// Loading a large generation can outlast the lock's hour; renew it, and
+	// stop if another process took it over.
+	held, stop := c.keepLock(ctx, lock)
+	res, err := c.rebuildHeld(held, indexName, lock, opts)
+	stop()
+	return res, lockCause(held, err)
+}
+
+// rebuildHeld is rebuildLocked's body, run while its lock is being renewed.
+func (c *OpenSearchClient) rebuildHeld(ctx context.Context, indexName string, lock *baseLock, opts RebuildOptions) (RebuildResult, error) {
 	if opts.Load == nil {
 		return RebuildResult{}, errors.New("rebuild: no content loader")
 	}

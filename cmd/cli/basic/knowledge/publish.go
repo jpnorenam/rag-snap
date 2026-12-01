@@ -154,35 +154,11 @@ func (pp *PendingPublish) Run(ctx context.Context) (*PublishReport, error) {
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	// Keep the lock for the whole publish, export included (a refresh would
-	// otherwise be free to change the base mid-export once an hour passed);
-	// a renewal that finds the lock taken over stops the run.
-	runCtx, cancel := context.WithCancelCause(ctx)
-	renewing := make(chan struct{})
-	// Stop renewing, and wait for it, before the lock is released (that defer
-	// runs after this one): both touch the lock's version.
-	defer func() { cancel(nil); <-renewing }()
-	go func() {
-		defer close(renewing)
-		ticker := time.NewTicker(lockRenewEvery)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-				if err := c.renewLock(runCtx, pp.lock, p.now()); err != nil && runCtx.Err() == nil {
-					cancel(err)
-					return
-				}
-			}
-		}
-	}()
-	stopped := func(err error) error {
-		if cause := context.Cause(runCtx); cause != nil && !errors.Is(cause, context.Canceled) {
-			return cause
-		}
-		return err
-	}
+	// otherwise be free to change the base mid-export once an hour passed).
+	// The release (deferred above) runs after the renewal has stopped.
+	runCtx, stop := c.keepLock(ctx, pp.lock)
+	defer stop()
+	stopped := func(err error) error { return lockCause(runCtx, err) }
 
 	name := PublishArchiveName(pp.base)
 	exportDir := filepath.Join(dir, pp.base+"-export")

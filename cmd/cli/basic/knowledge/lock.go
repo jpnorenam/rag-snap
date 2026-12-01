@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -87,17 +88,32 @@ type lockRecord struct {
 	LockOwner     string `json:"lock_owner"`
 	LockAction    string `json:"lock_action,omitempty"`
 	LockStartedAt string `json:"lock_started_at"`
+	// LockRenewedAt is the last renewal; the lock expires lockExpiry after
+	// it (or after the start, for a lock never renewed). The start is kept,
+	// so a conflict says how long the run has really been going.
+	LockRenewedAt string `json:"lock_renewed_at,omitempty"`
 }
 
 // baseLock is a lock this process holds. seqNo and primaryTerm identify the
 // exact version written, so release and verification only touch our own lock.
 type baseLock struct {
-	kb          string
-	id          string
-	owner       string
-	action      string
+	kb        string
+	id        string
+	owner     string
+	action    string
+	startedAt string
+	// mu guards the version: a renewal (keepLock) can overlap a verify or the
+	// release.
+	mu          sync.Mutex
 	seqNo       int64
 	primaryTerm int64
+}
+
+// version returns the lock's current version.
+func (l *baseLock) version() (seqNo, primaryTerm int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seqNo, l.primaryTerm
 }
 
 // lockID is the sources-index document id of kb's lock.
@@ -139,7 +155,7 @@ func (c *OpenSearchClient) acquireLockFor(ctx context.Context, kb, owner, action
 	id := lockID(kb)
 	doc := lockRecord{RecordType: RecordTypeLock, KB: kb, LockOwner: owner, LockAction: action, LockStartedAt: at.UTC().Format(DateFormat)}
 	mine := func(v docVersion) *baseLock {
-		return &baseLock{kb: kb, id: id, owner: owner, action: action, seqNo: v.SeqNo, primaryTerm: v.PrimaryTerm}
+		return &baseLock{kb: kb, id: id, owner: owner, action: action, startedAt: doc.LockStartedAt, seqNo: v.SeqNo, primaryTerm: v.PrimaryTerm}
 	}
 
 	// A few rounds cover the lock being released or taken over between our
@@ -163,8 +179,8 @@ func (c *OpenSearchClient) acquireLockFor(ctx context.Context, kb, owner, action
 		if !current.Found {
 			continue // released meanwhile; try to create again
 		}
-		held, since, readable := parseLock(current.Source)
-		if readable && at.Sub(since) < lockExpiry {
+		held, since, fresh, readable := parseLock(current.Source)
+		if readable && at.Sub(fresh) < lockExpiry {
 			return nil, &LockError{KB: kb, Owner: held.LockOwner, Action: held.LockAction, Since: since, now: at}
 		}
 
@@ -239,7 +255,8 @@ func (c *OpenSearchClient) verifyLock(ctx context.Context, l *baseLock) error {
 	if err != nil {
 		return err
 	}
-	if !v.Found || v.SeqNo != l.seqNo || v.PrimaryTerm != l.primaryTerm {
+	seqNo, primaryTerm := l.version()
+	if !v.Found || v.SeqNo != seqNo || v.PrimaryTerm != primaryTerm {
 		return errLockLost
 	}
 	return nil
@@ -250,7 +267,12 @@ func (c *OpenSearchClient) verifyLock(ctx context.Context, l *baseLock) error {
 // over by another process (held past its expiry) returns errLockLost and is
 // left alone.
 func (c *OpenSearchClient) renewLock(ctx context.Context, l *baseLock, at time.Time) error {
-	doc := lockRecord{RecordType: RecordTypeLock, KB: l.kb, LockOwner: l.owner, LockAction: l.action, LockStartedAt: at.UTC().Format(DateFormat)}
+	// Held across the write, so two renewers of one lock cannot both use the
+	// same version (the second would read its own renewal as a takeover).
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	doc := lockRecord{RecordType: RecordTypeLock, KB: l.kb, LockOwner: l.owner, LockAction: l.action,
+		LockStartedAt: l.startedAt, LockRenewedAt: at.UTC().Format(DateFormat)}
 	path := fmt.Sprintf("/_doc/%s?if_seq_no=%d&if_primary_term=%d", url.PathEscape(l.id), l.seqNo, l.primaryTerm)
 	status, v, err := c.writeLockDoc(ctx, http.MethodPut, path, doc)
 	if err != nil {
@@ -270,8 +292,9 @@ func (c *OpenSearchClient) renewLock(ctx context.Context, l *baseLock, at time.T
 // releaseLock deletes l if it is still ours. A lock taken over by another
 // process is left alone.
 func (c *OpenSearchClient) releaseLock(ctx context.Context, l *baseLock) error {
+	seqNo, primaryTerm := l.version()
 	path := fmt.Sprintf("/%s/_doc/%s?if_seq_no=%d&if_primary_term=%d&refresh=true",
-		sourcesIndexName, url.PathEscape(l.id), l.seqNo, l.primaryTerm)
+		sourcesIndexName, url.PathEscape(l.id), seqNo, primaryTerm)
 	resp, err := c.perform(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return fmt.Errorf("releasing rebuild lock: %w", err)
@@ -295,16 +318,60 @@ func (c *OpenSearchClient) liveLock(ctx context.Context, kb string, at time.Time
 	if !v.Found {
 		return false, nil
 	}
-	_, since, ok := parseLock(v.Source)
-	return ok && at.Sub(since) < lockExpiry, nil
+	_, _, fresh, ok := parseLock(v.Source)
+	return ok && at.Sub(fresh) < lockExpiry, nil
 }
 
-// parseLock decodes a lock document and its start time. ok is false when the
-// document or its time cannot be read; such a lock counts as abandoned.
-func parseLock(src json.RawMessage) (held lockRecord, since time.Time, ok bool) {
+// parseLock decodes a lock document, its start time and the time its expiry
+// runs from (the last renewal, else the start). ok is false when the document
+// or its start cannot be read; such a lock counts as abandoned.
+func parseLock(src json.RawMessage) (held lockRecord, since, fresh time.Time, ok bool) {
 	if json.Unmarshal(src, &held) != nil {
-		return held, since, false
+		return held, since, fresh, false
 	}
 	since, err := time.ParseInLocation(DateFormat, held.LockStartedAt, time.UTC)
-	return held, since, err == nil
+	if err != nil {
+		return held, since, fresh, false
+	}
+	fresh = since
+	if renewed, err := time.ParseInLocation(DateFormat, held.LockRenewedAt, time.UTC); err == nil && renewed.After(since) {
+		fresh = renewed
+	}
+	return held, since, fresh, true
+}
+
+// keepLock renews l every lockRenewEvery until the returned stop is called,
+// and stop waits for it: call it before releasing the lock. The returned
+// context is cancelled with errLockLost as its cause when a renewal finds the
+// lock taken over; any other renewal failure (a timeout, a 503) is retried at
+// the next tick rather than abandoning work whose lock is still held.
+func (c *OpenSearchClient) keepLock(ctx context.Context, l *baseLock) (held context.Context, stop func()) {
+	held, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(lockRenewEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-held.Done():
+				return
+			case <-ticker.C:
+				if err := c.renewLock(held, l, time.Now()); errors.Is(err, errLockLost) {
+					cancel(errLockLost)
+					return
+				}
+			}
+		}
+	}()
+	return held, func() { cancel(nil); <-done }
+}
+
+// lockCause returns errLockLost when held was cancelled because the lock was
+// taken over, else err.
+func lockCause(held context.Context, err error) error {
+	if errors.Is(context.Cause(held), errLockLost) {
+		return errLockLost
+	}
+	return err
 }

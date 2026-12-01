@@ -328,7 +328,9 @@ func (r *Refresher) between(ctx context.Context) error {
 		if errors.Is(err, errLockLost) {
 			return fmt.Errorf("stopped: the lock of '%s' was taken over by another process", r.lock.kb)
 		}
-		return err
+		// A failed renewal (a timeout, a 503) does not mean the lock is lost:
+		// carry on and renew again after the next source.
+		return nil
 	}
 	r.lastRenew = r.now()
 	return nil

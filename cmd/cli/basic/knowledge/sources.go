@@ -305,6 +305,7 @@ func buildSourcesIndexBody() map[string]any {
 				"lock_owner":      keyword,
 				"lock_action":     keyword,
 				"lock_started_at": date,
+				"lock_renewed_at": date,
 			},
 		},
 	}

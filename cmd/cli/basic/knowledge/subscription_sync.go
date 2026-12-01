@@ -150,7 +150,11 @@ func (p *PendingSync) Run(ctx context.Context) (SyncResult, error) {
 		return *p.upToDate, nil
 	}
 	defer p.Release()
-	res, err := p.c.syncHeld(ctx, p.lock, p.kb, p.archives, p.opts)
+	// A large archive's download and load can outlast the lock's hour.
+	held, stop := p.c.keepLock(ctx, p.lock)
+	res, err := p.c.syncHeld(held, p.lock, p.kb, p.archives, p.opts)
+	stop()
+	err = lockCause(held, err)
 	if err != nil && p.first {
 		return res, fmt.Errorf("subscribed as '%s', but the first sync failed: %w", p.kb, err)
 	}

@@ -256,6 +256,7 @@ func TestIntegrationSubscriptionSync(t *testing.T) {
 	}
 	results := make(chan searchResult, 10000)
 	searching := make(chan struct{})
+	testCtx := ctx // the searches outlive the sync, and so its context
 	drive.onDownload = func(ctx context.Context) {
 		_, second = c.SyncSubscription(ctx, kb, SyncOptions{Drive: drive, Force: true})
 		go func() {
@@ -266,7 +267,7 @@ func TestIntegrationSubscriptionSync(t *testing.T) {
 					return
 				default:
 				}
-				ids, err := searchSources(ctx, c, alias)
+				ids, err := searchSources(testCtx, c, alias)
 				results <- searchResult{ids, err}
 			}
 		}()

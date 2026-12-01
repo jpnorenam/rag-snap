@@ -357,17 +357,24 @@ func TestRenewLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Renewing moves the start time, so the lock holds past the first hour.
+	// Renewing records the renewal (the start is kept), so the lock holds
+	// past the first hour.
 	if err := c.renewLock(ctx, l, lockT0.Add(50*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var doc lockRecord
 	_ = json.Unmarshal(store.docs[lockID("docs")], &doc)
-	if doc.LockStartedAt != "2026-11-18 10:50:00" || doc.LockAction != LockRefresh || doc.LockOwner != "ragd" {
+	if doc.LockStartedAt != "2026-11-18 10:00:00" || doc.LockRenewedAt != "2026-11-18 10:50:00" ||
+		doc.LockAction != LockRefresh || doc.LockOwner != "ragd" {
 		t.Errorf("renewed lock = %+v", doc)
 	}
-	if _, err := c.acquireLock(ctx, "docs", "other", lockT0.Add(70*time.Minute)); !errors.Is(err, ErrRebuildInProgress) {
+	_, err = c.acquireLock(ctx, "docs", "other", lockT0.Add(70*time.Minute))
+	if !errors.Is(err, ErrRebuildInProgress) {
 		t.Errorf("a renewed lock was taken over: %v", err)
+	}
+	// The conflict names when the run really started, not its last renewal.
+	if err != nil && !strings.Contains(err.Error(), "at 2026-11-18 10:00:00 UTC") {
+		t.Errorf("conflict after a renewal: %v", err)
 	}
 	if err := c.verifyLock(ctx, l); err != nil {
 		t.Errorf("verify after renewal: %v", err)
