@@ -107,13 +107,17 @@ page with the same source id (a URL) are different documents.
 - **WHEN** a second answer in a chat cites a document the first answer cited as `[2]`, and cites it first
 - **THEN** that document is `[1]` in the second answer
 
+#### Scenario: Earlier answers reach the model without markers
+- **WHEN** a chat, new or resumed, has an earlier answer that cites `[1]`, and the next turn sends the history to the model
+- **THEN** the model receives that earlier answer without its citation markers, while the saved and displayed answer keeps them
+
 #### Scenario: Numbers while streaming
 - **WHEN** an answer is streamed to the chat REPL or a websocket client
 - **THEN** the streamed text already carries the final numbers, and matches the saved answer
 
 ### Requirement: Answers cite only retrieved documents
-After generation, in a run of adjacent markers that cites at least one document retrieved for that
-turn, markers that do not match a retrieved document SHALL be removed from the answer. A run citing
+Markers that do not match a retrieved document SHALL be removed from the answer after generation,
+in a run of adjacent markers that cites at least one document retrieved for that turn. A run citing
 no retrieved document SHALL be left as written, since it may be prose (`option [2]`, `Table [12]`)
 rather than a citation. Marker numbers SHALL be recognised up to four digits. The answer's sources
 SHALL be exactly the retrieved documents whose markers remain, renumbered as above. Removed markers
@@ -127,9 +131,9 @@ SHALL never be shown, including while the answer streams.
 - **WHEN** documents `[1]` and `[2]` were retrieved and the answer says `configure option [7] in the BIOS menu. [1]`
 - **THEN** `[7]` is left in the answer and the answer's sources list only the `[1]` document
 
-#### Scenario: Marker in a turn without retrieval
-- **WHEN** a turn retrieved no documents and the model's answer contains `[1]`
-- **THEN** the marker is removed from the answer and the answer carries no sources
+#### Scenario: Bracketed number in a turn without retrieval
+- **WHEN** a turn retrieved no documents and the model's answer says `x = [1, 2, 3] gives a list. See RFC [7].`
+- **THEN** the answer is left as written and carries no sources
 
 #### Scenario: Retrieved but uncited document
 - **WHEN** three documents were retrieved and the answer cites only `[2]`
@@ -148,10 +152,10 @@ SHALL never be shown, including while the answer streams.
 - **THEN** they are normalized to `[1]` and `[1][2]` and counted as citations
 
 ### Requirement: Chat answers without citations are flagged as unsourced
-When retrieval supplied context for a chat turn and the answer, after invalid markers are removed,
-cites no document, the answer SHALL be kept and recorded unchanged, SHALL carry no sources, and SHALL
-be flagged as unsourced so every chat surface tells the user it has no relevant sources. Turns
-answered without retrieval (no active knowledge source) SHALL NOT be flagged.
+A chat answer that cites no document SHALL be kept and recorded unchanged, SHALL carry no sources,
+and SHALL be flagged as unsourced when retrieval supplied context for its turn (counting only the
+markers left after invalid ones are removed), so every chat surface tells the user it has no
+relevant sources. Turns answered without retrieval (no active knowledge source) SHALL NOT be flagged.
 
 #### Scenario: Model cites nothing
 - **WHEN** context was retrieved and the model's chat answer contains no valid marker

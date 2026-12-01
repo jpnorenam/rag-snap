@@ -30,7 +30,7 @@ type extractedKeywords struct {
 // priority rules the active system prompt defines for those labels, and the
 // document's label. It returns the distinct documents in the context, in order
 // of first appearance.
-func formatContext(hits []knowledge.SearchHit, reg *CitationRegistry) (string, []CitedSource) {
+func formatContext(hits []knowledge.SearchHit, reg *CitationRegistry) (block string, docs []CitedSource) {
 	var b strings.Builder
 	var retrieved []CitedSource
 	seen := make(map[int]bool)
@@ -57,7 +57,7 @@ func formatContext(hits []knowledge.SearchHit, reg *CitationRegistry) (string, [
 // documents in it, numbered through the session's citation registry.
 // The counts record how many hits each source contributed; they are nil when no
 // source was active, so no retrieval was attempted.
-func retrieveContext(session *Session, query, lexicalQuery string, verbose bool) (string, []CitedSource, *RetrievalCounts) {
+func retrieveContext(session *Session, query, lexicalQuery string, verbose bool) (contextText string, contextSources []CitedSource, stats *RetrievalCounts) {
 	hasLocal := session.KnowledgeClient != nil && len(session.ActiveIndexes) > 0 && session.EmbeddingModelID != ""
 	hasKapa := session.KapaClient != nil && len(session.ActiveKapaGroups) > 0
 

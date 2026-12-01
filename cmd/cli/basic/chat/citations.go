@@ -136,11 +136,6 @@ func isLetter(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
-// removeMarkers drops every citation group from text.
-func removeMarkers(text string) string {
-	return rewriteMarkers(text, func(string, string, []int) string { return "" })
-}
-
 // citeAnswer validates an answer's citation markers against the documents
 // retrieved for the turn and renumbers them for the reader: the first document
 // the answer cites becomes [1], the next new one [2], and so on, whatever its
@@ -151,12 +146,15 @@ func removeMarkers(text string) string {
 // citation. The cited sources are returned in answer-marker order (1, 2, …).
 // uncited reports that context was retrieved but the answer cites none of it:
 // the answer is still returned, and the caller flags it as unsourced. A turn
-// without retrieval has nothing to cite, so any marker in its answer is copied
-// or invented and removed. Reasoning (<think>) content is left untouched and
-// never counts as a citation.
+// without retrieval has nothing to cite, so its answer is returned as written:
+// every bracketed number in it cites nothing and, by the rule above, is prose
+// ("x = [1, 2, 3]", "RFC [7]"). The model is not prompted to cite in such a
+// turn, and earlier answers reach it without their markers (see
+// conversation.modelHistory), so it has no marker to copy. Reasoning (<think>)
+// content is left untouched and never counts as a citation.
 func citeAnswer(answer string, retrieved []CitedSource) (content string, cited []CitedSource, uncited bool) {
 	if len(retrieved) == 0 {
-		return removeMarkers(answer), nil, false
+		return answer, nil, false
 	}
 	byMarker := make(map[int]CitedSource, len(retrieved))
 	for _, s := range retrieved {

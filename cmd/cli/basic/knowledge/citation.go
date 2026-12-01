@@ -236,14 +236,7 @@ func (c *OpenSearchClient) MultiGetSourceMetadata(ctx context.Context, sourceIDs
 	}
 
 	path := fmt.Sprintf("/%s/_mget", sourcesIndexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("creating mget request: %w", err)
-	}
-	req = req.WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.client.Client.Perform(req)
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("fetching source metadata: %w", err)
 	}

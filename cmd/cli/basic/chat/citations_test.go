@@ -201,10 +201,10 @@ func TestCiteAnswer(t *testing.T) {
 			wantAnswer: "Hello! How can I help?",
 		},
 		{
-			name:       "no retrieval removes markers, which cite nothing",
-			answer:     "Kafka is a distributed log. [1]",
+			name:       "no retrieval leaves bracketed numbers, which cite nothing",
+			answer:     "x = [1, 2, 3] gives a list. See RFC [7].",
 			retrieved:  nil,
-			wantAnswer: "Kafka is a distributed log.",
+			wantAnswer: "x = [1, 2, 3] gives a list. See RFC [7].",
 		},
 	}
 	for _, tc := range cases {

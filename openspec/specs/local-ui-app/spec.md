@@ -1352,8 +1352,8 @@ list of its cited documents.
 - **THEN** the marker is not rendered as a chip
 
 ### Requirement: The chat screen preselects the default knowledge base
-When the knowledge-base list includes `default` and no selection is in place yet, the chat screen
-SHALL select `default`, matching the CLI chat. A selection already in place (such as a resumed chat's)
+The chat screen SHALL select `default` when the knowledge-base list includes it and no selection is
+in place yet, matching the CLI chat. A selection already in place (such as a resumed chat's)
 SHALL be kept.
 
 #### Scenario: Default base exists

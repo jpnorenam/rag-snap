@@ -9,7 +9,7 @@ import (
 
 // streamThrough feeds answer to a citationStream in the given chunk sizes and
 // returns what reached the client and the cited-so-far updates it received.
-func streamThrough(t *testing.T, answer string, retrieved []CitedSource, sizes func() int) (string, [][]CitedSource) {
+func streamThrough(t *testing.T, answer string, retrieved []CitedSource, sizes func() int) (streamed string, sourceUpdates [][]CitedSource) {
 	t.Helper()
 	var out strings.Builder
 	var updates [][]CitedSource
