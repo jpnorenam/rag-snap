@@ -53,7 +53,7 @@ type HealthCounts struct {
 // Total is the number of sources that have a health state.
 func (c HealthCounts) Total() int { return c.Fresh + c.Aging + c.Stale + c.UpdateAvailable + c.Error }
 
-// BaseHealth summarises a custom base's source health.
+// BaseHealth summarizes a custom base's source health.
 type BaseHealth struct {
 	ReviewIntervalDays int `json:"review_interval_days"`
 	// IntervalOverridden reports whether the interval is the base's own
@@ -163,7 +163,7 @@ func (c HealthCounts) WorstState() string {
 	return worst
 }
 
-// ComputeBaseHealth summarises the health of a base's sources.
+// ComputeBaseHealth summarizes the health of a base's sources.
 func ComputeBaseHealth(sources []SourceMetadata, intervalDays int, overridden bool, now time.Time) BaseHealth {
 	b := BaseHealth{ReviewIntervalDays: intervalDays, IntervalOverridden: overridden}
 	for _, s := range sources {

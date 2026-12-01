@@ -107,7 +107,7 @@ func (c *OpenSearchClient) IngestSource(ctx context.Context, tikaURL string, opt
 	if opts.RFP {
 		result, err = processing.IngestRFP(opts.FilePath, opts.SourceID)
 	} else {
-		result, err = processing.Ingest(tikaURL, opts.FilePath, opts.SourceID)
+		result, err = processing.Ingest(ctx, tikaURL, opts.FilePath, opts.SourceID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ingest pipeline failed: %w", err)

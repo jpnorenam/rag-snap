@@ -18,6 +18,7 @@ import (
 	opensearchapi "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 )
 
+// Ingest status values recorded in a source's metadata.
 const (
 	// sourcesIndexName holds the source and repository-group records of every v1
 	// knowledge base. Records are keyed by generation, so a generation being
@@ -30,7 +31,9 @@ const (
 	StatusProcessing = "processing"
 	StatusCompleted  = "completed"
 	StatusFailed     = "failed"
+)
 
+const (
 	// DateFormat matches the OpenSearch date mapping format.
 	DateFormat  = "2006-01-02 15:04:05"
 	dateMapping = "yyyy-MM-dd HH:mm:ss"
@@ -350,11 +353,7 @@ func (c *OpenSearchClient) putRecord(ctx context.Context, id string, doc any) er
 		return fmt.Errorf("error marshaling record: %w", err)
 	}
 	path := fmt.Sprintf("/%s/_doc/%s", sourcesIndexName, url.PathEscape(id))
-	req, err := c.newAuthenticatedRequest(http.MethodPut, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPut, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return fmt.Errorf("error writing record: %w", err)
 	}
@@ -370,11 +369,7 @@ func (c *OpenSearchClient) putRecord(ctx context.Context, id string, doc any) er
 // exist (or the sources index does not exist yet).
 func (c *OpenSearchClient) getRecord(ctx context.Context, id string, out any) (bool, error) {
 	path := fmt.Sprintf("/%s/_doc/%s", sourcesIndexName, url.PathEscape(id))
-	req, err := c.newAuthenticatedRequest(http.MethodGet, path, nil)
-	if err != nil {
-		return false, fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return false, fmt.Errorf("error reading record: %w", err)
 	}
@@ -410,11 +405,7 @@ func (c *OpenSearchClient) searchRecords(ctx context.Context, filter []map[strin
 		return nil, fmt.Errorf("error marshaling search query: %w", err)
 	}
 	path := fmt.Sprintf("/%s/_search", sourcesIndexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("error listing records: %w", err)
 	}
@@ -452,11 +443,7 @@ func (c *OpenSearchClient) deleteRecordsByQuery(ctx context.Context, filter []ma
 		return 0, fmt.Errorf("error marshaling delete query: %w", err)
 	}
 	path := fmt.Sprintf("/%s/_delete_by_query?refresh=true&conflicts=proceed", sourcesIndexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return 0, fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, fmt.Errorf("error deleting records: %w", err)
 	}
@@ -526,11 +513,7 @@ func (c *OpenSearchClient) updateRecord(ctx context.Context, id string, fields m
 	if visible {
 		path += "?refresh=wait_for"
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return fmt.Errorf("error updating source record: %w", err)
 	}
@@ -707,11 +690,7 @@ func (c *OpenSearchClient) SourceCountsByIndex(ctx context.Context) (map[string]
 	}
 
 	path := fmt.Sprintf("/%s/_search", sourcesIndexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("error aggregating source metadata: %w", err)
 	}
@@ -752,12 +731,7 @@ func (c *OpenSearchClient) DeleteSourceMetadata(ctx context.Context, indexName, 
 		return err
 	}
 	path := fmt.Sprintf("/%s/_doc/%s", sourcesIndexName, url.PathEscape(recordID(gen, RecordTypeSource, sourceID)))
-	req, err := c.newAuthenticatedRequest(http.MethodDelete, path, nil)
-	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return fmt.Errorf("error deleting source metadata: %w", err)
 	}
@@ -854,7 +828,7 @@ func (c *OpenSearchClient) deleteBase(ctx context.Context, indexName string) (in
 
 // DeleteChunksBySourceID deletes all chunks with the given source_id from a KNN index.
 // Returns the number of deleted documents.
-func (c *OpenSearchClient) DeleteChunksBySourceID(ctx context.Context, indexName string, sourceID string) (int, error) {
+func (c *OpenSearchClient) DeleteChunksBySourceID(ctx context.Context, indexName, sourceID string) (int, error) {
 	return c.deleteChunks(ctx, indexName, map[string]any{"term": map[string]any{"source_id": sourceID}})
 }
 
@@ -867,12 +841,7 @@ func (c *OpenSearchClient) deleteChunks(ctx context.Context, indexName string, q
 	}
 
 	path := fmt.Sprintf("/%s/_delete_by_query?conflicts=proceed", indexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return 0, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, fmt.Errorf("error deleting chunks: %w", err)
 	}

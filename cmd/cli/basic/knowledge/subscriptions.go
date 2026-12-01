@@ -219,11 +219,7 @@ func (c *OpenSearchClient) reportInterrupted(ctx context.Context, sub *Subscript
 
 // readSubscription returns kb's subscription and the version it was read at.
 func (c *OpenSearchClient) readSubscription(ctx context.Context, kb string) (*Subscription, docVersion, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(subscriptionID(kb)), nil)
-	if err != nil {
-		return nil, docVersion{}, fmt.Errorf("creating subscription request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(subscriptionID(kb)), nil)
 	if err != nil {
 		return nil, docVersion{}, fmt.Errorf("reading subscription: %w", err)
 	}
@@ -303,11 +299,7 @@ func (c *OpenSearchClient) UpdateSubscription(ctx context.Context, kb string, ch
 // DeleteSubscription removes kb's subscription record, or returns
 // ErrSubscriptionNotFound.
 func (c *OpenSearchClient) DeleteSubscription(ctx context.Context, kb string) error {
-	req, err := c.newAuthenticatedRequest(http.MethodDelete, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(subscriptionID(kb))+"?refresh=true", nil)
-	if err != nil {
-		return fmt.Errorf("creating subscription request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodDelete, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(subscriptionID(kb))+"?refresh=true", nil)
 	if err != nil {
 		return fmt.Errorf("deleting subscription: %w", err)
 	}
@@ -334,11 +326,7 @@ func (c *OpenSearchClient) writeSubscription(ctx context.Context, method, path s
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	req, err := c.newAuthenticatedRequest(method, "/"+sourcesIndexName+path+sep+"refresh=true", bytes.NewReader(body))
-	if err != nil {
-		return 0, docVersion{}, fmt.Errorf("creating subscription request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, method, "/"+sourcesIndexName+path+sep+"refresh=true", bytes.NewReader(body))
 	if err != nil {
 		return 0, docVersion{}, fmt.Errorf("writing subscription: %w", err)
 	}

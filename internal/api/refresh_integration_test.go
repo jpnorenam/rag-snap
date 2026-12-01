@@ -71,7 +71,7 @@ func TestIntegrationRefreshEndpoints(t *testing.T) {
 	pageURL := srv.URL + "/pricing"
 
 	// A URL source, an uploaded file, and a recorded repository ingest with one file.
-	crawled, webMeta, cleanup, err := processing.CrawlURL(pageURL)
+	crawled, webMeta, cleanup, err := processing.CrawlURL(ctx, pageURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,12 +183,12 @@ func TestIntegrationRefreshEndpoints(t *testing.T) {
 		{"/1.0/knowledge/no-such-base/check", `{}`, http.StatusNotFound},
 		{"/1.0/knowledge/" + roKB + "/refresh", `{}`, http.StatusConflict},
 	} {
-		if status, env := apiCall(t, client, http.MethodPost, tc.path, tc.body); status != tc.want {
-			t.Errorf("POST %s %s: %d (%s), want %d", tc.path, tc.body, status, env["error"], tc.want)
+		if status, caseEnv := apiCall(t, client, http.MethodPost, tc.path, tc.body); status != tc.want {
+			t.Errorf("POST %s %s: %d (%s), want %d", tc.path, tc.body, status, caseEnv["error"], tc.want)
 		}
 	}
-	if status, env := apiCall(t, client, http.MethodGet, "/1.0/knowledge/no-such-base/groups", ""); status != http.StatusNotFound {
-		t.Errorf("groups of an unknown base: %d %s", status, env["error"])
+	if status, groupsEnv := apiCall(t, client, http.MethodGet, "/1.0/knowledge/no-such-base/groups", ""); status != http.StatusNotFound {
+		t.Errorf("groups of an unknown base: %d %s", status, groupsEnv["error"])
 	}
 
 	// A run already going: 409 naming it.

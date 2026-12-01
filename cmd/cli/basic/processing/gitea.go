@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -85,7 +86,7 @@ const giteaMaxTreePages = 1000
 // giteaTreePage fetches one page of a recursive git tree and returns the
 // matching entries, whether more pages follow, and how many tree items the
 // page held.
-func giteaTreePage(baseURL, owner, repo, commitSHA string, page int, pathFilter string, extensions []string, token string, entry func(path string) RepoEntry) ([]RepoEntry, bool, int, error) {
+func giteaTreePage(baseURL, owner, repo, commitSHA string, page int, pathFilter string, extensions []string, token string, entry func(path string) RepoEntry) (entries []RepoEntry, more bool, items int, err error) {
 	treeURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/git/trees/%s?recursive=true&page=%d", baseURL, owner, repo, commitSHA, page)
 	body, err := giteaGET(treeURL, token)
 	if err != nil {
@@ -146,7 +147,7 @@ func giteaBranchCommit(baseURL, owner, repo, branch, token string) (string, erro
 
 // giteaGET performs an authenticated GET request to a Gitea instance.
 func giteaGET(rawURL, token string) (io.ReadCloser, error) {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil) //nolint:gosec // URL is constructed from validated user input
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody) //nolint:gosec // URL is constructed from validated user input
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}

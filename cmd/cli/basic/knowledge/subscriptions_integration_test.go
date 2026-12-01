@@ -38,11 +38,7 @@ func TestIntegrationSubscriptionRecords(t *testing.T) {
 	if err := c.EnsureSubscriptionMapping(ctx); err != nil {
 		t.Fatal(err)
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+sourcesIndexName+"/_mapping", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/"+sourcesIndexName+"/_mapping", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +127,7 @@ func (d *localDrive) ListArchives(context.Context, string) ([]DriveArchive, erro
 	return d.archives, nil
 }
 
-func (d *localDrive) Download(ctx context.Context, a DriveArchive) (string, func(), error) {
+func (d *localDrive) Download(ctx context.Context, a DriveArchive) (path string, cleanup func(), err error) {
 	d.downloads++
 	if d.onDownload != nil {
 		d.onDownload(ctx)
@@ -142,12 +138,8 @@ func (d *localDrive) Download(ctx context.Context, a DriveArchive) (string, func
 // searchSources runs a match_all search on alias and returns the hits'
 // source IDs.
 func searchSources(ctx context.Context, c *OpenSearchClient, alias string) ([]string, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodPost, "/"+alias+"/_search",
+	resp, err := c.perform(ctx, http.MethodPost, "/"+alias+"/_search",
 		strings.NewReader(`{"size":50,"_source":["source_id"],"query":{"match_all":{}}}`))
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}

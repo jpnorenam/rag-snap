@@ -17,7 +17,7 @@ import (
 // refreshSourcesIndex makes just-written records visible to searches.
 func refreshSourcesIndex(t *testing.T, osURL string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, osURL+"/rag-snap-sources/_refresh", nil)
+	req, _ := http.NewRequest(http.MethodPost, osURL+"/rag-snap-sources/_refresh", http.NoBody)
 	req.SetBasicAuth(os.Getenv("OPENSEARCH_USERNAME"), os.Getenv("OPENSEARCH_PASSWORD"))
 	resp, err := insecureHTTP().Do(req)
 	if err != nil {
@@ -125,9 +125,9 @@ func TestIntegrationSourceHealthEndpoints(t *testing.T) {
 
 	sourceHealth := func(path string) map[string]*knowledge.SourceHealth {
 		t.Helper()
-		_, env := apiCall(t, client, http.MethodGet, path, "")
+		_, srcEnv := apiCall(t, client, http.MethodGet, path, "")
 		var rows []sourceView
-		_ = json.Unmarshal(env["metadata"], &rows)
+		_ = json.Unmarshal(srcEnv["metadata"], &rows)
 		out := map[string]*knowledge.SourceHealth{}
 		for _, r := range rows {
 			out[r.SourceID] = r.Health

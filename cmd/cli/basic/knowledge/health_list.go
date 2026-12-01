@@ -26,7 +26,7 @@ return age < 0 ? 0 : age;`
 // updateResults are the check results that make a source update available.
 var updateResults = []string{CheckUpdateAvailable, CheckRemovedUpstream}
 
-// SourceHealthByBase summarises the source health of every custom base in
+// SourceHealthByBase summarizes the source health of every custom base in
 // bases, keyed by the base's index (alias) name. Subscribed and legacy bases
 // are left out: subscribed bases report their sync state instead, and legacy
 // bases have no v1 records. It costs two requests however many bases and
@@ -126,11 +126,7 @@ func (c *OpenSearchClient) sourceAgesByGeneration(ctx context.Context, gens []st
 	if err != nil {
 		return nil, err
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPost, "/"+sourcesIndexName+"/_search", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, "/"+sourcesIndexName+"/_search", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("counting source ages: %w", err)
 	}

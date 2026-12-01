@@ -78,7 +78,7 @@ func toSubscriptionView(s knowledge.Subscription) subscriptionView {
 // unknown subscription or archive 404, taken name, subscribed base and a sync
 // in progress 409, no Drive connection 412, Drive API errors as in resolve,
 // anything else 500.
-func subscriptionErrorStatus(err error) (int, string) {
+func subscriptionErrorStatus(err error) (status int, message string) {
 	switch {
 	case errors.Is(err, knowledge.ErrSubscriptionNotFound), errors.Is(err, knowledge.ErrArchiveMissing):
 		return http.StatusNotFound, err.Error()

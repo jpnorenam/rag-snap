@@ -60,7 +60,7 @@ func (d TokenDrive) FolderName(ctx context.Context, folderID string) (string, er
 }
 
 // Download implements DriveSource.
-func (d TokenDrive) Download(ctx context.Context, archive DriveArchive) (string, func(), error) {
+func (d TokenDrive) Download(ctx context.Context, archive DriveArchive) (path string, cleanup func(), err error) {
 	return DownloadDriveArchive(ctx, archive, d.AccessToken)
 }
 

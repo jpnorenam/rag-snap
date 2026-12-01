@@ -346,11 +346,7 @@ func parseAliasResponse(body []byte) (map[string][]string, error) {
 // resolveAliases returns every knowledge-base alias and the indexes it points
 // at. A base normally points at exactly one generation.
 func (c *OpenSearchClient) resolveAliases(ctx context.Context, pattern string) (map[string][]string, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/_alias/"+pattern, nil)
-	if err != nil {
-		return nil, fmt.Errorf("creating alias request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/_alias/"+pattern, nil)
 	if err != nil {
 		return nil, fmt.Errorf("resolving knowledge base aliases: %w", err)
 	}

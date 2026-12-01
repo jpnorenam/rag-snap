@@ -196,11 +196,7 @@ func newGenerationName(kb, previous string) string {
 // createGeneration creates an unaliased generation index; settings and
 // mappings come from the index template.
 func (c *OpenSearchClient) createGeneration(ctx context.Context, generation string) error {
-	req, err := c.newAuthenticatedRequest(http.MethodPut, "/"+generation, nil)
-	if err != nil {
-		return fmt.Errorf("creating generation request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPut, "/"+generation, nil)
 	if err != nil {
 		return fmt.Errorf("creating generation %s: %w", generation, err)
 	}
@@ -215,11 +211,7 @@ func (c *OpenSearchClient) createGeneration(ctx context.Context, generation stri
 // deleteConcreteIndex deletes one index by its own name (never through an
 // alias). A missing index is not an error.
 func (c *OpenSearchClient) deleteConcreteIndex(ctx context.Context, index string) error {
-	req, err := c.newAuthenticatedRequest(http.MethodDelete, "/"+index, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodDelete, "/"+index, nil)
 	if err != nil {
 		return fmt.Errorf("deleting %s: %w", index, err)
 	}
@@ -240,11 +232,7 @@ func (c *OpenSearchClient) refresh(ctx context.Context, indexes ...string) error
 		}
 		path += idx
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path+"/_refresh", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path+"/_refresh", nil)
 	if err != nil {
 		return fmt.Errorf("refreshing %v: %w", indexes, err)
 	}
@@ -288,11 +276,7 @@ func (c *OpenSearchClient) countRecords(ctx context.Context, filter []map[string
 	if err != nil {
 		return 0, err
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPost, "/"+sourcesIndexName+"/_count", bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, "/"+sourcesIndexName+"/_count", bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -323,11 +307,7 @@ func (c *OpenSearchClient) switchAlias(ctx context.Context, alias, previous, nex
 	if err != nil {
 		return err
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPost, "/_aliases", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, "/_aliases", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("switching %s to %s: %w", alias, next, err)
 	}

@@ -80,19 +80,19 @@ func TestIntegrationReadOnlyRefusals(t *testing.T) {
 			}
 			req, _ := http.NewRequest(tc.method, tc.url, body)
 			req.Header.Set("Content-Type", "application/json")
-			resp, err := client.Do(req)
+			caseResp, err := client.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer caseResp.Body.Close()
 			var env struct {
 				Type      string `json:"type"`
 				ErrorCode int    `json:"error_code"`
 				Error     string `json:"error"`
 			}
-			_ = json.NewDecoder(resp.Body).Decode(&env)
-			if resp.StatusCode != http.StatusConflict || env.Type != "error" {
-				t.Fatalf("status %d type %q (%s), want a 409 error", resp.StatusCode, env.Type, env.Error)
+			_ = json.NewDecoder(caseResp.Body).Decode(&env)
+			if caseResp.StatusCode != http.StatusConflict || env.Type != "error" {
+				t.Fatalf("status %d type %q (%s), want a 409 error", caseResp.StatusCode, env.Type, env.Error)
 			}
 			want := (&knowledge.ReadOnlyError{KB: kb}).Error()
 			if env.Error != want {
@@ -135,7 +135,7 @@ func TestIntegrationLegacyBase(t *testing.T) {
 	}
 	kb := fmt.Sprintf("itest-api-legacy-%d", time.Now().UnixNano())
 	index := knowledge.FullIndexName(kb)
-	req, _ := http.NewRequest(http.MethodPut, osURL+"/"+index, nil)
+	req, _ := http.NewRequest(http.MethodPut, osURL+"/"+index, http.NoBody)
 	req.SetBasicAuth(os.Getenv("OPENSEARCH_USERNAME"), os.Getenv("OPENSEARCH_PASSWORD"))
 	resp, err := insecureHTTP().Do(req)
 	if err != nil {

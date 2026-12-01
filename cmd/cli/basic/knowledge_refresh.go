@@ -131,7 +131,7 @@ func (cmd *knowledgeCommand) refreshBackendFor() (refreshBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	apiURLs, err := serverApiUrls(cmd.Context)
+	apiURLs, err := serverAPIURLs(cmd.Context)
 	if err != nil {
 		return nil, err
 	}

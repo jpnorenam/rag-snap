@@ -26,7 +26,7 @@ type KnowledgeBase struct {
 	ReadOnly     bool   `json:"read_only"`
 	// Subscription is set for a base kept in step with a Drive archive.
 	Subscription *SubscriptionSummary `json:"subscription,omitempty"`
-	// SourceHealth summarises a custom base's source health; nil for
+	// SourceHealth summarizes a custom base's source health; nil for
 	// subscribed and legacy bases. (Health is OpenSearch's index health.)
 	SourceHealth *BaseHealth `json:"source_health,omitempty"`
 }
@@ -298,8 +298,8 @@ func (c *Client) Search(ctx context.Context, query string, bases []string, count
 
 // IngestURL starts an ingest operation for a single URL source and returns the
 // operation URL. label optionally overrides the base's default knowledge label.
-func (c *Client) IngestURL(ctx context.Context, name, sourceID, url, label string) (string, error) {
-	body := map[string]any{"source_id": sourceID, "url": url}
+func (c *Client) IngestURL(ctx context.Context, name, sourceID, pageURL, label string) (string, error) {
+	body := map[string]any{"source_id": sourceID, "url": pageURL}
 	if label != "" {
 		body["label"] = label
 	}

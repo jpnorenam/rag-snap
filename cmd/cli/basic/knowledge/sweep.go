@@ -49,11 +49,7 @@ func unaliasedGenerations(generations []string, aliases map[string][]string) []s
 
 // listGenerations returns every generation index.
 func (c *OpenSearchClient) listGenerations(ctx context.Context) ([]string, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/_cat/indices/"+generationPattern+"?format=json&h=index", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/_cat/indices/"+generationPattern+"?format=json&h=index", nil)
 	if err != nil {
 		return nil, fmt.Errorf("listing generations: %w", err)
 	}

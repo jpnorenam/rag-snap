@@ -37,7 +37,7 @@ func (d *gatedDrive) ListArchives(context.Context, string) ([]knowledge.DriveArc
 	return d.archives, d.listErr
 }
 
-func (d *gatedDrive) Download(ctx context.Context, a knowledge.DriveArchive) (string, func(), error) {
+func (d *gatedDrive) Download(ctx context.Context, a knowledge.DriveArchive) (path string, cleanup func(), err error) {
 	d.mu.Lock()
 	gate, started, path := d.gate, d.started, d.paths[a.ID]
 	d.mu.Unlock()
@@ -54,7 +54,7 @@ func (d *gatedDrive) Download(ctx context.Context, a knowledge.DriveArchive) (st
 
 // apiCall sends a JSON request over the socket and returns the status and the
 // decoded envelope.
-func apiCall(t *testing.T, client *http.Client, method, path, body string) (int, map[string]json.RawMessage) {
+func apiCall(t *testing.T, client *http.Client, method, path, body string) (status int, env map[string]json.RawMessage) {
 	t.Helper()
 	req, err := http.NewRequest(method, "http://unix"+path, bytes.NewReader([]byte(body)))
 	if err != nil {
@@ -67,7 +67,7 @@ func apiCall(t *testing.T, client *http.Client, method, path, body string) (int,
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	env := map[string]json.RawMessage{}
+	env = map[string]json.RawMessage{}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		t.Fatalf("%s %s: decoding %s: %v", method, path, raw, err)
 	}
@@ -228,9 +228,9 @@ func TestIntegrationSubscriptionEndpoints(t *testing.T) {
 		{"sync an unknown subscription", http.MethodPost, "/1.0/knowledge-subscriptions/nope/sync", "", http.StatusNotFound, "subscription not found"},
 	}
 	for _, tc := range refusals {
-		status, env := apiCall(t, client, tc.method, tc.path, tc.body)
-		if status != tc.want || !strings.Contains(envString(env, "error"), tc.wantMsg) {
-			t.Errorf("%s: %d %q, want %d mentioning %q", tc.name, status, envString(env, "error"), tc.want, tc.wantMsg)
+		caseStatus, caseEnv := apiCall(t, client, tc.method, tc.path, tc.body)
+		if caseStatus != tc.want || !strings.Contains(envString(caseEnv, "error"), tc.wantMsg) {
+			t.Errorf("%s: %d %q, want %d mentioning %q", tc.name, caseStatus, envString(caseEnv, "error"), tc.want, tc.wantMsg)
 		}
 	}
 	if _, err := c.GetSubscription(ctx, kb+"-other"); !errors.Is(err, knowledge.ErrSubscriptionNotFound) {

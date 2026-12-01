@@ -21,11 +21,7 @@ func chunksOf(t *testing.T, c *OpenSearchClient, index, sourceID string) (ids, c
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf(`{"size":1000,"_source":["content"],"query":{"term":{"source_id":%q}}}`, sourceID)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, "/"+index+"/_search", strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.client.Client.Perform(req)
+	resp, err := c.perform(context.Background(), http.MethodPost, "/"+index+"/_search", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

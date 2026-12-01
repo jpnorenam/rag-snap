@@ -25,7 +25,7 @@ func (f *fakeReview) verify(_ context.Context, _, id string) (*knowledge.SourceH
 	return &knowledge.SourceHealth{State: "fresh", DueAt: "2026-12-23 10:00:00"}, nil
 }
 
-func (f *fakeReview) interval(context.Context, string) (int, bool, bool, error) {
+func (f *fakeReview) interval(context.Context, string) (days int, own, tracked bool, err error) {
 	return f.days, f.own, f.tracked, nil
 }
 

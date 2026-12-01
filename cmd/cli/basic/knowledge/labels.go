@@ -95,7 +95,7 @@ func (c *OpenSearchClient) SetDefaultLabel(ctx context.Context, indexName, label
 
 // GetDefaultLabel returns the base's effective default label and whether it is
 // stored in the index _meta (true) or derived from the naming convention (false).
-func (c *OpenSearchClient) GetDefaultLabel(ctx context.Context, indexName string) (string, bool, error) {
+func (c *OpenSearchClient) GetDefaultLabel(ctx context.Context, indexName string) (label string, stored bool, err error) {
 	meta, exists, err := c.mappingMeta(ctx, indexName)
 	if err != nil {
 		return "", false, err
@@ -181,12 +181,7 @@ func (c *OpenSearchClient) updateLabelByQuery(ctx context.Context, indexName, la
 	}
 
 	path := fmt.Sprintf("/%s/_update_by_query?conflicts=proceed", indexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return 0, fmt.Errorf("creating update request: %w", err)
-	}
-
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, fmt.Errorf("updating labels: %w", err)
 	}
@@ -214,12 +209,7 @@ func (c *OpenSearchClient) putMapping(ctx context.Context, indexName string, bod
 	}
 
 	path := fmt.Sprintf("/%s/_mapping", indexName)
-	req, err := c.newAuthenticatedRequest(http.MethodPut, path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return fmt.Errorf("creating mapping request: %w", err)
-	}
-
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPut, path, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return fmt.Errorf("updating index mapping: %w", err)
 	}

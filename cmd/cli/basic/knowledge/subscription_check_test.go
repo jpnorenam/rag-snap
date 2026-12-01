@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Archives modelled on the Drive spike (design.md, "Newest archive").
+// Archives modeled on the Drive spike (design.md, "Newest archive").
 var (
 	// Exported 16:29 and uploaded 16:31 as a fresh file: modifiedTime keeps
 	// the file's own date, createdTime is the upload.
@@ -124,7 +124,7 @@ func (d *folderDrive) ListArchives(_ context.Context, folder string) ([]DriveArc
 	return d.folders[folder], d.fail[folder]
 }
 
-func (d *folderDrive) Download(context.Context, DriveArchive) (string, func(), error) {
+func (d *folderDrive) Download(context.Context, DriveArchive) (path string, cleanup func(), err error) {
 	return "", func() {}, errors.New("not used")
 }
 

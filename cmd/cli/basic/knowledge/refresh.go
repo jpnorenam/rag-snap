@@ -370,7 +370,7 @@ func (r *Refresher) markFailed(ctx context.Context, src SourceMetadata, err erro
 
 // urlSource checks or refreshes one URL source.
 func (r *Refresher) urlSource(ctx context.Context, index string, src SourceMetadata, report *RefreshReport) {
-	page, webMeta, cleanup, err := crawlPage(src.Origin.Location)
+	page, webMeta, cleanup, err := crawlPage(ctx, src.Origin.Location)
 	if err != nil {
 		r.markFailed(ctx, src, err)
 		report.fail(src.SourceID, "", err)

@@ -37,12 +37,8 @@ const (
 
 // mappingMeta returns the _meta object of the index or alias indexName, and
 // whether the index exists. An alias resolves to its single generation.
-func (c *OpenSearchClient) mappingMeta(ctx context.Context, indexName string) (map[string]any, bool, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+indexName+"/_mapping", nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("creating mapping request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+func (c *OpenSearchClient) mappingMeta(ctx context.Context, indexName string) (meta map[string]any, exists bool, err error) {
+	resp, err := c.perform(ctx, http.MethodGet, "/"+indexName+"/_mapping", nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("getting index mapping: %w", err)
 	}
@@ -157,11 +153,7 @@ func (c *OpenSearchClient) setWriteBlock(ctx context.Context, indexName string, 
 	if err != nil {
 		return err
 	}
-	req, err := c.newAuthenticatedRequest(http.MethodPut, "/"+indexName+"/_settings", bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("creating settings request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPut, "/"+indexName+"/_settings", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("setting write block: %w", err)
 	}
@@ -213,11 +205,7 @@ func (c *OpenSearchClient) readOnlyGenerations(ctx context.Context) (map[string]
 // generationMetas returns the mapping _meta of every generation index in one
 // request, keyed by generation.
 func (c *OpenSearchClient) generationMetas(ctx context.Context) (map[string]map[string]any, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+generationPattern+"/_mapping?filter_path=*.mappings._meta", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/"+generationPattern+"/_mapping?filter_path=*.mappings._meta", nil)
 	if err != nil {
 		return nil, fmt.Errorf("reading generation settings: %w", err)
 	}

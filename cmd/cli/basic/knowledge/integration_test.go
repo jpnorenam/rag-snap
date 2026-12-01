@@ -47,21 +47,11 @@ func integrationClient(t *testing.T) *OpenSearchClient {
 // rawRequest sends a request and returns the HTTP status.
 func rawRequest(t *testing.T, c *OpenSearchClient, method, path, body string) int {
 	t.Helper()
-	var reader *bytes.Reader
+	var reader io.Reader // nil, not a typed nil, when there is no body
 	if body != "" {
 		reader = bytes.NewReader([]byte(body))
 	}
-	var req *http.Request
-	var err error
-	if reader != nil {
-		req, err = c.newAuthenticatedRequest(method, path, reader)
-	} else {
-		req, err = c.newAuthenticatedRequest(method, path, nil)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(context.Background()))
+	resp, err := c.perform(context.Background(), method, path, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,9 +575,9 @@ func TestIntegrationRebuild(t *testing.T) {
 
 	unchanged := func(step string) {
 		t.Helper()
-		gen, chunks, sources := baseState(t, c, alias)
-		if gen != g1 || chunks != 2 || strings.Join(sources, ",") != "v1" {
-			t.Errorf("%s changed the base: gen %s, %d chunks, sources %v", step, gen, chunks, sources)
+		gen, nowChunks, nowSources := baseState(t, c, alias)
+		if gen != g1 || nowChunks != 2 || strings.Join(nowSources, ",") != "v1" {
+			t.Errorf("%s changed the base: gen %s, %d chunks, sources %v", step, gen, nowChunks, nowSources)
 		}
 		gens, _ := c.listGenerations(ctx)
 		for _, g := range gens {

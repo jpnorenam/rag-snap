@@ -102,7 +102,7 @@ func ensureDaemonDriveConnected(ctx context.Context, dc *apiclient.Client) error
 	fmt.Println()
 	fmt.Println("  " + consentURL)
 	fmt.Println()
-	openBrowser(consentURL)
+	common.OpenBrowser(consentURL)
 
 	stop := common.StartProgressSpinner("Waiting for Google Drive sign-in")
 	defer stop()

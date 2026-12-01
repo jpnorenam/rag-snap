@@ -29,16 +29,16 @@ func (d *fakeSyncDrive) ListArchives(_ context.Context, _ string) ([]DriveArchiv
 	return d.archives, d.listErr
 }
 
-func (d *fakeSyncDrive) Download(ctx context.Context, a DriveArchive) (string, func(), error) {
+func (d *fakeSyncDrive) Download(ctx context.Context, a DriveArchive) (path string, cleanup func(), err error) {
 	d.mu.Lock()
 	d.downloads++
 	d.mu.Unlock()
-	cleanup := func() {
+	cleanup = func() {
 		d.mu.Lock()
 		d.cleanups++
 		d.mu.Unlock()
 	}
-	path, err := d.download(ctx, a)
+	path, err = d.download(ctx, a)
 	return path, cleanup, err
 }
 

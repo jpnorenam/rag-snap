@@ -195,11 +195,7 @@ func (c *OpenSearchClient) writeLockDoc(ctx context.Context, method, path string
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	req, err := c.newAuthenticatedRequest(method, "/"+sourcesIndexName+path+sep+"refresh=true", bytes.NewReader(body))
-	if err != nil {
-		return 0, docVersion{}, fmt.Errorf("creating lock request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, method, "/"+sourcesIndexName+path+sep+"refresh=true", bytes.NewReader(body))
 	if err != nil {
 		return 0, docVersion{}, fmt.Errorf("writing rebuild lock: %w", err)
 	}
@@ -217,11 +213,7 @@ func (c *OpenSearchClient) writeLockDoc(ctx context.Context, method, path string
 
 // readLock returns the current lock document and its version.
 func (c *OpenSearchClient) readLock(ctx context.Context, id string) (docVersion, error) {
-	req, err := c.newAuthenticatedRequest(http.MethodGet, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(id), nil)
-	if err != nil {
-		return docVersion{}, fmt.Errorf("creating lock request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodGet, "/"+sourcesIndexName+"/_doc/"+url.PathEscape(id), nil)
 	if err != nil {
 		return docVersion{}, fmt.Errorf("reading rebuild lock: %w", err)
 	}
@@ -279,11 +271,7 @@ func (c *OpenSearchClient) renewLock(ctx context.Context, l *baseLock, at time.T
 func (c *OpenSearchClient) releaseLock(ctx context.Context, l *baseLock) error {
 	path := fmt.Sprintf("/%s/_doc/%s?if_seq_no=%d&if_primary_term=%d&refresh=true",
 		sourcesIndexName, url.PathEscape(l.id), l.seqNo, l.primaryTerm)
-	req, err := c.newAuthenticatedRequest(http.MethodDelete, path, nil)
-	if err != nil {
-		return fmt.Errorf("creating unlock request: %w", err)
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return fmt.Errorf("releasing rebuild lock: %w", err)
 	}

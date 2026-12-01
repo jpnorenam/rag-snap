@@ -234,7 +234,7 @@ func (s *Server) collectUploadedItems(r *http.Request) ([]ingestItem, bool, erro
 	}}, force, nil
 }
 
-// runIngest processes each item, updating operation progress and honouring
+// runIngest processes each item, updating operation progress and honoring
 // cancellation between items. Repo items expand into many files server-side.
 func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchClient, tikaURL, index string, items []ingestItem, force bool) error {
 	total := len(items)
@@ -262,7 +262,7 @@ func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tika
 	case "gitea":
 		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitea, item, force)
 	case "url":
-		path, webMeta, cleanup, err := processing.CrawlURL(item.URL)
+		path, webMeta, cleanup, err := processing.CrawlURL(ctx, item.URL)
 		if err != nil {
 			return fmt.Errorf("crawling URL: %w", err)
 		}
@@ -335,7 +335,7 @@ func ingestRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL
 }
 
 // ingestRepoEntries records the repository group, then fetches and ingests
-// each file with an origin referencing it, honouring cancellation.
+// each file with an origin referencing it, honoring cancellation.
 func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string,
 	group knowledge.RepoGroup, entries []processing.RepoEntry, token, label string, force bool) error {
 	group, err := client.RecordRepoGroup(ctx, index, group)

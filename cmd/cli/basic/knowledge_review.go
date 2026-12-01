@@ -45,7 +45,7 @@ func (d directReview) verify(ctx context.Context, kb, sourceID string) (*knowled
 	return knowledge.ComputeSourceHealth(*meta, days, now), nil
 }
 
-func (d directReview) interval(ctx context.Context, kb string) (int, bool, bool, error) {
+func (d directReview) interval(ctx context.Context, kb string) (days int, own, tracked bool, err error) {
 	index := knowledge.FullIndexName(kb)
 	if exists, err := d.client.IndexExists(ctx, index); err != nil {
 		return 0, false, false, err
@@ -78,7 +78,7 @@ func (d daemonReview) verify(ctx context.Context, kb, sourceID string) (*knowled
 	return fromAPISourceHealth(src.Health), nil
 }
 
-func (d daemonReview) interval(ctx context.Context, kb string) (int, bool, bool, error) {
+func (d daemonReview) interval(ctx context.Context, kb string) (days int, own, tracked bool, err error) {
 	b, err := d.dc.GetKnowledge(ctx, kb)
 	if err != nil {
 		return 0, false, false, err

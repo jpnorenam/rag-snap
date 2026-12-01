@@ -80,7 +80,7 @@ func findElasticdump() (bin, nodeDir string, err error) {
 // runElasticdump executes elasticdump with the given args, streaming stdout/stderr live.
 // nodeDir, when non-empty, is prepended to PATH so the elasticdump shebang can resolve node.
 // NODE_TLS_REJECT_UNAUTHORIZED=0 disables TLS verification at the Node.js runtime level,
-// matching the Go client's InsecureSkipVerify behaviour for self-signed OpenSearch certs.
+// matching the Go client's InsecureSkipVerify behavior for self-signed OpenSearch certs.
 func runElasticdump(ctx context.Context, bin, nodeDir string, args []string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdout = stdout
@@ -119,7 +119,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		return fmt.Errorf("reading the default label: %w", err)
 	}
 
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return fmt.Errorf("creating output directory: %w", err)
 	}
 	// A previous v1 export into the same directory would leave a stale
@@ -173,7 +173,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
 	}
-	if err := os.WriteFile(manifestPath, manifestBytes, 0644); err != nil {
+	if err := os.WriteFile(manifestPath, manifestBytes, 0o644); err != nil {
 		return fmt.Errorf("writing manifest: %w", err)
 	}
 
@@ -246,7 +246,7 @@ func (c *OpenSearchClient) exportRecords(ctx context.Context, generation, path s
 
 // stripRecordScope removes the base/generation fields from a record and
 // returns it with its record type.
-func stripRecordScope(raw json.RawMessage) ([]byte, string, error) {
+func stripRecordScope(raw json.RawMessage) (line []byte, recordType string, err error) {
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, "", fmt.Errorf("decoding record: %w", err)
@@ -254,8 +254,8 @@ func stripRecordScope(raw json.RawMessage) ([]byte, string, error) {
 	for _, k := range archiveRecordScope {
 		delete(doc, k)
 	}
-	recordType, _ := doc["record_type"].(string)
-	line, err := json.Marshal(doc)
+	recordType, _ = doc["record_type"].(string)
+	line, err = json.Marshal(doc)
 	return line, recordType, err
 }
 

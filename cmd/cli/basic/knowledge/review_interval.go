@@ -58,7 +58,7 @@ func (c *OpenSearchClient) SetReviewInterval(ctx context.Context, indexName stri
 // ReviewInterval returns the base's effective review interval and whether it
 // is the base's own (true) or defaultDays (false). Callers pass
 // ReviewDays(cfg) as defaultDays.
-func (c *OpenSearchClient) ReviewInterval(ctx context.Context, indexName string, defaultDays int) (int, bool, error) {
+func (c *OpenSearchClient) ReviewInterval(ctx context.Context, indexName string, defaultDays int) (days int, overridden bool, err error) {
 	meta, exists, err := c.mappingMeta(ctx, indexName)
 	if err != nil {
 		return 0, false, err
@@ -66,7 +66,7 @@ func (c *OpenSearchClient) ReviewInterval(ctx context.Context, indexName string,
 	if !exists {
 		return 0, false, fmt.Errorf("%w: %s", ErrKnowledgeBaseNotFound, indexName)
 	}
-	days, overridden := ResolveReviewDays(meta, defaultDays)
+	days, overridden = ResolveReviewDays(meta, defaultDays)
 	return days, overridden, nil
 }
 

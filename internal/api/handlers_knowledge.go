@@ -31,7 +31,7 @@ type knowledgeBaseSummary struct {
 	// Subscription is set for a base subscribed to a Drive archive: its
 	// state, last sync time and synced archive modified time.
 	Subscription *knowledge.SubscriptionSummary `json:"subscription,omitempty"`
-	// SourceHealth summarises a custom base's source health; absent for
+	// SourceHealth summarizes a custom base's source health; absent for
 	// subscribed and legacy bases. (Health above is OpenSearch's index health.)
 	SourceHealth *knowledge.BaseHealth `json:"source_health,omitempty"`
 }

@@ -96,11 +96,7 @@ func (c *OpenSearchClient) deleteLegacyRecords(ctx context.Context, indexName st
 		return 0, err
 	}
 	path := "/" + legacyMetadataIndex + "/_delete_by_query?refresh=true&conflicts=proceed"
-	req, err := c.newAuthenticatedRequest(http.MethodPost, path, bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	resp, err := c.client.Client.Perform(req.WithContext(ctx))
+	resp, err := c.perform(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}

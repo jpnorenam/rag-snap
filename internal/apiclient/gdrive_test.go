@@ -31,15 +31,15 @@ func newFakeDaemon(t *testing.T) (*Client, *fakeDaemon) {
 		fd.bodies[r.Method+" "+r.URL.Path] = m
 		fd.mu.Unlock()
 	}
-	sync := func(w http.ResponseWriter, meta string) {
+	reply := func(w http.ResponseWriter, meta string) {
 		_, _ = io.WriteString(w, `{"type":"sync","status":"Success","status_code":200,"metadata":`+meta+`}`)
 	}
 	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", func(w http.ResponseWriter, _ *http.Request) {
-		sync(w, `{"configured":true,"connected":true,"pending":false,"account":"me@example.com"}`)
+		reply(w, `{"configured":true,"connected":true,"pending":false,"account":"me@example.com"}`)
 	})
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
-		sync(w, `{"consent_url":"https://accounts.google.com/o/oauth2/auth?x=1"}`)
+		reply(w, `{"consent_url":"https://accounts.google.com/o/oauth2/auth?x=1"}`)
 	})
 	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -48,7 +48,7 @@ func newFakeDaemon(t *testing.T) (*Client, *fakeDaemon) {
 			_, _ = io.WriteString(w, `{"type":"error","error":"not connected to Google Drive: connect a Google account first","error_code":412}`)
 			return
 		}
-		sync(w, `{"kind":"folder","archives":[
+		reply(w, `{"kind":"folder","archives":[
 			{"id":"a1","name":"kb-export.tar.gz","size":10,"modified":"2026-11-19T18:27:18.763Z","md5":"aaa"},
 			{"id":"b2","name":"kb-export.tar.gz","size":10,"modified":"2026-11-20T16:34:18.768Z","md5":"aaa"}]}`)
 	})

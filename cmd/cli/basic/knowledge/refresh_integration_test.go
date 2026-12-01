@@ -46,7 +46,7 @@ func (f *fakeUpstream) install(t *testing.T) {
 		}
 		return path, func() { _ = os.Remove(path) }, nil
 	}
-	crawlPage = func(_ string) (string, *processing.WebMetadata, func(), error) {
+	crawlPage = func(_ context.Context, _ string) (string, *processing.WebMetadata, func(), error) {
 		if f.pageErr != nil {
 			return "", nil, nil, f.pageErr
 		}
@@ -96,7 +96,7 @@ func TestIntegrationRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, _, _, _ := crawlPage("https://example.com/pricing")
+	page, _, _, _ := crawlPage(ctx, "https://example.com/pricing")
 	if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: page, SourceID: "pricing",
 		TargetIndex: alias, Origin: Origin{Kind: OriginURL, Location: "https://example.com/pricing"}}); err != nil {
 		t.Fatal(err)

@@ -21,7 +21,7 @@ type knowledgeCommand struct {
 }
 
 func (cmd *knowledgeCommand) opensearchURL() (string, error) {
-	apiUrls, err := serverApiUrls(cmd.Context)
+	apiUrls, err := serverAPIURLs(cmd.Context)
 	if err != nil {
 		return "", fmt.Errorf("getting server API URLs: %w", err)
 	}
@@ -47,6 +47,8 @@ func (cmd *knowledgeCommand) opensearchClient() (*knowledge.OpenSearchClient, er
 	return knowledge.NewClient(url)
 }
 
+// KnowledgeCommand builds the `knowledge` (alias `k`) command group for
+// managing knowledge bases.
 func KnowledgeCommand(ctx *common.Context) *cobra.Command {
 	var cmd knowledgeCommand
 	cmd.Context = ctx
@@ -440,7 +442,7 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 				if len(args) != 0 {
 					return fmt.Errorf("positional arguments are not allowed with --batch")
 				}
-				apiUrls, err := serverApiUrls(cmd.Context)
+				apiUrls, err := serverAPIURLs(cmd.Context)
 				if err != nil {
 					return fmt.Errorf("getting server API URLs: %w", err)
 				}
@@ -495,7 +497,7 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 			}
 
 			indexName := knowledge.FullIndexName(knowledgeBaseName)
-			apiUrls, err := serverApiUrls(cmd.Context)
+			apiUrls, err := serverAPIURLs(cmd.Context)
 			if err != nil {
 				return fmt.Errorf("getting server API URLs: %w", err)
 			}
@@ -519,7 +521,7 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 				RFP:         formatFlag == "rfp",
 			}
 			if urlFlag != "" {
-				crawled, webMeta, cleanup, err := processing.CrawlURL(urlFlag)
+				crawled, webMeta, cleanup, err := processing.CrawlURL(context.Background(), urlFlag)
 				if err != nil {
 					return fmt.Errorf("crawling URL: %w", err)
 				}
@@ -1163,9 +1165,9 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 				return err
 			}
 
-			accessToken, err := knowledge.LoadOrAuthenticateDrive(ctx, cmd.Context.Config)
+			accessToken, err := knowledge.LoadOrAuthenticateDrive(ctx, cmd.Config)
 			if err != nil {
-				return fmt.Errorf("Drive authentication: %w", err)
+				return fmt.Errorf("drive authentication: %w", err)
 			}
 
 			var archives []knowledge.DriveArchive
