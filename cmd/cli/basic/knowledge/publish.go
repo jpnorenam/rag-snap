@@ -157,8 +157,12 @@ func (pp *PendingPublish) Run(ctx context.Context) (*PublishReport, error) {
 	// otherwise be free to change the base mid-export once an hour passed);
 	// a renewal that finds the lock taken over stops the run.
 	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	renewing := make(chan struct{})
+	// Stop renewing, and wait for it, before the lock is released (that defer
+	// runs after this one): both touch the lock's version.
+	defer func() { cancel(nil); <-renewing }()
 	go func() {
+		defer close(renewing)
 		ticker := time.NewTicker(lockRenewEvery)
 		defer ticker.Stop()
 		for {

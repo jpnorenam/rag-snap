@@ -161,3 +161,53 @@ func TestIntegrationPublishFailedUploadKeepsUploads(t *testing.T) {
 		t.Error("a failed publish left the base locked")
 	}
 }
+
+// A publish whose lock is taken over mid-run (it lapsed, and another process
+// took it) stops instead of uploading an archive of a base it no longer
+// holds, and leaves the new holder's lock alone.
+func TestIntegrationPublishLockTakenOver(t *testing.T) {
+	requireElasticdump(t)
+	c := integrationClient(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-publishlock-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	t.Cleanup(func() {
+		_, _ = c.DeleteKnowledgeBase(ctx, alias)
+		_, _ = c.SweepGenerations(ctx)
+	})
+	if _, err := c.Rebuild(ctx, alias, RebuildOptions{Load: loadDocs(t, c, kb, "doc", 2)}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+	old := lockRenewEvery
+	lockRenewEvery = 100 * time.Millisecond
+	t.Cleanup(func() { lockRenewEvery = old })
+	u := &fakeUpload{failChunk: -1, delay: 150 * time.Millisecond}
+	uploadFixture(t, u, 1)
+	(&fakeOwnFiles{}).serve(t)
+
+	p := &Publisher{Client: c, ReviewDays: 30, AccessToken: func(context.Context) (string, error) { return "tok", nil }}
+	pending, err := p.Begin(ctx, kb, "https://drive.google.com/drive/folders/folder123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another process takes the lock over: delete it and take it anew.
+	taken := make(chan *baseLock, 1)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = c.releaseLock(ctx, pending.lock)
+		other, _ := c.acquireLockFor(ctx, kb, "another process", LockRefresh, time.Now())
+		taken <- other
+	}()
+	_, err = pending.Run(ctx)
+	if other := <-taken; other != nil {
+		t.Cleanup(func() { _ = c.releaseLock(ctx, other) })
+	}
+	if !errors.Is(err, errLockLost) {
+		t.Fatalf("a publish whose lock was taken over: err = %v, want the lost lock", err)
+	}
+	if live, _ := c.liveLock(ctx, kb, time.Now()); !live {
+		t.Error("the publish released the other process's lock")
+	}
+}
+

@@ -24,8 +24,9 @@ var (
 // tests.
 var crawlPage = processing.CrawlURL
 
-// lockRenewEvery is how often a long check or refresh renews its base lock.
-const lockRenewEvery = 5 * time.Minute
+// lockRenewEvery is how often a long check, refresh or publish renews its
+// base lock; a variable so tests can shorten it.
+var lockRenewEvery = 5 * time.Minute
 
 // RefreshScope selects what a check or refresh covers: one source, one
 // repository ingest (GroupID), or, when both are empty, every refreshable

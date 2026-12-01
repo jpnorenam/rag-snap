@@ -34,6 +34,8 @@ type fakeUpload struct {
 	stall bool
 	// staleToken is answered 401 on chunk PUTs.
 	staleToken string
+	// delay slows every chunk, for tests that act mid-upload.
+	delay time.Duration
 }
 
 func (u *fakeUpload) handler(t *testing.T) http.Handler {
@@ -60,6 +62,11 @@ func (u *fakeUpload) handler(t *testing.T) http.Handler {
 			u.queries++
 			_, _ = fmt.Sscanf(cr, "bytes */%d", &total)
 		} else {
+			if u.delay > 0 {
+				u.mu.Unlock()
+				time.Sleep(u.delay)
+				u.mu.Lock()
+			}
 			if u.stall {
 				w.WriteHeader(http.StatusPermanentRedirect)
 				return
