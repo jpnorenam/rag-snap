@@ -6,7 +6,9 @@ Define the browser UI that drives the local `ragd` REST API, replicating the fra
 and visual style of the existing `rag-snap-ui` (Next.js + React + TypeScript + Canonical
 Vanilla Framework) while being a real client of the local API rather than a Firebase-backed
 JSON reviewer. The first delivered experience is interactive chat.
+
 ## Requirements
+
 ### Requirement: UI is a static single-page application
 
 The UI SHALL be built as a client-rendered single-page application that exports to static
@@ -1520,3 +1522,87 @@ is unreachable.
 - **WHEN** the user opens the Status page with 9 custom bases (one stale) and 2 subscribed bases
   (one with a failed sync)
 - **THEN** the card shows 1 stale base, the source counts per state, and 1 failed subscription
+
+### Requirement: Check and refresh a base from its page
+
+The detail of a writable custom base with refreshable sources SHALL offer "Check for updates" and
+"Refresh", each running as a tracked operation with the buttons disabled while it runs. A base
+with only uploaded files, and a read-only base, SHALL NOT offer them.
+
+#### Scenario: Checking a base
+
+- **WHEN** the user clicks "Check for updates" on a base with URL sources
+- **THEN** a check runs as an operation and, when it ends, the sources' health is reloaded
+
+#### Scenario: Uploads only
+
+- **WHEN** the user opens a base whose sources are all uploaded files
+- **THEN** neither "Check for updates" nor "Refresh" is shown
+
+### Requirement: Update available in the base detail
+
+A source whose origin changed SHALL show "Update available" in its Health cell, with an icon
+whose shape differs from the other states, and a "Refresh" action in place of "Looks good". The
+Health filter SHALL include "Update available". A source removed upstream SHALL say so in the
+cell's title.
+
+#### Scenario: Refreshing one source
+
+- **WHEN** the user clicks "Refresh" on a source that is "Update available"
+- **THEN** that source is refreshed as an operation and its row shows its new state when it ends
+
+### Requirement: Repository ingests in the base detail
+
+The base detail SHALL list the base's repository ingests (repository, branch, path filter,
+extensions, file count, last check and files added upstream), each with "Check for updates" and
+"Refresh" for a writable base.
+
+#### Scenario: New files upstream
+
+- **WHEN** a check found 3 files added to a repository ingest's selection
+- **THEN** its row says "3 new files upstream" and offers "Refresh"
+
+### Requirement: Refresh summary
+
+When a check or refresh ends, the page SHALL say what happened: the counts per outcome in a
+positive notification, or a caution notification listing each failed source or ingest with its
+error when any failed. A failure SHALL NOT hide the outcomes that succeeded.
+
+#### Scenario: Partial failure
+
+- **WHEN** a base refresh updates 2 sources and 1 source's page cannot be fetched
+- **THEN** a caution notification says 2 were updated and names the failed source with its error
+
+### Requirement: Source health warnings where bases are used
+
+Chat, search and the answer runner SHALL warn about each selected custom base that warrants a
+health warning (see `knowledge-health-warnings`):
+
+- the base's chip SHALL show, after its name, its worst warned state (error, then update
+  available, then stale) with that state's icon and the count of sources in it, in words
+  ("3 stale", "1 update available", "1 error");
+- the screen's one caution banner SHALL list, after any sync lines, a line per warned base
+  giving its warned counts out of its sources and a link to the base on the Knowledge page,
+  and SHALL be a status (`role="status"`), not an alert;
+- nothing SHALL be shown for a base with only fresh and aging sources.
+
+The warning SHALL use the base listing the screen already loads, and update when the screen
+reloads it.
+
+#### Scenario: Chat with a stale base
+
+- **GIVEN** base `docs` has 14 sources, 2 stale and 1 update available
+- **WHEN** the user selects `docs` in chat
+- **THEN** its chip reads "docs" followed by "1 update available"
+- **AND** the banner says "“docs”: 2 of 14 sources stale, 1 with an update available" with a link to `docs` on the Knowledge page
+
+#### Scenario: Sync and health together
+
+- **WHEN** a search selects subscribed `commercial`, which is syncing, and `docs`, which has a
+  failed ingest
+- **THEN** one banner lists `commercial`'s sync line, then `docs`'s health line
+
+#### Scenario: Healthy selection
+
+- **WHEN** every selected base has only fresh and aging sources
+- **THEN** no chip suffix and no banner are shown
