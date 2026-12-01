@@ -116,8 +116,8 @@ page with the same source id (a URL) are different documents.
 - **THEN** the streamed text already carries the final numbers, and matches the saved answer
 
 ### Requirement: Answers cite only retrieved documents
-After generation, in a run of adjacent markers that cites at least one document retrieved for that
-turn, markers that do not match a retrieved document SHALL be removed from the answer. A run citing
+Markers that do not match a retrieved document SHALL be removed from the answer after generation,
+in a run of adjacent markers that cites at least one document retrieved for that turn. A run citing
 no retrieved document SHALL be left as written, since it may be prose (`option [2]`, `Table [12]`)
 rather than a citation. Marker numbers SHALL be recognised up to four digits. The answer's sources
 SHALL be exactly the retrieved documents whose markers remain, renumbered as above. Removed markers
@@ -152,10 +152,10 @@ SHALL never be shown, including while the answer streams.
 - **THEN** they are normalized to `[1]` and `[1][2]` and counted as citations
 
 ### Requirement: Chat answers without citations are flagged as unsourced
-When retrieval supplied context for a chat turn and the answer, after invalid markers are removed,
-cites no document, the answer SHALL be kept and recorded unchanged, SHALL carry no sources, and SHALL
-be flagged as unsourced so every chat surface tells the user it has no relevant sources. Turns
-answered without retrieval (no active knowledge source) SHALL NOT be flagged.
+A chat answer that cites no document SHALL be kept and recorded unchanged, SHALL carry no sources,
+and SHALL be flagged as unsourced when retrieval supplied context for its turn (counting only the
+markers left after invalid ones are removed), so every chat surface tells the user it has no
+relevant sources. Turns answered without retrieval (no active knowledge source) SHALL NOT be flagged.
 
 #### Scenario: Model cites nothing
 - **WHEN** context was retrieved and the model's chat answer contains no valid marker
