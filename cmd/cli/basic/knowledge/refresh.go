@@ -157,16 +157,19 @@ func (r *Refresher) Begin(ctx context.Context, base string, scope RefreshScope, 
 	if err := c.EnsureCheckMapping(ctx); err != nil {
 		return nil, err
 	}
-	p, err := r.plan(ctx, index, scope)
-	if err != nil {
-		return nil, err
-	}
 	owner := r.Owner
 	if owner == "" {
 		owner = processOwner()
 	}
 	lock, err := c.acquireLockFor(ctx, base, owner, action, r.now())
 	if err != nil {
+		return nil, err
+	}
+	// Planned under the lock: an import or sync finishing before it would
+	// otherwise leave the plan naming a generation that is gone.
+	p, err := r.plan(ctx, index, scope)
+	if err != nil {
+		_ = c.releaseLock(context.WithoutCancel(ctx), lock)
 		return nil, err
 	}
 	return &PendingRefresh{r: r, base: base, index: index, action: action, plan: p, lock: lock}, nil

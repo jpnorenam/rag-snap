@@ -298,30 +298,40 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	}
 	targetIndex := FullIndexName(kbName)
 
-	// A subscribed name is replaced only by its sync, and is taken even
-	// before its first sync creates the base.
-	if err := client.refuseSubscribedName(ctx, kbName); err != nil {
-		return err
-	}
-	// A read-only base is replaced only by the feature that owns it.
-	if err := client.CheckWritable(ctx, targetIndex); err != nil {
-		return err
-	}
-	previous, err := client.currentGeneration(ctx, targetIndex)
-	switch {
-	case errors.Is(err, ErrKnowledgeBaseNotFound):
-		previous = ""
-	case err != nil:
-		return err // legacy base
-	}
-	if previous != "" && !opts.Force {
-		count, err := client.CountDocuments(ctx, targetIndex)
-		if err != nil {
-			return fmt.Errorf("counting the existing base: %w", err)
+	// The checks run before taking the lock, to refuse early, and again once
+	// it is held: a subscribe, create or ingest finishing in between would
+	// otherwise be replaced without being checked.
+	check := func() (previous string, err error) {
+		// A subscribed name is replaced only by its sync, and is taken even
+		// before its first sync creates the base.
+		if err := client.refuseSubscribedName(ctx, kbName); err != nil {
+			return "", err
 		}
-		if count > 0 {
-			return fmt.Errorf("knowledge base '%s' already exists with %d chunks; use --force to replace it with the archive's content", kbName, count)
+		// A read-only base is replaced only by the feature that owns it.
+		if err := client.CheckWritable(ctx, targetIndex); err != nil {
+			return "", err
 		}
+		previous, err = client.currentGeneration(ctx, targetIndex)
+		switch {
+		case errors.Is(err, ErrKnowledgeBaseNotFound):
+			previous = ""
+		case err != nil:
+			return "", err // legacy base
+		}
+		if previous != "" && !opts.Force {
+			count, err := client.CountDocuments(ctx, targetIndex)
+			if err != nil {
+				return "", fmt.Errorf("counting the existing base: %w", err)
+			}
+			if count > 0 {
+				return "", fmt.Errorf("knowledge base '%s' already exists with %d chunks; use --force to replace it with the archive's content", kbName, count)
+			}
+		}
+		return previous, nil
+	}
+	previous, err := check()
+	if err != nil {
+		return err
 	}
 
 	res, sourcesImported, err := func() (RebuildResult, int, error) {
@@ -330,6 +340,9 @@ func ImportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 			return RebuildResult{}, 0, err
 		}
 		defer func() { _ = client.releaseLock(context.WithoutCancel(ctx), lock) }()
+		if previous, err = check(); err != nil {
+			return RebuildResult{}, 0, err
+		}
 		return client.replaceFromArchive(ctx, lock, targetIndex, inputDir, manifest, nil, os.Stdout)
 	}()
 	if err != nil {
