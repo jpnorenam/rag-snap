@@ -733,6 +733,31 @@ or a remove, while one runs is refused with `409` (`'maas' is already syncing: �
 returns `{"name": …, "sources_removed": …}`. If the base cannot be deleted, the subscription is
 kept so the request can be retried.
 
+
+### Publish
+
+Publishing uploads a base as `<name>-export.tar.gz` to a Drive folder, for others to subscribe
+to. It uses a separate publish connection with the `drive.file` scope (only files this app
+creates), so the read-only connection never gains write access:
+
+```bash
+# Start the publish consent; open consent_url in a browser.
+curl --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/gdrive/publish/connect
+# GET /1.0/knowledge/gdrive/status now reports it under "publish".
+curl --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/docs/publish \
+  -H 'Content-Type: application/json' \
+  -d '{"folder_url": "https://drive.google.com/drive/folders/1HQn…"}'
+```
+
+`POST /1.0/knowledge/{name}/publish` returns an operation that reports `bytes_done` /
+`bytes_total` while uploading and ends with `file` (`id`, `name`, `size`, `web_link`),
+`removed` (this account's older uploads of the archive moved to the Drive trash, keeping the
+newest two) and `warnings` (the base's health warning, and any upload that could not be trashed).
+It is refused before starting: `404` for an unknown base; `400` for a missing or non-folder
+`folder_url`, a base with no sources, or no publish connection; `409` for a subscribed or legacy
+base, or one locked by a check, refresh, rebuild or another publish.
+`POST /1.0/knowledge/gdrive/publish/disconnect` deletes only the publish token.
+
 ---
 
 ## Search

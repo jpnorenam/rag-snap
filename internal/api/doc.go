@@ -51,7 +51,7 @@ type errorResponseWrapper struct {
 	Body errorResponse
 }
 
-// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify knowledgeCheck knowledgeRefresh knowledgeGroups
+// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify knowledgeCheck knowledgeRefresh knowledgeGroups knowledgePublish
 type knowledgeNameParam struct {
 	// The knowledge base name.
 	//
@@ -191,6 +191,14 @@ type knowledgeRefreshBody struct {
 	// covers the whole base.
 	// in: body
 	Body refreshRequest
+}
+
+// swagger:parameters knowledgePublish
+type knowledgePublishBody struct {
+	// The Drive folder link to publish to.
+	// in: body
+	// required: true
+	Body publishRequest
 }
 
 // swagger:parameters gdriveResolve

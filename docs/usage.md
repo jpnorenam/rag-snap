@@ -1216,6 +1216,55 @@ Removed the subscription 'maas' and deleted its knowledge base (322 source recor
 ---
 
 <a id="source-health"></a>
+### `knowledge publish`
+
+Publishes a knowledge base to a Google Drive folder for others to [subscribe](#knowledge-subscription)
+to: it exports the base and uploads it as `<base>-export.tar.gz`, the archive name subscriptions
+follow.
+
+```
+rag-cli.rag knowledge publish connect
+rag-cli.rag knowledge publish <knowledge_base> --folder <drive-folder-url>
+rag-cli.rag knowledge publish disconnect
+```
+
+**Connecting.** Publishing has its own Google consent, separate from the read-only connection
+that import and subscriptions use, so subscribers never hold write access. It uses the
+`drive.file` scope: the app can create files and manage only the files it created, nothing else
+in your Drive. `connect` prints a consent URL and opens it; approve it with the account that
+should own the uploads. `disconnect` removes only the publish connection.
+
+One-time setup for the Google Cloud project behind `gdrive.client.id`: on the OAuth consent
+screen ("Data access"), add the scope `https://www.googleapis.com/auth/drive.file` next to
+`drive.readonly`. Without it Google refuses the publish consent.
+
+**Publishing.** The upload is resumable: a dropped connection resumes from what Drive already
+holds. Afterwards this account's uploads of the same archive in that folder are trimmed to the
+newest two: subscribers take the newest, and the previous one stays as a fallback. Older ones are
+moved to the Drive trash (restorable for 30 days), never deleted outright. Archives uploaded by
+another account or by hand are never touched: the `drive.file` scope cannot see them, so delete
+those by hand once if they are in the way. A failed upload trashes nothing.
+
+```bash
+$ rag-cli.rag knowledge publish docs --folder https://drive.google.com/drive/folders/1HQn…
+Published 'docs' as docs-export.tar.gz (11.8 MB).
+  https://drive.google.com/file/d/1KP2…/view?usp=drivesdk
+Moved 1 older upload to the Drive trash.
+```
+
+- **Refused:** a base subscribed from Drive (its owner publishes it), a legacy base, a base with no
+  sources, a link that is not a Drive folder, and publishing before `publish connect`. Nothing is
+  exported or uploaded.
+- **Warned:** a base with stale, update-available or failed sources is published, with its
+  [warning line](#warnings-where-bases-are-used) first, since subscribers receive it as it is.
+- **Locked:** a publish holds the base's lock, so it cannot run alongside a check, refresh or
+  rebuild of the same base.
+
+With `ragd` running, the daemon publishes with its own publish connection (connect it with this
+CLI command, or from the UI).
+
+---
+
 ### Source health
 
 Every source in a custom (not subscribed) base has a health state, worked out from how old its

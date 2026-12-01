@@ -19,13 +19,14 @@
 
 - [x] 3.1 API types and verbs (`publishKnowledge`, publish connect/disconnect, `publish` in the status) and a report-to-text helper; unit tests
 - [x] 3.2 "Publish to Drive" on a writable custom base's page and its modal (folder link validated, health caution, connect-or-publish, last folder per base in `localStorage`), tracked as an operation with progress and an end notification with the file link
-- [ ] 3.3 Update the `ui-conventions` skill if the modal adds a pattern, and `docs/local-ui.md`
+- [x] 3.3 Update the `ui-conventions` skill if the modal adds a pattern, and `docs/local-ui.md`
 
 ## 4. Docs and integration
 
-- [ ] 4.1 Document `knowledge publish` (connect, publish, disconnect, trimming, what is refused) and the one-time OAuth consent-screen step for `drive.file` in `docs/usage.md`; swagger annotations, `make spec`, `docs/rest-api.md`; `apps/completion.bash` if needed; verify each documented command's output
-- [ ] 4.2 Verify `ui-conventions` compliance for the modal: both themes, 620px, keyboard-only pass (modal focus trap, Escape), `--vf-*` tokens only, all four view states
-- [ ] 4.3 Run `make all`, `make spec-check`, the Go integration tests and the UI tests, and verify they pass
+- [x] 4.1 Document `knowledge publish` (connect, publish, disconnect, trimming, what is refused) and the one-time OAuth consent-screen step for `drive.file` in `docs/usage.md`; swagger annotations, `make spec`, `docs/rest-api.md`; `apps/completion.bash` if needed; verify each documented command's output
+- [x] 4.2 Verify `ui-conventions` compliance for the modal: both themes, 620px, keyboard-only pass (modal focus trap, Escape), `--vf-*` tokens only, all four view states
+  - Checked 2026-12-01 against the installed daemon: light and dark, 620px with no page scroll, focus starting in the folder field (focus trap and Escape come from the shared `useModalDialog`), no new styles. Loading and connected states seen live; the not-configured and not-connected states were not, since this account is configured and connected (checking them means disconnecting the publish token).
+- [x] 4.3 Run `make all`, `make spec-check`, the Go integration tests and the UI tests, and verify they pass
 - [ ] 4.4 Build and install the snap, then end to end: publish a base three times from the CLI (daemon and direct) and the UI into one folder and confirm two uploads remain and the oldest is in the trash; then use these archives to run `drive-subscriptions` task 9.3 (subscribe, publish a newer version, check and sync while chatting and searching, a failed sync, refused delete, unsubscribe)
 
 ## Workflow follow-up

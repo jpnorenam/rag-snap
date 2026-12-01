@@ -302,6 +302,14 @@ definitions:
                 x-go-name: URL
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
+    publishRequest:
+        properties:
+            folder_url:
+                type: string
+                x-go-name: FolderURL
+        title: publishRequest is the body of POST /1.0/knowledge/{name}/publish.
+        type: object
+        x-go-package: github.com/jpnorenam/rag-snap/internal/api
     refreshRequest:
         description: |-
             refreshRequest is the body of POST /1.0/knowledge/{name}/check and
@@ -1392,6 +1400,48 @@ paths:
             summary: List repository ingests.
             tags:
                 - knowledge
+    /1.0/knowledge/{name}/publish:
+        post:
+            description: |-
+                Exports the base and uploads the archive to the Drive folder named by
+                "folder_url" as <name>-export.tar.gz, the name subscriptions match, using
+                the publish connection (drive.file; see gdrive/publish/connect). Runs as an
+                operation reporting bytes_done and bytes_total while uploading; its metadata
+                ends with the uploaded file (file: id, name, size, web_link), removed (this
+                account's older uploads moved to the trash) and warnings (the base's health
+                warning, if any). Refused before starting: 404 for an unknown base, 400 for
+                a missing or non-folder URL, an empty base or no publish connection, 409
+                for a subscribed or legacy base or one already locked.
+            operationId: knowledgePublish
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: The Drive folder link to publish to.
+                  in: body
+                  name: Body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/publishRequest'
+            responses:
+                "202":
+                    $ref: '#/responses/asyncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Publish a knowledge base to a Google Drive folder.
+            tags:
+                - knowledge
     /1.0/knowledge/{name}/refresh:
         post:
             description: |-
@@ -1675,6 +1725,39 @@ paths:
                 "500":
                     $ref: '#/responses/errorResponse'
             summary: Import a Google Drive archive.
+            tags:
+                - knowledge
+    /1.0/knowledge/gdrive/publish/connect:
+        post:
+            description: |-
+                Like gdrive/connect, but asks for the drive.file scope (only files this app
+                creates) and stores a separate publish token. It never supersedes a pending
+                read-only flow, nor the reverse.
+            operationId: gdrivePublishConnect
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "412":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Start the Google Drive publish OAuth flow.
+            tags:
+                - knowledge
+    /1.0/knowledge/gdrive/publish/disconnect:
+        post:
+            description: Deletes only the publish token; the read-only connection is unchanged.
+            operationId: gdrivePublishDisconnect
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Disconnect Google Drive publishing.
             tags:
                 - knowledge
     /1.0/knowledge/gdrive/resolve:

@@ -258,6 +258,17 @@ Subscribed bases are listed on the Google Drive tab only, not on Custom sources.
 as read-only, with its last sync and a link to the Google Drive tab, and offers search, chat and export
 but no changes.
 
+**Publishing.** A custom base with sources offers **Publish to Drive** beside **Export**. The
+dialog asks for the Drive folder link (checked before anything starts, and remembered for that
+base in this browser) and uploads the base there as `<base>-export.tar.gz`, the name
+subscriptions follow. Publishing needs its own Google permission, separate from the read-only
+connection above: until it is given, the dialog offers **Connect for publishing**, which opens
+Google's consent in a new tab and updates once you approve. A base with stale, update-available or
+failed sources shows a caution first; you can still publish. While it runs the button shows the
+export, then the upload's progress; at the end a notification names the file, with a link to it in
+Drive, and how many of your older uploads went to the Drive trash (your previous upload is kept as
+a fallback). The CLI equivalent is `rag-cli.rag k publish <base> --folder <url>`.
+
 **While a base syncs, or after a sync failed.** Chat, Search and Answer RFPs mark a subscribed
 base's chip **syncing** or **sync failed**, in words and with an icon. When such a base is
 selected, a caution banner names it and says which version answers or results still come from,
