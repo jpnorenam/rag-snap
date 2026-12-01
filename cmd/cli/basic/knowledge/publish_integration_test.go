@@ -80,7 +80,9 @@ func TestIntegrationPublish(t *testing.T) {
 	refreshSources(t, c)
 
 	token = "tok"
-	pending, err := p.Begin(ctx, kb, folder)
+	// Base names are case-insensitive: the archive is named after the
+	// canonical one, the name subscriptions match.
+	pending, err := p.Begin(ctx, strings.ToUpper(kb), folder)
 	if err != nil {
 		t.Fatal(err)
 	}

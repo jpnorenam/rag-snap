@@ -154,7 +154,29 @@ func saveDriveToken(kind DriveTokenKind, tok *DriveToken) error {
 	if err != nil {
 		return fmt.Errorf("marshaling token: %w", err)
 	}
-	return os.WriteFile(path, data, 0o600)
+	// Write a temporary file and rename it over the token, so a concurrent
+	// read (a status poll while a publish refreshes the token) sees the old
+	// token or the new one, never a half-written file it would take for none.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return fmt.Errorf("writing token: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // a no-op once renamed
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("writing token: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("writing token: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("writing token: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("writing token: %w", err)
+	}
+	return nil
 }
 
 // tokenResponse covers both success and error payloads from the token endpoint.

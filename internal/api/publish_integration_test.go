@@ -63,7 +63,8 @@ func TestIntegrationPublishRefusals(t *testing.T) {
 	})
 	refreshSourcesIndex(t, osURL)
 
-	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: osURL})
+	sock, _ := startTestServerWithConfig(t, map[string]string{backendOpenSearch: osURL},
+		[]string{"gdrive.client.id=test-id", "gdrive.client.secret=test-secret"})
 	client := dialSocket(sock)
 	folder := `{"folder_url":"https://drive.google.com/drive/folders/folder123"}`
 	for _, tc := range []struct {
@@ -83,6 +84,14 @@ func TestIntegrationPublishRefusals(t *testing.T) {
 			t.Errorf("%s: %d %q, want %d mentioning %q", tc.name, status, envString(env, "error"), tc.want, tc.mentions)
 		}
 	}
+	// Without a Google OAuth client nothing can be connected: 412, naming the
+	// settings rather than 'publish connect'.
+	bare, _ := startTestServer(t, map[string]string{backendOpenSearch: osURL})
+	status, env := apiCall(t, dialSocket(bare), http.MethodPost, "/1.0/knowledge/"+kb+"/publish", folder)
+	if status != http.StatusPreconditionFailed || !strings.Contains(envString(env, "error"), "gdrive.client.id") {
+		t.Errorf("not configured: %d %q, want 412 naming gdrive.client.id", status, envString(env, "error"))
+	}
+
 	// No refusal left the base locked.
 	if _, err := c.Rebuild(ctx, knowledge.FullIndexName(kb), knowledge.RebuildOptions{Load: func(context.Context, string) error { return nil }}); err != nil {
 		t.Errorf("the base is still locked after the refusals: %v", err)

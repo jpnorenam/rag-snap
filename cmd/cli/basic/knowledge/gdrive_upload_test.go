@@ -30,12 +30,16 @@ type fakeUpload struct {
 	folderMissing bool
 	chunks        int
 	queries       int
+	// stall answers every chunk 308 without taking it.
+	stall bool
+	// staleToken is answered 401 on chunk PUTs.
+	staleToken string
 }
 
 func (u *fakeUpload) handler(t *testing.T) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /upload", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" || r.URL.Query().Get("uploadType") != "resumable" {
+		if auth := r.Header.Get("Authorization"); (auth != "Bearer tok" && auth != "Bearer "+u.staleToken) || r.URL.Query().Get("uploadType") != "resumable" {
 			t.Errorf("session request: auth %q, query %q", r.Header.Get("Authorization"), r.URL.RawQuery)
 		}
 		if u.folderMissing {
@@ -56,6 +60,15 @@ func (u *fakeUpload) handler(t *testing.T) http.Handler {
 			u.queries++
 			_, _ = fmt.Sscanf(cr, "bytes */%d", &total)
 		} else {
+			if u.stall {
+				w.WriteHeader(http.StatusPermanentRedirect)
+				return
+			}
+			if u.staleToken != "" && r.Header.Get("Authorization") == "Bearer "+u.staleToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"message":"Invalid Credentials"}}`))
+				return
+			}
 			var start, end int64
 			if _, err := fmt.Sscanf(cr, "bytes %d-%d/%d", &start, &end, &total); err != nil {
 				t.Errorf("bad Content-Range %q", cr)
@@ -115,7 +128,7 @@ func TestUploadDriveArchive(t *testing.T) {
 	u := &fakeUpload{failChunk: -1}
 	path, want := uploadFixture(t, u, 3000)
 	var last [2]int64
-	up, err := UploadDriveArchive(context.Background(), "folder123", "docs-export.tar.gz", path, "tok", func(done, total int64) {
+	up, err := UploadDriveArchive(context.Background(), "folder123", "docs-export.tar.gz", path, StaticToken("tok"), func(done, total int64) {
 		if done < last[0] {
 			t.Errorf("progress went back from %d to %d", last[0], done)
 		}
@@ -146,7 +159,7 @@ func TestUploadDriveArchiveResumes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u := &fakeUpload{failChunk: 1024, failStatus: status}
 			path, want := uploadFixture(t, u, 3000)
-			if _, err := UploadDriveArchive(context.Background(), "folder123", "docs-export.tar.gz", path, "tok", nil); err != nil {
+			if _, err := UploadDriveArchive(context.Background(), "folder123", "docs-export.tar.gz", path, StaticToken("tok"), nil); err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(u.received.Bytes(), want) {
@@ -162,7 +175,7 @@ func TestUploadDriveArchiveResumes(t *testing.T) {
 func TestUploadDriveArchiveStops(t *testing.T) {
 	u := &fakeUpload{failChunk: 1024, failStatus: http.StatusForbidden}
 	path, _ := uploadFixture(t, u, 3000)
-	if _, err := UploadDriveArchive(context.Background(), "folder123", "x", path, "tok", nil); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := UploadDriveArchive(context.Background(), "folder123", "x", path, StaticToken("tok"), nil); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("a 403 chunk: err = %v, want it to end the upload", err)
 	}
 	if u.queries != 0 {
@@ -171,7 +184,7 @@ func TestUploadDriveArchiveStops(t *testing.T) {
 
 	missing := &fakeUpload{folderMissing: true}
 	path, _ = uploadFixture(t, missing, 10)
-	_, err := UploadDriveArchive(context.Background(), "folder123", "x", path, "tok", nil)
+	_, err := UploadDriveArchive(context.Background(), "folder123", "x", path, StaticToken("tok"), nil)
 	if !errors.Is(err, ErrDriveFolderNotFound) || !strings.Contains(err.Error(), "File not found") {
 		t.Errorf("missing folder: err = %v", err)
 	}
@@ -182,5 +195,37 @@ func TestReceivedUpTo(t *testing.T) {
 		if got := receivedUpTo(header); got != want {
 			t.Errorf("receivedUpTo(%q) = %d, want %d", header, got, want)
 		}
+	}
+}
+
+// A session that keeps answering 308 without taking any bytes gives up after
+// the retries instead of resending forever.
+func TestUploadDriveArchiveStalls(t *testing.T) {
+	u := &fakeUpload{failChunk: -1, stall: true}
+	path, _ := uploadFixture(t, u, 3000)
+	_, err := UploadDriveArchive(context.Background(), "folder123", "x", path, StaticToken("tok"), nil)
+	if err == nil || !strings.Contains(err.Error(), "giving up") {
+		t.Errorf("a stalled session: err = %v", err)
+	}
+}
+
+// A token that expires mid-upload (401) is replaced by asking the source
+// again; the upload carries on.
+func TestUploadDriveArchiveRefreshesToken(t *testing.T) {
+	u := &fakeUpload{failChunk: -1, staleToken: "old"}
+	path, want := uploadFixture(t, u, 3000)
+	calls := 0
+	source := func(context.Context) (string, error) {
+		calls++
+		if calls <= 2 { // the session and the first chunk use the old token
+			return "old", nil
+		}
+		return "tok", nil
+	}
+	if _, err := UploadDriveArchive(context.Background(), "folder123", "x", path, source, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(u.received.Bytes(), want) {
+		t.Errorf("received %d bytes, want %d", u.received.Len(), len(want))
 	}
 }

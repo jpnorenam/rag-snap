@@ -63,10 +63,19 @@ func (r driveFileResponse) upload() DriveUpload {
 	return DriveUpload{ID: r.ID, Name: r.Name, Size: size, WebLink: r.WebViewLink}
 }
 
+// TokenSource returns a valid access token; it is asked before every request,
+// so an upload that outlives a token (an hour) carries on with a fresh one.
+type TokenSource func(ctx context.Context) (string, error)
+
+// StaticToken is a TokenSource that always returns token.
+func StaticToken(token string) TokenSource {
+	return func(context.Context) (string, error) { return token, nil }
+}
+
 // UploadDriveArchive uploads the file at path into the Drive folder as name,
-// reporting progress (bytes sent, total) after each chunk. accessToken must
+// reporting progress (bytes sent, total) after each chunk. The token must
 // carry the drive.file scope.
-func UploadDriveArchive(ctx context.Context, folderID, name, path, accessToken string, progress func(done, total int64)) (*DriveUpload, error) {
+func UploadDriveArchive(ctx context.Context, folderID, name, path string, token TokenSource, progress func(done, total int64)) (*DriveUpload, error) {
 	f, err := os.Open(path) //nolint:gosec // path is the archive this process just wrote
 	if err != nil {
 		return nil, fmt.Errorf("opening archive: %w", err)
@@ -82,6 +91,10 @@ func UploadDriveArchive(ctx context.Context, folderID, name, path, accessToken s
 	}
 	client := &http.Client{Timeout: 5 * time.Minute}
 
+	accessToken, err := token(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("publish connection: %w", err)
+	}
 	session, err := openUploadSession(ctx, client, folderID, name, total, accessToken)
 	if err != nil {
 		return nil, err
@@ -90,6 +103,9 @@ func UploadDriveArchive(ctx context.Context, folderID, name, path, accessToken s
 	var offset int64
 	failures := 0
 	for {
+		if accessToken, err = token(ctx); err != nil {
+			return nil, fmt.Errorf("publish connection: %w", err)
+		}
 		done, next, err := sendChunk(ctx, client, f, session, offset, total, accessToken)
 		if done != nil {
 			if progress != nil {
@@ -98,13 +114,18 @@ func UploadDriveArchive(ctx context.Context, folderID, name, path, accessToken s
 			up := done.upload()
 			return &up, nil
 		}
-		if err == nil {
+		if err == nil && next > offset {
 			offset = next
 			failures = 0
 			if progress != nil {
 				progress(offset, total)
 			}
 			continue
+		}
+		if err == nil {
+			// Drive answered but holds no more than before: retry like a
+			// failure, so a session that never advances cannot loop forever.
+			err = fmt.Errorf("uploading %s: Drive accepted nothing past byte %d", name, offset)
 		}
 		var perm *permanentUploadError
 		if errors.As(err, &perm) || ctx.Err() != nil {
@@ -120,6 +141,9 @@ func UploadDriveArchive(ctx context.Context, folderID, name, path, accessToken s
 			return nil, ctx.Err()
 		}
 		// Ask the session how much it holds before resending.
+		if accessToken, err = token(ctx); err != nil {
+			return nil, fmt.Errorf("publish connection: %w", err)
+		}
 		done, next, qerr := queryUploadSession(ctx, client, session, total, accessToken)
 		if done != nil {
 			up := done.upload()
@@ -219,7 +243,9 @@ func uploadResponse(client *http.Client, req *http.Request, offset int64) (done 
 		return &file, 0, nil
 	case resp.StatusCode == http.StatusPermanentRedirect: // 308 Resume Incomplete
 		return nil, receivedUpTo(resp.Header.Get("Range")), nil
-	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
+	// 401: the token expired mid-upload; the retry asks the source for a
+	// fresh one.
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusUnauthorized:
 		return nil, offset, fmt.Errorf("uploading: HTTP %d: %s", resp.StatusCode, driveErrorMessage(body))
 	default:
 		return nil, offset, &permanentUploadError{fmt.Errorf("uploading: HTTP %d: %s", resp.StatusCode, driveErrorMessage(body))}

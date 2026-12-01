@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -20,6 +21,10 @@ var (
 	ErrNotFolderURL = errors.New("publishing needs a Google Drive folder link (https://drive.google.com/drive/folders/…)")
 	// ErrPublishNotConnected is returned when no publish token is stored.
 	ErrPublishNotConnected = errors.New("not connected to Google Drive for publishing; run 'knowledge publish connect' first")
+	// ErrDriveNotConfigured is returned when no Google OAuth client is set, so
+	// no connection can be made at all.
+	ErrDriveNotConfigured = errors.New("google Drive is not configured: set gdrive.client.id and gdrive.client.secret " +
+		"(sudo rag-cli.rag set gdrive.client.id=<id> gdrive.client.secret=<secret>)")
 	// ErrPublishEmpty is returned for a base with no sources.
 	ErrPublishEmpty = errors.New("the knowledge base has no sources to publish")
 )
@@ -59,7 +64,6 @@ type PendingPublish struct {
 	p        *Publisher
 	base     string
 	folderID string
-	token    string
 	warnings []string
 	lock     *baseLock
 }
@@ -80,6 +84,9 @@ func (p *Publisher) Begin(ctx context.Context, base, folderURL string) (*Pending
 	}
 	c := p.Client
 	index := FullIndexName(base)
+	// Base names are case-insensitive; the archive name subscribers match is
+	// not, so it always uses the canonical (lowercase) name.
+	base, _ = KnowledgeBaseNameFromIndex(index)
 	if exists, err := c.IndexExists(ctx, index); err != nil {
 		return nil, err
 	} else if !exists {
@@ -123,7 +130,7 @@ func (p *Publisher) Begin(ctx context.Context, base, folderURL string) (*Pending
 	if err != nil {
 		return nil, err
 	}
-	return &PendingPublish{p: p, base: base, folderID: folderID, token: token, warnings: warnings, lock: lock}, nil
+	return &PendingPublish{p: p, base: base, folderID: folderID, warnings: warnings, lock: lock}, nil
 }
 
 // Warnings are the base's health warning lines, known before the upload.
@@ -146,38 +153,62 @@ func (pp *PendingPublish) Run(ctx context.Context) (*PublishReport, error) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	name := PublishArchiveName(pp.base)
-	exportDir := filepath.Join(dir, pp.base+"-export")
-	if err := ExportKnowledgeBase(ctx, c, pp.base, ExportOptions{OutputDir: exportDir, Compress: true}); err != nil {
-		return nil, fmt.Errorf("exporting %s: %w", pp.base, err)
+	// Keep the lock for the whole publish, export included (a refresh would
+	// otherwise be free to change the base mid-export once an hour passed);
+	// a renewal that finds the lock taken over stops the run.
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		ticker := time.NewTicker(lockRenewEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				if err := c.renewLock(runCtx, pp.lock, p.now()); err != nil && runCtx.Err() == nil {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
+	stopped := func(err error) error {
+		if cause := context.Cause(runCtx); cause != nil && !errors.Is(cause, context.Canceled) {
+			return cause
+		}
+		return err
 	}
 
-	// Renew the lock during a long upload; a renewal that finds the lock
-	// taken over stops the upload.
-	uploadCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	lastRenew := p.now()
-	progress := func(done, total int64) {
-		if p.Progress != nil {
-			p.Progress(done, total)
-		}
-		if now := p.now(); now.Sub(lastRenew) >= lockRenewEvery {
-			if err := c.renewLock(ctx, pp.lock, now); err != nil {
-				cancel(err)
-			}
-			lastRenew = now
-		}
+	name := PublishArchiveName(pp.base)
+	exportDir := filepath.Join(dir, pp.base+"-export")
+	if err := ExportKnowledgeBase(runCtx, c, pp.base, ExportOptions{OutputDir: exportDir, Compress: true, Out: io.Discard}); err != nil {
+		return nil, stopped(fmt.Errorf("exporting %s: %w", pp.base, err))
 	}
-	up, err := UploadDriveArchive(uploadCtx, pp.folderID, name, exportDir+".tar.gz", pp.token, progress)
+
+	// The token is asked for again before every request: the export may have
+	// outlasted the one checked in Begin, and a long upload outlasts any.
+	token := TokenSource(func(ctx context.Context) (string, error) {
+		t, err := p.AccessToken(ctx)
+		if err == nil && t == "" {
+			err = ErrPublishNotConnected
+		}
+		return t, err
+	})
+	up, err := UploadDriveArchive(runCtx, pp.folderID, name, exportDir+".tar.gz", token, p.Progress)
 	if err != nil {
-		if cause := context.Cause(uploadCtx); cause != nil && !errors.Is(cause, context.Canceled) {
-			return nil, cause
-		}
-		return nil, err
+		return nil, stopped(err)
 	}
+
 	// Only after a successful upload: keep it and the previous one, trash the
 	// rest of this account's uploads of the archive.
-	removed, trimWarnings := trimOwnUploads(ctx, pp.folderID, name, pp.token)
+	var removed int
+	var trimWarnings []string
+	if t, err := token(ctx); err != nil {
+		trimWarnings = []string{fmt.Sprintf("older uploads of %s were not cleaned up: %v", name, err)}
+	} else {
+		removed, trimWarnings = trimOwnUploads(ctx, pp.folderID, name, t)
+	}
 	return &PublishReport{Base: pp.base, File: *up, Folder: pp.folderID, Removed: removed,
 		Warnings: append(append([]string{}, pp.warnings...), trimWarnings...)}, nil
 }

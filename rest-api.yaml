@@ -1411,7 +1411,8 @@ paths:
                 account's older uploads moved to the trash) and warnings (the base's health
                 warning, if any). Refused before starting: 404 for an unknown base, 400 for
                 a missing or non-folder URL, an empty base or no publish connection, 409
-                for a subscribed or legacy base or one already locked.
+                for a subscribed or legacy base or one already locked, 412 when Google
+                Drive is not configured.
             operationId: knowledgePublish
             parameters:
                 - description: The knowledge base name.
@@ -1436,6 +1437,8 @@ paths:
                 "404":
                     $ref: '#/responses/errorResponse'
                 "409":
+                    $ref: '#/responses/errorResponse'
+                "412":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'

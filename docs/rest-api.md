@@ -755,7 +755,8 @@ curl --unix-socket "$SOCK" -X POST http://ragd/1.0/knowledge/docs/publish \
 newest two) and `warnings` (the base's health warning, and any upload that could not be trashed).
 It is refused before starting: `404` for an unknown base; `400` for a missing or non-folder
 `folder_url`, a base with no sources, or no publish connection; `409` for a subscribed or legacy
-base, or one locked by a check, refresh, rebuild or another publish.
+base, or one locked by a check, refresh, rebuild or another publish; `412` when Google Drive is
+not configured (`gdrive.client.id` / `gdrive.client.secret` unset).
 `POST /1.0/knowledge/gdrive/publish/disconnect` deletes only the publish token.
 
 ---

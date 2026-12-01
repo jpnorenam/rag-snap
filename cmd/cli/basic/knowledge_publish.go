@@ -127,7 +127,7 @@ func (d directPublish) publish(ctx context.Context, base, folderURL string) (*kn
 		ReviewDays: knowledge.ReviewDays(d.cmd.Config),
 		AccessToken: func(ctx context.Context) (string, error) {
 			if !knowledge.DriveConfigured(d.cmd.Config) {
-				return "", nil // reads as not connected
+				return "", knowledge.ErrDriveNotConfigured
 			}
 			return knowledge.DriveAccessTokenFor(ctx, d.cmd.Config, knowledge.DrivePublish)
 		},

@@ -23,6 +23,8 @@ func publishErrorStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, knowledge.ErrRebuildInProgress):
 		return http.StatusConflict
+	case errors.Is(err, knowledge.ErrDriveNotConfigured):
+		return http.StatusPreconditionFailed
 	default:
 		return sourceErrorStatus(err)
 	}
@@ -40,7 +42,8 @@ func publishErrorStatus(err error) int {
 // account's older uploads moved to the trash) and warnings (the base's health
 // warning, if any). Refused before starting: 404 for an unknown base, 400 for
 // a missing or non-folder URL, an empty base or no publish connection, 409
-// for a subscribed or legacy base or one already locked.
+// for a subscribed or legacy base or one already locked, 412 when Google
+// Drive is not configured.
 //
 //	Responses:
 //	  202: asyncResponse
@@ -48,6 +51,7 @@ func publishErrorStatus(err error) int {
 //	  403: errorResponse
 //	  404: errorResponse
 //	  409: errorResponse
+//	  412: errorResponse
 //	  500: errorResponse
 func (s *Server) handleKnowledgePublish(w http.ResponseWriter, r *http.Request) {
 	var req publishRequest
@@ -66,7 +70,7 @@ func (s *Server) handleKnowledgePublish(w http.ResponseWriter, r *http.Request) 
 		ReviewDays: knowledge.ReviewDays(s.ctx.Config),
 		AccessToken: func(ctx context.Context) (string, error) {
 			if !knowledge.DriveConfigured(s.ctx.Config) {
-				return "", nil // reads as not connected
+				return "", knowledge.ErrDriveNotConfigured
 			}
 			return knowledge.DriveAccessTokenFor(ctx, s.ctx.Config, knowledge.DrivePublish)
 		},

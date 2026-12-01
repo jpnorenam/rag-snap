@@ -54,8 +54,8 @@ The daemon SHALL expose `POST /1.0/knowledge/{name}/publish` (authenticated) wit
 `knowledge: /1.0/knowledge/<name>`) that reports `bytes_done` / `bytes_total` while uploading and
 puts the result (`file_id`, `file_name`, `size`, `web_link`, `removed`, `warnings`) in its
 metadata. It SHALL respond 404 for an unknown base, 400 for a missing or non-folder URL, an empty
-base, or a missing publish connection, and 409 for a subscribed or legacy base, before starting
-the operation.
+base, or a missing publish connection, 409 for a subscribed or legacy base, and 412 when Google
+Drive is not configured (no OAuth client), before starting the operation.
 
 #### Scenario: Publishing
 

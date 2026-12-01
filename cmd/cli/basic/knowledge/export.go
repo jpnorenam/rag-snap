@@ -54,6 +54,10 @@ type ArchiveSettings struct {
 type ExportOptions struct {
 	OutputDir string
 	Compress  bool
+	// Out receives the progress lines and elasticdump's output; nil is the
+	// terminal. When set, elasticdump's error output is kept and added to the
+	// error instead of being printed.
+	Out io.Writer
 }
 
 // findElasticdump locates the elasticdump binary, preferring the snap-bundled copy.
@@ -101,6 +105,11 @@ func runElasticdump(ctx context.Context, bin, nodeDir string, args []string, std
 // rebuild finishing meanwhile cannot mix two generations into one archive.
 func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName string, opts ExportOptions) error {
 	indexName := FullIndexName(kbName)
+	out, dumpErr := io.Writer(os.Stdout), io.Writer(os.Stderr)
+	var dumpLog bytes.Buffer
+	if opts.Out != nil {
+		out, dumpErr = opts.Out, &dumpLog
+	}
 
 	outputDir := opts.OutputDir
 	if outputDir == "" {
@@ -135,7 +144,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	}
 
 	dataPath := filepath.Join(outputDir, "data.json")
-	fmt.Printf("Exporting document data to %s...\n", dataPath)
+	_, _ = fmt.Fprintf(out, "Exporting document data to %s...\n", dataPath)
 	if err := runElasticdump(ctx, bin, nodeDir, []string{
 		"--input=" + client.AuthenticatedURL("/"+generation),
 		"--output=" + dataPath,
@@ -143,7 +152,10 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		"--limit=100",
 		"--tlsVerification=false",
 		"--overwrite",
-	}, os.Stdout, os.Stderr); err != nil {
+	}, out, dumpErr); err != nil {
+		if tail := lastLines(dumpLog.String(), 5); tail != "" {
+			return fmt.Errorf("exporting data: %w: %s", err, tail)
+		}
 		return fmt.Errorf("exporting data: %w", err)
 	}
 	chunkCount, err := countLines(dataPath)
@@ -152,7 +164,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	}
 
 	sourcesPath := filepath.Join(outputDir, "sources.json")
-	fmt.Printf("Exporting source metadata to %s...\n", sourcesPath)
+	_, _ = fmt.Fprintf(out, "Exporting source metadata to %s...\n", sourcesPath)
 	sourceCount, err := client.exportRecords(ctx, generation, sourcesPath)
 	if err != nil {
 		return fmt.Errorf("exporting source metadata: %w", err)
@@ -180,7 +192,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 	location := outputDir
 	if opts.Compress {
 		tarPath := outputDir + ".tar.gz"
-		fmt.Printf("Compressing to %s...\n", tarPath)
+		_, _ = fmt.Fprintf(out, "Compressing to %s...\n", tarPath)
 		if err := compressDir(outputDir, tarPath); err != nil {
 			return fmt.Errorf("compressing export: %w", err)
 		}
@@ -190,10 +202,7 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 		location = tarPath
 	}
 
-	fmt.Printf("\nExport complete.\n")
-	fmt.Printf("  Sources:  %d\n", sourceCount)
-	fmt.Printf("  Chunks:   %d\n", chunkCount)
-	fmt.Printf("  Location: %s\n", location)
+	_, _ = fmt.Fprintf(out, "\nExport complete.\n  Sources:  %d\n  Chunks:   %d\n  Location: %s\n", sourceCount, chunkCount, location)
 	return nil
 }
 
