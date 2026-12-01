@@ -2,8 +2,8 @@
 
 ## 1. Publish consent and upload (then checkpoint)
 
-- [ ] 1.1 Add a token kind to `gdrive_auth.go` (scope and cache file per kind) with publish twins (`StartPublishOAuthFlow`, `PublishAccessToken`, `DeletePublishToken`), keeping the read-only functions' behaviour; unit tests that each kind uses its own scope and file, and that deleting one leaves the other
-- [ ] 1.2 Add `UploadDriveArchive` (resumable session, 8 MiB chunks, resume after a failed chunk by querying the session, five retries with backoff, progress callback, returns id/name/size/link); unit tests against a fake upload server covering a clean upload, a dropped chunk resumed, a 4xx ending it, and progress totals
+- [x] 1.1 Add a token kind to `gdrive_auth.go` (scope and cache file per kind) with publish twins (`StartPublishOAuthFlow`, `PublishAccessToken`, `DeletePublishToken`), keeping the read-only functions' behaviour; unit tests that each kind uses its own scope and file, and that deleting one leaves the other
+- [x] 1.2 Add `UploadDriveArchive` (resumable session, 8 MiB chunks, resume after a failed chunk by querying the session, five retries with backoff, progress callback, returns id/name/size/link); unit tests against a fake upload server covering a clean upload, a dropped chunk resumed, a 4xx ending it, and progress totals
 - [ ] 1.3 Daemon: `POST /1.0/knowledge/gdrive/publish/connect` and `/disconnect`, a second flow slot, `publish` in `gdrive/status`; CLI `knowledge publish connect` / `disconnect` in both modes; handler tests that the two flows do not supersede each other and that disconnect removes only the publish token
 - [ ] 1.4 Add an upload-only path (`knowledge publish <base> --folder <url>` exporting and uploading, no trim yet) in direct and daemon mode, and verify it on the installed snap: connect for publishing, then publish a small base into a folder created in the Drive web UI. Record in design.md (Decision 6) whether Drive accepted the parent; if it refused, stop and agree the fallback before group 2
 

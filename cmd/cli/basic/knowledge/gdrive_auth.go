@@ -21,10 +21,40 @@ import (
 )
 
 const (
-	driveScope    = "https://www.googleapis.com/auth/drive.readonly"
-	driveAuthURL  = "https://accounts.google.com/o/oauth2/v2/auth"
-	driveTokenURL = "https://oauth2.googleapis.com/token"
+	driveScope        = "https://www.googleapis.com/auth/drive.readonly"
+	drivePublishScope = "https://www.googleapis.com/auth/drive.file"
+	driveAuthURL      = "https://accounts.google.com/o/oauth2/v2/auth"
+	driveTokenURL     = "https://oauth2.googleapis.com/token"
 )
+
+// DriveTokenKind selects one of the two Drive connections: the read-only one
+// that import and subscriptions use, and the publish one that may create files
+// (drive.file: only files this app created). Each has its own consent and its
+// own token file, so subscribers never hold write access.
+type DriveTokenKind int
+
+const (
+	// DriveReadOnly is the drive.readonly connection.
+	DriveReadOnly DriveTokenKind = iota
+	// DrivePublish is the drive.file connection used to publish archives.
+	DrivePublish
+)
+
+// scope is the OAuth scope the kind asks for.
+func (k DriveTokenKind) scope() string {
+	if k == DrivePublish {
+		return drivePublishScope
+	}
+	return driveScope
+}
+
+// tokenFile is the kind's token cache file name.
+func (k DriveTokenKind) tokenFile() string {
+	if k == DrivePublish {
+		return "gdrive-publish-token.json"
+	}
+	return "gdrive-token.json"
+}
 
 // DriveToken is the persisted OAuth2 token for Drive API access.
 type DriveToken struct {
@@ -76,9 +106,9 @@ func configString(cfg storage.Config, key string) (string, bool) {
 	return s, s != ""
 }
 
-// driveTokenCachePath returns the path of the cached token file.
+// driveTokenCachePath returns the path of the kind's cached token file.
 // Uses $SNAP_USER_DATA when running as a snap, otherwise ~/.config/rag-cli/.
-func driveTokenCachePath() (string, error) {
+func driveTokenCachePath(kind DriveTokenKind) (string, error) {
 	var dir string
 	if snapData := os.Getenv("SNAP_USER_DATA"); snapData != "" {
 		dir = snapData
@@ -92,11 +122,11 @@ func driveTokenCachePath() (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("creating token cache directory: %w", err)
 	}
-	return filepath.Join(dir, "gdrive-token.json"), nil
+	return filepath.Join(dir, kind.tokenFile()), nil
 }
 
-func loadCachedDriveToken() (*DriveToken, error) {
-	path, err := driveTokenCachePath()
+func loadCachedDriveToken(kind DriveTokenKind) (*DriveToken, error) {
+	path, err := driveTokenCachePath(kind)
 	if err != nil {
 		return nil, err
 	}
@@ -115,8 +145,8 @@ func loadCachedDriveToken() (*DriveToken, error) {
 	return &tok, nil
 }
 
-func saveDriveToken(tok *DriveToken) error {
-	path, err := driveTokenCachePath()
+func saveDriveToken(kind DriveTokenKind, tok *DriveToken) error {
+	path, err := driveTokenCachePath(kind)
 	if err != nil {
 		return err
 	}
@@ -167,7 +197,7 @@ type callbackResult struct {
 // consent URL; the caller opens that URL in a browser and then blocks on Await
 // for the redirect. The flow is single-use: Await releases the listener.
 //
-// This loopback flow is required for the drive.readonly scope, which Google does
+// This loopback flow is required for the drive scopes, which Google does
 // not permit via the device authorization grant. Use a "Desktop app" client.
 type DriveOAuthFlow struct {
 	clientID     string
@@ -186,16 +216,21 @@ type DriveOAuthFlow struct {
 // uses this to mediate consent on behalf of the browser; the CLI uses the
 // lower-level startDriveOAuthFlow directly.
 func StartDriveOAuthFlow(cfg storage.Config) (*DriveOAuthFlow, error) {
+	return StartDriveOAuthFlowFor(cfg, DriveReadOnly)
+}
+
+// StartDriveOAuthFlowFor is StartDriveOAuthFlow for the given connection kind.
+func StartDriveOAuthFlowFor(cfg storage.Config, kind DriveTokenKind) (*DriveOAuthFlow, error) {
 	clientID, clientSecret, err := resolveClientCredentials(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return startDriveOAuthFlow(clientID, clientSecret)
+	return startDriveOAuthFlow(clientID, clientSecret, kind)
 }
 
 // startDriveOAuthFlow binds the callback listener, generates the PKCE verifier
 // and a state nonce, builds the consent URL, and starts serving the callback.
-func startDriveOAuthFlow(clientID, clientSecret string) (*DriveOAuthFlow, error) {
+func startDriveOAuthFlow(clientID, clientSecret string, kind DriveTokenKind) (*DriveOAuthFlow, error) {
 	verifier, err := pkceVerifier()
 	if err != nil {
 		return nil, err
@@ -218,7 +253,7 @@ func startDriveOAuthFlow(clientID, clientSecret string) (*DriveOAuthFlow, error)
 		"client_id":             {clientID},
 		"redirect_uri":          {redirectURI},
 		"response_type":         {"code"},
-		"scope":                 {driveScope},
+		"scope":                 {kind.scope()},
 		"access_type":           {"offline"},
 		"prompt":                {"consent"}, // ensures a refresh token is returned
 		"state":                 {state},
@@ -308,13 +343,17 @@ func (f *DriveOAuthFlow) Await(ctx context.Context, timeout time.Duration) (*Dri
 // runLoopbackFlow drives the loopback OAuth flow interactively for the CLI:
 // it prints the consent URL, opens the browser, animates a wait, then blocks
 // for the callback.
-func runLoopbackFlow(ctx context.Context, clientID, clientSecret string) (*DriveToken, error) {
-	flow, err := startDriveOAuthFlow(clientID, clientSecret)
+func runLoopbackFlow(ctx context.Context, clientID, clientSecret string, kind DriveTokenKind) (*DriveToken, error) {
+	flow, err := startDriveOAuthFlow(clientID, clientSecret, kind)
 	if err != nil {
 		return nil, err
 	}
 
-	fmt.Printf("\nTo authenticate with Google Drive, open the following URL in your browser:\n\n")
+	what := "authenticate with Google Drive"
+	if kind == DrivePublish {
+		what = "allow publishing to Google Drive"
+	}
+	fmt.Printf("\nTo %s, open the following URL in your browser:\n\n", what)
 	fmt.Printf("  %s\n\n", flow.ConsentURL())
 	fmt.Printf("Attempting to open your browser automatically...\n")
 	common.OpenBrowser(flow.ConsentURL())
@@ -432,12 +471,18 @@ func refreshDriveToken(ctx context.Context, tok *DriveToken, clientID, clientSec
 //  2. Silently refresh using the stored refresh token.
 //  3. Run the full loopback Authorization Code + PKCE flow (opens a browser).
 func LoadOrAuthenticateDrive(ctx context.Context, cfg storage.Config) (string, error) {
+	return LoadOrAuthenticateDriveFor(ctx, cfg, DriveReadOnly)
+}
+
+// LoadOrAuthenticateDriveFor is LoadOrAuthenticateDrive for the given
+// connection kind.
+func LoadOrAuthenticateDriveFor(ctx context.Context, cfg storage.Config, kind DriveTokenKind) (string, error) {
 	clientID, clientSecret, err := resolveClientCredentials(cfg)
 	if err != nil {
 		return "", err
 	}
 
-	tok, err := loadCachedDriveToken()
+	tok, err := loadCachedDriveToken(kind)
 	if err != nil {
 		return "", err
 	}
@@ -450,24 +495,27 @@ func LoadOrAuthenticateDrive(ctx context.Context, cfg storage.Config) (string, e
 	if tok != nil && tok.RefreshToken != "" {
 		refreshed, err := refreshDriveToken(ctx, tok, clientID, clientSecret)
 		if err == nil {
-			_ = saveDriveToken(refreshed)
+			_ = saveDriveToken(kind, refreshed)
 			return refreshed.AccessToken, nil
 		}
 		// Refresh token revoked or expired — fall through to full flow.
 	}
 
 	// Full browser-based flow.
-	newTok, err := runLoopbackFlow(ctx, clientID, clientSecret)
+	newTok, err := runLoopbackFlow(ctx, clientID, clientSecret, kind)
 	if err != nil {
 		return "", err
 	}
-	_ = saveDriveToken(newTok)
+	_ = saveDriveToken(kind, newTok)
 	return newTok.AccessToken, nil
 }
 
 // SaveDriveToken persists a Drive token to the on-disk cache. The daemon calls
 // this after completing an OAuth flow.
-func SaveDriveToken(tok *DriveToken) error { return saveDriveToken(tok) }
+func SaveDriveToken(tok *DriveToken) error { return saveDriveToken(DriveReadOnly, tok) }
+
+// SaveDriveTokenFor persists a token for the given connection kind.
+func SaveDriveTokenFor(kind DriveTokenKind, tok *DriveToken) error { return saveDriveToken(kind, tok) }
 
 // DriveConfigured reports whether Drive OAuth client credentials are available
 // (env vars or gdrive.client.id / gdrive.client.secret config).
@@ -482,12 +530,17 @@ func DriveConfigured(cfg storage.Config) bool {
 // string, nil error) from a hard failure (non-nil error). Credentials must be
 // configured; an unconfigured daemon gets the resolve error.
 func DriveAccessToken(ctx context.Context, cfg storage.Config) (string, error) {
+	return DriveAccessTokenFor(ctx, cfg, DriveReadOnly)
+}
+
+// DriveAccessTokenFor is DriveAccessToken for the given connection kind.
+func DriveAccessTokenFor(ctx context.Context, cfg storage.Config, kind DriveTokenKind) (string, error) {
 	clientID, clientSecret, err := resolveClientCredentials(cfg)
 	if err != nil {
 		return "", err
 	}
 
-	tok, err := loadCachedDriveToken()
+	tok, err := loadCachedDriveToken(kind)
 	if err != nil {
 		return "", err
 	}
@@ -497,7 +550,7 @@ func DriveAccessToken(ctx context.Context, cfg storage.Config) (string, error) {
 	if tok != nil && tok.RefreshToken != "" {
 		refreshed, err := refreshDriveToken(ctx, tok, clientID, clientSecret)
 		if err == nil {
-			_ = saveDriveToken(refreshed)
+			_ = saveDriveToken(kind, refreshed)
 			return refreshed.AccessToken, nil
 		}
 		// Refresh token revoked or expired — treat as not connected.
@@ -507,8 +560,12 @@ func DriveAccessToken(ctx context.Context, cfg storage.Config) (string, error) {
 
 // DeleteDriveToken removes the cached Drive token, disconnecting the account. A
 // missing token is not an error.
-func DeleteDriveToken() error {
-	path, err := driveTokenCachePath()
+func DeleteDriveToken() error { return DeleteDriveTokenFor(DriveReadOnly) }
+
+// DeleteDriveTokenFor removes the kind's cached token; the other kind's token
+// is untouched. A missing token is not an error.
+func DeleteDriveTokenFor(kind DriveTokenKind) error {
+	path, err := driveTokenCachePath(kind)
 	if err != nil {
 		return err
 	}
