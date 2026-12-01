@@ -32,7 +32,7 @@ func (f *fakeOwnFiles) serve(t *testing.T) {
 			if r.URL.Query().Get("orderBy") != "createdTime desc" {
 				t.Errorf("listing order %q", r.URL.Query().Get("orderBy"))
 			}
-			var parts []string
+			parts := make([]string, 0, len(f.ids))
 			for i, id := range f.ids {
 				parts = append(parts, fmt.Sprintf(`{"id":%q,"createdTime":"2026-12-0%dT10:00:00Z"}`, id, 9-i))
 			}
