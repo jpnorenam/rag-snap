@@ -263,7 +263,13 @@ func (c *OpenSearchClient) RecordRepoGroup(ctx context.Context, indexName string
 	group.Generation = generation
 	group.IndexName = indexName
 	group.IngestedAt = ts
-	group.LastCheckedAt = ts
+	group.LastCheckedAt = ts // the repository was just listed
+	// Re-ingesting the same repository, branch, path and extensions rewrites
+	// its group record; it keeps the date the repository was first added.
+	var existing RepoGroup
+	if found, err := c.getRecord(ctx, recordID(generation, RecordTypeGroup, group.GroupID), &existing); err == nil && found && existing.IngestedAt != "" {
+		group.IngestedAt = existing.IngestedAt
+	}
 	if err := c.IndexRepoGroup(ctx, group); err != nil {
 		return group, fmt.Errorf("recording repository group: %w", err)
 	}

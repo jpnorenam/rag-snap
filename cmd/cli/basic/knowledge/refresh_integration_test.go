@@ -91,6 +91,15 @@ func TestIntegrationRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Recording the same ingest again (a re-ingest) keeps when the
+	// repository was first added.
+	firstAdded := "2026-01-02 03:04:05"
+	if err := c.updateRecordFields(ctx, recordID(group.Generation, RecordTypeGroup, group.GroupID), map[string]any{"ingested_at": firstAdded}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := c.RecordRepoGroup(ctx, alias, group); err != nil || again.IngestedAt != firstAdded {
+		t.Fatalf("re-recorded group: ingested_at %q (err %v), want %q kept", again.IngestedAt, err, firstAdded)
+	}
 	for _, e := range listing.Entries {
 		if _, err := c.IngestRepoFile(ctx, tika, alias, group, e, token, ""); err != nil {
 			t.Fatal(err)
