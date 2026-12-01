@@ -122,8 +122,11 @@ func extractTarGz(src, destDir string) error {
 }
 
 // importSources reads NDJSON source records produced by elasticdump, rewrites
-// index_name to targetIndex, and upserts each record via IndexSourceMetadata.
-// This allows transparent restore under a different knowledge base name.
+// index_name to targetIndex, and upserts them in bulk batches keyed by source
+// id (see bulkIndexSourceMetadata), so an existing record is replaced as
+// before. This allows transparent restore under a different knowledge base
+// name. It returns the number of records written; on error, the records
+// written before it stay written.
 func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, targetIndex string) (int, error) {
 	f, err := os.Open(sourcesPath)
 	if err != nil {
@@ -131,7 +134,10 @@ func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, t
 	}
 	defer f.Close()
 
-	count := 0
+	w, err := newSourceMetadataWriter(ctx, client)
+	if err != nil {
+		return 0, err
+	}
 	scanner := bufio.NewScanner(f)
 	// elasticdump NDJSON lines can be large due to nested JSON; expand buffer.
 	scanner.Buffer(make([]byte, 10*1024*1024), 10*1024*1024)
@@ -146,25 +152,27 @@ func importSources(ctx context.Context, client *OpenSearchClient, sourcesPath, t
 			Source json.RawMessage `json:"_source"`
 		}
 		if err := json.Unmarshal(line, &raw); err != nil {
-			return count, fmt.Errorf("parsing source line: %w", err)
+			return w.Written(), fmt.Errorf("parsing source line: %w", err)
 		}
 
 		var meta SourceMetadata
 		if err := json.Unmarshal(raw.Source, &meta); err != nil {
-			return count, fmt.Errorf("decoding source metadata: %w", err)
+			return w.Written(), fmt.Errorf("decoding source metadata: %w", err)
 		}
 
 		meta.IndexName = targetIndex
-		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
-			return count, fmt.Errorf("indexing source %q: %w", meta.SourceID, err)
+		if err := w.Add(ctx, meta); err != nil {
+			return w.Written(), fmt.Errorf("indexing sources: %w", err)
 		}
-		count++
 	}
 	if err := scanner.Err(); err != nil {
-		return count, fmt.Errorf("reading sources file: %w", err)
+		return w.Written(), fmt.Errorf("reading sources file: %w", err)
+	}
+	if err := w.Flush(ctx); err != nil {
+		return w.Written(), fmt.Errorf("indexing sources: %w", err)
 	}
 
-	return count, nil
+	return w.Written(), nil
 }
 
 // synthesizeSourcesFromIndex reconstructs SourceMetadata records by running a
@@ -214,6 +222,10 @@ func synthesizeSourcesFromIndex(ctx context.Context, client *OpenSearchClient, t
 		return 0, fmt.Errorf("decoding aggregation response: %w", err)
 	}
 
+	w, err := newSourceMetadataWriter(ctx, client)
+	if err != nil {
+		return 0, err
+	}
 	now := time.Now().UTC().Format(DateFormat)
 	for _, bucket := range result.Aggregations.Sources.Buckets {
 		meta := SourceMetadata{
@@ -224,11 +236,14 @@ func synthesizeSourcesFromIndex(ctx context.Context, client *OpenSearchClient, t
 			IngestedAt: now,
 			UpdatedAt:  now,
 		}
-		if err := client.IndexSourceMetadata(ctx, meta); err != nil {
-			return 0, fmt.Errorf("indexing synthesized source %q: %w", bucket.Key, err)
+		if err := w.Add(ctx, meta); err != nil {
+			return 0, fmt.Errorf("indexing synthesized sources: %w", err)
 		}
 	}
-	return len(result.Aggregations.Sources.Buckets), nil
+	if err := w.Flush(ctx); err != nil {
+		return 0, fmt.Errorf("indexing synthesized sources: %w", err)
+	}
+	return w.Written(), nil
 }
 
 // ImportKnowledgeBase restores a knowledge base from an export directory or
