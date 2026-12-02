@@ -1419,7 +1419,20 @@ Error: 1 source(s) or repository ingest(s) could not be refreshed
 Every source is attempted; the command fails when any could not be checked or refreshed. Only one
 check or refresh of a base runs at a time. A read-only (subscribed) base cannot be refreshed: its
 content comes from Google Drive. Repository ingests use `GITHUB_TOKEN` / `GITEA_TOKEN` as
-ingestion does. A page whose main text changes on every load (a date or a counter) always reads as
+ingestion does, read from wherever the check runs: your shell in direct mode, the `ragd` service
+environment in daemon mode and the UI. A private repository checked without its token answers
+404, and the error says which variable to set. To give `ragd` a token, add it to the service
+environment like the other secrets:
+
+```bash
+sudo mkdir -p /etc/systemd/system/snap.rag-cli.ragd.service.d
+printf '[Service]\nEnvironment=GITHUB_TOKEN=%s\n' "$GITHUB_TOKEN" | \
+  sudo tee /etc/systemd/system/snap.rag-cli.ragd.service.d/30-repos.conf
+sudo chmod 600 /etc/systemd/system/snap.rag-cli.ragd.service.d/30-repos.conf
+sudo systemctl daemon-reload && sudo snap restart rag-cli.ragd
+```
+
+A page whose main text changes on every load (a date or a counter) always reads as
 changed; refreshing it is still correct, it just re-embeds the page each time.
 
 ---

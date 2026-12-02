@@ -208,7 +208,23 @@ func githubGET(rawURL, token string) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %d %s", resp.StatusCode, resp.Status)
+		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 	return resp.Body, nil
+}
+
+// HTTPStatusError is a forge (GitHub or Gitea) request answered with a status
+// other than 200.
+type HTTPStatusError struct {
+	Code int
+	// Status is the response's status line, e.g. "404 Not Found".
+	Status string
+}
+
+func (e *HTTPStatusError) Error() string { return "HTTP " + e.Status }
+
+// Denied reports whether the forge refused or hid the resource: GitHub and
+// Gitea answer 404 for a private repository the caller cannot see.
+func (e *HTTPStatusError) Denied() bool {
+	return e.Code == http.StatusNotFound || e.Code == http.StatusUnauthorized || e.Code == http.StatusForbidden
 }

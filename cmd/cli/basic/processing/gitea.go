@@ -162,7 +162,7 @@ func giteaGET(rawURL, token string) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %d %s", resp.StatusCode, resp.Status)
+		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 	return resp.Body, nil
 }

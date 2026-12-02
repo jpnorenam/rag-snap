@@ -1,6 +1,8 @@
 package knowledge
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
@@ -59,5 +61,35 @@ func TestSpecForGroup(t *testing.T) {
 	oldGH := RepoGroup{Origin: Origin{Kind: OriginGitHub, Location: "canonical/lxd"}}
 	if got := SpecForGroup(oldGH).Source; got != "canonical/lxd" {
 		t.Errorf("old github source: %q", got)
+	}
+}
+
+// A private repository listed without a token looks missing (404); the error
+// names the variable to set and where.
+func TestListRepoAccessHint(t *testing.T) {
+	origGH := listGitHubRepo
+	t.Cleanup(func() { listGitHubRepo = origGH })
+	listGitHubRepo = func(_, _, _, _ string, _ []string, _ string) (processing.RepoListing, error) {
+		return processing.RepoListing{}, fmt.Errorf("fetching repository tree: %w", &processing.HTTPStatusError{Code: 404, Status: "404 Not Found"})
+	}
+	spec := RepoSpec{Kind: OriginGitHub, Source: "canonical/private"}
+
+	t.Setenv("GITHUB_TOKEN", "")
+	_, _, _, err := ListRepo(spec)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404 Not Found") || !strings.Contains(err.Error(), "GITHUB_TOKEN is not set") ||
+		!strings.Contains(err.Error(), "ragd service environment") || strings.Contains(err.Error(), "404 404") {
+		t.Errorf("without a token: %v", err)
+	}
+
+	t.Setenv("GITHUB_TOKEN", "tok")
+	if _, _, _, err := ListRepo(spec); err == nil || !strings.Contains(err.Error(), "check that the GITHUB_TOKEN in use can read it") {
+		t.Errorf("with a token: %v", err)
+	}
+
+	listGitHubRepo = func(_, _, _, _ string, _ []string, _ string) (processing.RepoListing, error) {
+		return processing.RepoListing{}, &processing.HTTPStatusError{Code: 500, Status: "500 Internal Server Error"}
+	}
+	if _, _, _, err := ListRepo(spec); err == nil || strings.Contains(err.Error(), "private") {
+		t.Errorf("a server error got an access hint: %v", err)
 	}
 }
