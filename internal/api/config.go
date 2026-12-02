@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
 // Config keys the daemon reads from the snapctl-backed store. These mirror the
@@ -143,14 +143,10 @@ func ResolveKapaClient(ctx *common.Context) *knowledge.KapaClient {
 	return knowledge.ResolveKapaClient(knowledge.KapaSettings(ctx.Config, os.Getenv))
 }
 
-// ResolveSocketConfig builds the socket config from $SNAP_COMMON and the
-// api.socket.* keys, applying defaults when unset.
+// ResolveSocketConfig builds the socket config from the state dir (paths.StateDir)
+// and the api.socket.* keys, applying defaults when unset.
 func ResolveSocketConfig(ctx *common.Context) SocketConfig {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (e.g. local dev), fall back to a temp-dir socket.
-		base = os.TempDir()
-	}
+	base := paths.StateDir()
 
 	group, _ := config.GetString(ctx.Config, confAPISocketGroup)
 	if group == "" {

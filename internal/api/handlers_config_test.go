@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -348,4 +351,69 @@ func leaks(t *testing.T, env map[string]any, secret string) bool {
 		t.Fatalf("re-encoding response: %v", err)
 	}
 	return strings.Contains(string(raw), secret)
+}
+
+// startReadOnlyConfigServer starts a daemon over the real file store, the read-only
+// backend selected by RAG_CONFIG_FILE, and returns the socket and the config file.
+func startReadOnlyConfigServer(t *testing.T) (sock, path string) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "config.json")
+	doc := `{"config": {"package": {"chat": {"http": {"port": "8324"}}}, "user": {"tika": {"http": {"port": "9999"}}}}}`
+	if err := os.WriteFile(path, []byte(doc), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(storage.EnvConfigFile, path)
+	sock, _ = startTestServerWithStore(t, t.TempDir(), map[string]string{}, storage.NewConfig())
+	return sock, path
+}
+
+func TestConfigListReadOnlyStoreIsNotWritable(t *testing.T) {
+	sock, _ := startReadOnlyConfigServer(t)
+
+	_, env := promptRequest(t, sock, http.MethodGet, "/1.0/config", nil)
+	view := configList(t, env)
+	if view.Writable {
+		t.Fatal("writable = true, want false for an externally managed config")
+	}
+	if entry := entryFor(t, view, "tika.http.port"); entry.Value != "9999" || entry.Layer != "user" {
+		t.Fatalf("entry = %+v, want the rendered user value with its provenance", entry)
+	}
+}
+
+// Writes against a read-only store are refused with 409 before any other
+// validation: an unknown key or a key without an override gets the same answer,
+// because the store is the reason the write cannot happen.
+func TestConfigWritesRefusedOnReadOnlyStore(t *testing.T) {
+	sock, path := startReadOnlyConfigServer(t)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	requests := []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPut, "/1.0/config/chat.http.port", configSetRequest{Value: "9000"}},
+		{http.MethodPut, "/1.0/config/not.a.key", configSetRequest{Value: "x"}},
+		{http.MethodDelete, "/1.0/config/tika.http.port", nil},
+		{http.MethodDelete, "/1.0/config/chat.http.port", nil},
+	}
+	for _, req := range requests {
+		code, env := promptRequest(t, sock, req.method, req.path, req.body)
+		if code != http.StatusConflict {
+			t.Errorf("%s %s status = %d, want 409", req.method, req.path, code)
+		}
+		if msg, _ := env["error"].(string); !strings.Contains(msg, "managed externally") {
+			t.Errorf("%s %s error = %q, want it to say the config is managed externally", req.method, req.path, msg)
+		}
+	}
+
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the config file changed")
+	}
 }

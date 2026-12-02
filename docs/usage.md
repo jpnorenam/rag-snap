@@ -82,6 +82,55 @@ listening well before OpenSearch is green. This is harmless, because both the CL
 per request rather than at startup, but a query issued in the first minute after a reboot can fail
 with a connection error. Treat `rag-cli.rag status` as the readiness gate.
 
+## Running outside a snap
+
+`rag` and `ragd` normally keep their configuration in snapd (`snapctl`) and their state under
+`$SNAP_COMMON`. Where there is no snapd, for example in the `charmed-rag-snap` OCI image run by
+a Kubernetes charm, two environment variables replace them. The snap never sets either.
+
+| Variable | Replaces | Effect |
+|----------|----------|--------|
+| `RAG_CONFIG_FILE` | `snapctl` config | Read configuration from this JSON file. The file is **read-only** to rag-cli. |
+| `RAG_STATE_DIR` | `$SNAP_COMMON` | Directory for the daemon socket (`ragd/unix.socket`), localhost token, prompt store and saved chats. |
+
+Both `ragd` and the CLI must see the same values, so that the CLI reads the same config and
+dials the same socket.
+
+### The config file
+
+The file has the same two layers as the snap's config: `package` for defaults, and `user` for
+overrides, which take precedence. `GET /1.0/config` and the browser UI report which layer each
+value comes from.
+
+```json
+{
+  "config": {
+    "package": {
+      "chat":      {"http": {"host": "inference", "port": "8080", "path": "v1"}},
+      "knowledge": {"http": {"host": "opensearch", "port": "9200", "tls": "true"},
+                    "model": {"embedding": "<id>", "rerank": "<id>"}},
+      "tika":      {"http": {"host": "127.0.0.1", "port": "9998", "path": "tika"}}
+    },
+    "user": {}
+  }
+}
+```
+
+- **Read-only.** The file is rendered by whatever manages the deployment (for the Kubernetes
+  charm, from `juju config`). `rag set`, `PUT`/`DELETE /1.0/config/{key}` and the browser UI's
+  settings view refuse to change it, and say it is managed externally.
+- **`knowledge init` does not save model IDs.** It still prints them, and reports them in the
+  operation metadata (`embedding_model_id`, `rerank_model_id`) with `*_persisted: false`. Set
+  them where the configuration is managed.
+- **A missing or invalid file is an error.** `ragd` fails to start with a message naming the
+  file. It never falls back to an empty configuration.
+- **Applying changes.** After the file is rewritten, send `ragd` `SIGHUP` (for example
+  `pebble signal HUP ragd`) or restart it.
+- **Secrets stay in the environment.** `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`,
+  `CHAT_API_KEY`, `GEMINI_API_KEY` and `KAPA_API_KEY` are never read from the file.
+
+Outside a snap, `rag status` leaves out the snap services section.
+
 ## Knowledge base management
 
 The `knowledge` command (alias `k`) manages the OpenSearch-backed knowledge bases used for

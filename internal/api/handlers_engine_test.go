@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
@@ -87,5 +89,36 @@ func TestRecordModelIDIgnoresEmpty(t *testing.T) {
 	}
 	if _, found := cfg.pkg[knowledge.ConfEmbeddingModelID]; found {
 		t.Error("config was written for an unresolved model")
+	}
+}
+
+// TestRecordModelIDReadOnlyStore covers the container deployment: the config file is
+// rendered by the charm from `juju config` and is read-only, so init cannot persist
+// the IDs. They must still reach the operation metadata, flagged unpersisted, which
+// is where the charm's knowledge-init action reads them from.
+func TestRecordModelIDReadOnlyStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	doc := `{"config": {"package": {"knowledge": {"http": {"host": "opensearch"}}}}}`
+	if err := os.WriteFile(path, []byte(doc), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(storage.EnvConfigFile, path)
+	srv, op := newRecorderServer(t, storage.NewConfig())
+
+	srv.recordModelID(op, knowledge.ConfEmbeddingModelID, metaEmbeddingModelID, "model-abc")
+
+	meta := op.view().Metadata
+	if got := meta[metaEmbeddingModelID]; got != "model-abc" {
+		t.Errorf("metadata %s = %v, want model-abc", metaEmbeddingModelID, got)
+	}
+	if got := meta[metaEmbeddingModelID+metaPersistedSuffix]; got != false {
+		t.Errorf("metadata persisted flag = %v, want false", got)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != doc {
+		t.Errorf("config file changed: %s", after)
 	}
 }

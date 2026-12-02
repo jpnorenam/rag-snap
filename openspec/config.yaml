@@ -37,13 +37,16 @@ context: |
         basic/rfp/ + answer.go — structured batch Q&A from a YAML manifest, exporting JSON.
     - cmd/cli/config/         — get/set commands over the storage layer.
     - cmd/cli/common/         — shared Context, spinner, prompts, error/suggestion helpers.
-    - pkg/storage/            — config abstraction (interface + snapctl backend, flattening + precedence).
+    - pkg/storage/            — config abstraction (interface, snapctl backend, read-only file backend,
+                                flattening + precedence).
+    - pkg/paths/              — state directory resolution (RAG_STATE_DIR → $SNAP_COMMON → temp dir).
     - snap/                   — snapcraft.yaml and lifecycle hooks.
 
   Critical runtime constraints (account for these in any design):
-    - All config is stored/read through `snapctl` (pkg/storage/snapctl_storage.go is the only
-      wired backend). Config-touching code only works when running inside the snap; `make run` /
-      `go run` outside a snap context fail on any snapctl get/set.
+    - Config is stored/read through `snapctl` by default (pkg/storage/snapctl_storage.go). When
+      RAG_CONFIG_FILE is set (the OCI image / Kubernetes charm), a read-only JSON file store is used
+      instead and every write fails with storage.ErrReadOnly; check storage.IsWritable before
+      offering a write. Daemon state lives under paths.StateDir(), never $SNAP_COMMON directly.
     - Config has two precedence layers (lowest→highest): `package` (maintainer/install hook) then
       `user` (overrides). A `user` set rejects unknown keys — the key must already exist as a
       package key. Keys are dot-namespaced and flattened, e.g. chat.http.host, knowledge.http.tls,
@@ -68,7 +71,8 @@ rules:
       command, REPL behavior, or other UI affordance), say so explicitly and name the documentation
       that must change.
   design:
-    - Account for the snapctl-only config backend and the package/user precedence model.
+    - Account for both config backends (snapctl, and the read-only file store behind RAG_CONFIG_FILE)
+      and the package/user precedence model. Any new config write path must handle a read-only store.
     - Note any new secrets and confirm they are passed via environment variables, not config.
     - Flag any new snap interfaces/plugs, bundled binaries, or hook changes needed in snapcraft.yaml.
     - For changes touching the browser UI (`ui/`), follow the conventions in the `ui-conventions` skill

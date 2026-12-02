@@ -61,11 +61,13 @@ snapcraft -v
 sudo snap install --dangerous ./rag-cli_*.snap
 ```
 
-> **Important:** all configuration is read and written through `snapctl`
-> (see `pkg/storage/`). Any code path that touches config only works when
-> running **inside the installed snap** — `make run` / `go run` will fail on
-> `snapctl get/set` outside a snap context. When your change touches config,
-> validate it from an installed snap, not just `make run`.
+> **Important:** in the snap, all configuration is read and written through
+> `snapctl` (see `pkg/storage/`), so `make run` / `go run` fail on
+> `snapctl get/set` by default. Outside a snap, `RAG_CONFIG_FILE` selects a
+> read-only JSON config file instead, and `RAG_STATE_DIR` sets the state
+> directory (see [Running outside a snap](docs/usage.md#running-outside-a-snap)).
+> That is enough to exercise config **reads** off-snap. Writes still need the
+> installed snap, so when your change touches config writes, validate it there.
 
 ## The OpenSpec workflow
 

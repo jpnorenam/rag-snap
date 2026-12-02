@@ -590,6 +590,13 @@ sudo curl -s --unix-socket /var/snap/rag-cli/common/ragd/unix.socket -X DELETE \
 The config keys that *are* secrets — any key whose last segment is `secret`, `password`, or
 `token`, today `gdrive.client.secret` — are redacted on read: the key is listed and stays
 writable, but its value is replaced with `<redacted>`. They are write-only through the API.
+
+**Externally managed configuration.** When `ragd` runs with the read-only file store
+(`RAG_CONFIG_FILE`, see [Running outside a snap](usage.md#running-outside-a-snap)), the listing
+reports `"writable": false`, and `PUT` and `DELETE /1.0/config/{key}` answer `409 Conflict`
+("configuration is managed externally") before any other validation. Nothing is written. Change
+the configuration where it is managed (for the Kubernetes charm, `juju config`), then reload
+`ragd`.
 ### `POST /1.0/answer/batch`
 
 Runs a prepared batch manifest, in the JSON shape of the CLI's YAML manifest, as an async
