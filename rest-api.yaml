@@ -733,6 +733,9 @@ paths:
             description: |-
                 Drops the key's user-layer override so the package value becomes effective again.
                 A key with no override cannot be reverted and is rejected.
+
+                When the config store is read-only (managed externally), the revert is refused
+                with 409 Conflict before any other validation.
             operationId: configUnset
             responses:
                 "200":
@@ -740,6 +743,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
@@ -752,6 +757,9 @@ paths:
                 semantics as `rag-cli.rag set <key>=<value>`. A key that does not already exist in
                 the merged config is rejected: the API cannot create keys, only override them.
                 Deprecated keys are read-only and are rejected too.
+
+                When the config store is read-only (managed externally), the write is refused
+                with 409 Conflict before any other validation.
             operationId: configSet
             responses:
                 "200":
@@ -759,6 +767,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'

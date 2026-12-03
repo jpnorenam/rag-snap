@@ -279,8 +279,8 @@ export default function StatusScreen() {
             <div className="p-notification--information">
               <div className="p-notification__content">
                 <p className="p-notification__message">
-                  Configuration is read-only for this session. Edit it from the CLI:{" "}
-                  <code>sudo rag-cli.rag set &lt;key&gt;=&lt;value&gt;</code>
+                  Configuration is managed externally and is read-only here. Change it where this
+                  deployment is managed, for example with <code>juju config</code>.
                 </p>
               </div>
             </div>

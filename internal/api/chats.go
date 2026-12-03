@@ -2,12 +2,11 @@ package api
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 
-	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/internal/chatstore"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
 // chatsRelDir is the saved-chat store location under $SNAP_COMMON, alongside the
@@ -15,16 +14,11 @@ import (
 // refresh and are not reverted with a revision rollback.
 const chatsRelDir = "ragd/chats"
 
-// newChatStore resolves the store directory under $SNAP_COMMON (temp-dir fallback
-// off-snap, as for the prompt store and socket). The directory itself is created
-// lazily on the first save.
+// newChatStore resolves the store directory under the state dir (paths.StateDir,
+// as for the prompt store and socket). The directory itself is created lazily on
+// the first save.
 func newChatStore() *chatstore.Store {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (local dev / tests), fall back to a temp dir.
-		base = os.TempDir()
-	}
-	return chatstore.New(filepath.Join(base, chatsRelDir))
+	return chatstore.New(filepath.Join(paths.StateDir(), chatsRelDir))
 }
 
 // filterExistingBases splits want into the base names that still exist as

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/canonical/go-snapctl"
+	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
@@ -100,7 +101,7 @@ func (cmd *statusCommand) statusJSON() (string, error) {
 // Status is the machine-readable report printed by `status --format`.
 type Status struct {
 	Models    map[string]string `json:"models" yaml:"models"`
-	Services  map[string]string `json:"services" yaml:"services"`
+	Services  map[string]string `json:"services,omitempty" yaml:"services,omitempty"`
 	Endpoints map[string]string `json:"endpoints" yaml:"endpoints"`
 	// Kapa is the kapa.ai integration as this CLI sees it. The ragd daemon
 	// reads KAPA_API_KEY from its own environment, which may differ.
@@ -110,20 +111,25 @@ type Status struct {
 func (cmd *statusCommand) statusStruct() (*Status, error) {
 	var statusStr Status
 
-	services, err := snapctl.Services().Run()
-	if err != nil {
-		return nil, fmt.Errorf("error getting services: %w", err)
-	}
-	statusStr.Services = make(map[string]string)
-	for name, service := range services {
-		// The service name is in the format <snap-name>.<service-app>, we only want the service-app part.
-		_, serviceApp, found := strings.Cut(name, ".")
-		if !found {
-			return nil, fmt.Errorf("error unexpected service name format: %q", name)
+	// Snap services exist only inside a snap. Elsewhere (the OCI image, local
+	// development) there is no snapd to ask, so the services section is left out
+	// rather than failing the whole status.
+	if env.Snap() != "" {
+		services, err := snapctl.Services().Run()
+		if err != nil {
+			return nil, fmt.Errorf("error getting services: %w", err)
 		}
-		// Append the service status exactly as snapd reports it. Often this is in the host system language, see bug:
-		// https://bugs.launchpad.net/snapd/+bug/2137543
-		statusStr.Services[serviceApp] = service.Current
+		statusStr.Services = make(map[string]string)
+		for name, service := range services {
+			// The service name is in the format <snap-name>.<service-app>, we only want the service-app part.
+			_, serviceApp, found := strings.Cut(name, ".")
+			if !found {
+				return nil, fmt.Errorf("error unexpected service name format: %q", name)
+			}
+			// Append the service status exactly as snapd reports it. Often this is in the host system language, see bug:
+			// https://bugs.launchpad.net/snapd/+bug/2137543
+			statusStr.Services[serviceApp] = service.Current
+		}
 	}
 
 	endpoints, err := serverAPIURLs(cmd.Context)

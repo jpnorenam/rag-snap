@@ -44,7 +44,10 @@ func SetCommand(ctx *common.Context) *cobra.Command {
 }
 
 func (cmd *setCommand) run(_ *cobra.Command, args []string) error {
-	if !utils.IsRootUser() {
+	// A read-only store refuses every write with its own reason (for the file store,
+	// that configuration is managed externally). Skip the root check then: it would
+	// send the operator off to retry with sudo for nothing.
+	if storage.IsWritable(cmd.Config) && !utils.IsRootUser() {
 		return common.ErrPermissionDenied
 	}
 	return cmd.setValue(args[0])

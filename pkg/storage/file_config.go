@@ -72,6 +72,9 @@ func (c *fileConfig) GetAllFromLayer(confType ConfigType) (map[string]any, error
 	return c.GetAll()
 }
 
+// Writable reports false: the debug config file is read-only.
+func (c *fileConfig) Writable() bool { return false }
+
 func (c *fileConfig) Set(key, value string, confType ConfigType) error {
 	return fmt.Errorf("config is read-only in debug mode")
 }

@@ -22,15 +22,17 @@ make lint           # golangci-lint run ./...  (config in .golangci.yml)
 make all            # tidy fmt vet lint test build
 go test ./pkg/utils/ -run TestName   # run a single test
 
-snapcraft -v        # build the .snap
+SNAPCRAFT_BUILD_INFO=1 snapcraft pack -v   # build the .snap, with build info (as CI does)
 sudo snap install --dangerous ./rag-cli_*.snap
 ```
 
 There are only a couple of `_test.go` files (`pkg/snap_store`, `pkg/utils`); most of the codebase is untested.
 
-## Runtime requirement: snapctl-backed config
+## Runtime requirement: config backends
 
-All configuration is stored and read through `snapctl` (`pkg/storage/snapctl_storage.go` is the only `storage` backend wired up in `storage.NewConfig`). This means **config-touching commands only work when running inside the snap**; `make run` / `go run` outside a snap context will fail on any `snapctl get/set`. Build and install the snap to exercise those paths end-to-end.
+In the snap, all configuration is stored and read through `snapctl` (`pkg/storage/snapctl_storage.go`), so `make run` / `go run` outside a snap fail on any `snapctl get/set` by default. Build and install the snap to exercise config writes end-to-end.
+
+Outside a snap (the `charmed-rag-snap` OCI image, driven by a Kubernetes charm), `storage.NewConfig` selects a **read-only** JSON file store when `RAG_CONFIG_FILE` is set (`pkg/storage/file_storage.go`). The file is rendered externally (from `juju config`): every write returns `storage.ErrReadOnly`, `GET /1.0/config` reports `writable: false`, and config `PUT`/`DELETE` answer `409`. Any new write path must check `storage.IsWritable` first. Daemon state (socket, token, prompts, chats) resolves through `paths.StateDir()` (`RAG_STATE_DIR` → `$SNAP_COMMON` → temp dir): never read `$SNAP_COMMON` directly. See `docs/usage.md` "Running outside a snap".
 
 Config has two layers with precedence (lowest → highest): `package` (set by install hook / maintainer via `set --package`) then `user` (overrides). User `set` rejects unknown keys — a key must already exist as a package key. See `pkg/storage/config.go`. Keys are dot-namespaced and flattened, e.g. `chat.http.host`, `knowledge.http.tls`, `knowledge.model.embedding`, `tika.http.port`, `gdrive.client.id`.
 
@@ -48,7 +50,8 @@ Entry point `cmd/cli/main.go` builds a Cobra command tree. A single `common.Cont
 - **`cmd/cli/config/`** — `get` / `set` commands over the storage layer.
 - **`cmd/cli/common/`** — shared `Context`, spinner, prompts, error/suggestion helpers.
 - **`cmd/cli/others/`** — hidden `run` (subprocess launcher used by the snap) and `debug` commands.
-- **`pkg/storage/`** — config abstraction (interface + snapctl backend + flattening/precedence).
+- **`pkg/storage/`** — config abstraction (interface + snapctl backend + read-only file backend + flattening/precedence).
+- **`pkg/paths/`** — state directory resolution (`StateDir()`).
 - **`pkg/snap_store/`, `pkg/utils/`, `pkg/constants/`** — supporting utilities (snap store metadata, PCI/arch detection, etc.).
 
 `snap/` holds `snapcraft.yaml` (parts build the Go CLI, fetch Tika 3.1.0 with GPG verification, vendor a Node tarball for elasticdump) and lifecycle `hooks/` (`install` seeds package config and OpenSearch env defaults). `apps/` holds shell entrypoints staged into the snap (`tika-start.sh`, `chat.sh`, `completion.bash`).

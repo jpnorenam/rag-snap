@@ -1,7 +1,7 @@
 name: rag-cli
 base: core26
 
-version: &snap-version "0.0.9"
+version: &snap-version "0.0.10"
 summary: RAG CLI application
 description: |
   This snap configures OpenSearch snap models, pipelines, and indexes
@@ -258,6 +258,10 @@ apps:
     # the chat backend (Bedrock or a local snap) and must never be sent to Google. The
     # key must belong to a billing-enabled (paid-tier) Google project — unpaid-tier
     # content may be used by Google to improve its products.
+    #
+    # Never set RAG_CONFIG_FILE or RAG_STATE_DIR for this snap. They exist for runtimes
+    # without snapd (the OCI image); RAG_CONFIG_FILE would switch config off snapctl and
+    # make it read-only. See docs/usage.md "Running outside a snap".
     #
     # IMPORTANT: this app deliberately declares no `environment:` stanza. Any key hardcoded
     # here would be applied by `snap run` *after* systemd and therefore OVERRIDE any systemd

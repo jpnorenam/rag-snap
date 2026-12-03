@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
 // promptsStoreRelDir is the prompt store root under $SNAP_COMMON, alongside the
@@ -171,15 +171,10 @@ func newPromptStore() *promptStore {
 	return &promptStore{root: root}
 }
 
-// promptsRoot resolves the store root under $SNAP_COMMON (temp-dir fallback
-// off-snap, as for the token) and ensures it exists.
+// promptsRoot resolves the store root under the state dir (paths.StateDir, as for
+// the token) and ensures it exists.
 func promptsRoot() (string, error) {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (local dev / tests), fall back to a temp dir.
-		base = os.TempDir()
-	}
-	root := filepath.Join(base, promptsStoreRelDir)
+	root := filepath.Join(paths.StateDir(), promptsStoreRelDir)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", fmt.Errorf("creating prompt store directory: %w", err)
 	}
