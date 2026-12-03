@@ -161,7 +161,10 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge review-interval <name> [<days>]` | Show or set how often a base's sources are reviewed (`--clear` for the default) |
 | `knowledge check <name>` | Check URL and repository sources for changes at their origin |
 | `knowledge refresh <name>` | Re-ingest what changed at the origin, add new repository files, remove deleted ones |
-| `knowledge list <name> --groups` | List a base's repository ingests and their IDs |
+| `knowledge list <name> --groups` | List a base's repository ingests, their IDs and tokens |
+| `knowledge token add <label> --github\|--gitea <host>` | Store a repository token under a label, bound to where it may be sent |
+| `knowledge token list` / `remove <label>` | List tokens (never their values) / remove one |
+| `knowledge token assign <name> <group-id> <label>` | Choose the token a repository ingest is checked and refreshed with |
 
 ---
 
@@ -594,7 +597,7 @@ jobs:
     target_kb: "project-docs"
 
   # GitHub repository — ingest only Markdown files under the docs/ subdirectory
-  # from a specific branch; requires GITHUB_TOKEN for private repos
+  # from a specific branch; a private one needs a token (see below)
   - type: github-repo
     source: "https://github.com/canonical/snapcraft"
     branch: "main"
@@ -603,8 +606,16 @@ jobs:
       - .md
     target_kb: "project-docs"
 
+  # A private repository read with a stored token (`knowledge token add canonical …`)
+  - type: github-repo
+    source: "canonical/maas-bot"
+    extensions:
+      - .md
+    token: "canonical"
+    target_kb: "project-docs"
+
   # Gitea / Opendev repository — ingest reStructuredText and Markdown files
-  # from the entire default branch; requires GITEA_TOKEN for private instances
+  # from the entire default branch; a private one needs a token (see below)
   - type: gitea-repo
     source: "https://opendev.org/openstack/nova"
     path: "doc/source/"
@@ -640,9 +651,11 @@ Found 118 files in openstack/nova
 > **Note on errors:** A failed job prints the reason and moves on to the next job. Run
 > `knowledge list --sources` after the batch to verify which sources were successfully indexed.
 
-> **Note on authentication:** Set `GITHUB_TOKEN` before running a batch that includes private
-> GitHub repositories. For private Gitea instances set `GITEA_TOKEN` instead. Public repositories
-> do not require a token but setting one raises the API rate limit.
+> **Note on authentication:** A job with `token: <label>` is read with that stored token (see
+> [`knowledge token`](#knowledge-token)). A batch always runs in the CLI, so the label must be in
+> your own store (`knowledge token add --local …`), not only in `ragd`'s. A job without `token`
+> uses `GITHUB_TOKEN` for GitHub, and `GITEA_TOKEN` only for the host set in `repo.gitea.host`.
+> Public repositories need no token, though one raises GitHub's API rate limit.
 
 > **Note on URLs:** The same restriction as `knowledge ingest --url` applies — pages that require
 > JavaScript to render will fail. Save the rendered HTML locally and use `type: file` instead.
@@ -1418,22 +1431,82 @@ Error: 1 source(s) or repository ingest(s) could not be refreshed
 
 Every source is attempted; the command fails when any could not be checked or refreshed. Only one
 check or refresh of a base runs at a time. A read-only (subscribed) base cannot be refreshed: its
-content comes from Google Drive. Repository ingests use `GITHUB_TOKEN` / `GITEA_TOKEN` as
-ingestion does, read from wherever the check runs: your shell in direct mode, the `ragd` service
-environment in daemon mode and the UI. A private repository checked without its token answers
-404, and the error says which variable to set. To give `ragd` a token, add it to the service
-environment like the other secrets:
-
-```bash
-sudo mkdir -p /etc/systemd/system/snap.rag-cli.ragd.service.d
-printf '[Service]\nEnvironment=GITHUB_TOKEN=%s\n' "$GITHUB_TOKEN" | \
-  sudo tee /etc/systemd/system/snap.rag-cli.ragd.service.d/30-repos.conf
-sudo chmod 600 /etc/systemd/system/snap.rag-cli.ragd.service.d/30-repos.conf
-sudo systemctl daemon-reload && sudo snap restart rag-cli.ragd
-```
+content comes from Google Drive. A repository ingest is read with the token it names (see
+[`knowledge token`](#knowledge-token)), or the default token, from wherever the check runs: your
+own store and shell in direct mode, `ragd`'s store and service environment in daemon mode and the
+UI. A private repository checked without a usable token answers 404, and the error says which
+token or setting applies.
 
 A page whose main text changes on every load (a date or a counter) always reads as
 changed; refreshing it is still correct, it just re-embeds the page each time.
+
+---
+
+### `knowledge token`
+
+Store repository tokens under labels and choose which one each repository ingest uses, so one
+base can mix repositories that need different credentials (a company token for some, a personal
+one for others, or two Gitea servers).
+
+```
+rag-cli.rag knowledge token add <label> (--github | --gitea <host>) [--owner <owner>] [--local]
+rag-cli.rag knowledge token list [--local]
+rag-cli.rag knowledge token remove <label> [--local]
+rag-cli.rag knowledge token assign <knowledge_base_name> <group-id> (<label> | --clear) [--local]
+```
+
+Each token is **bound** to where it may be sent: GitHub (`--github`), or one Gitea server
+(`--gitea git.example.com`, with a port if it has one), and optionally one owner (`--owner
+canonical`). A token is never sent anywhere else, and only over https: an ingest that names a
+token for a repository outside its binding fails before any request is made.
+
+`add` reads the token from a hidden prompt, or from stdin when piped; it never takes it as an
+argument, so it stays out of your shell history and the process list. Adding a label that exists
+replaces its token. `list` shows each label, its binding, the last four characters and when it was
+added; no command or API response ever shows a token.
+
+```bash
+$ rag-cli.rag knowledge token add canonical --github --owner canonical
+Token:
+Stored token 'canonical' (…k3Qz) in ragd, for github.com (owner canonical).
+
+$ gh auth token | rag-cli.rag knowledge token add mine --github
+Stored token 'mine' (…9fA2) in ragd, for github.com.
+
+$ rag-cli.rag knowledge token list
+LABEL      FORGE   HOST        OWNER      TOKEN  ADDED
+canonical  github  github.com  canonical  …k3Qz  2026-12-03 10:12:40
+mine       github  github.com  -          …9fA2  2026-12-03 10:13:05
+```
+
+**Choosing a token.** A repository ingest records the label it was ingested with: `token:` in a
+[batch job](#knowledge-ingest---batch), or the **Token** choice in the UI. Its checks and refreshes use it. A
+re-ingest without a label keeps the one recorded. `assign` changes it on an existing ingest without
+re-ingesting (the ID is in `knowledge list <base> --groups`); `--clear` returns it to the default:
+
+```bash
+$ rag-cli.rag knowledge token assign maas 31f4365cb2284775 canonical
+Repository ingest 31f4365cb2284775 of 'maas' now uses token 'canonical'.
+```
+
+**Default tokens.** An ingest without a label uses `GITHUB_TOKEN` for GitHub. `GITEA_TOKEN` is sent
+only to the Gitea host in the `repo.gitea.host` setting
+(`sudo rag-cli.rag set repo.gitea.host=git.example.com`); a repository on any other Gitea host is
+read without a token. Before this setting existed, `GITEA_TOKEN` was sent to any Gitea server an
+ingest named: if you use it, set the host, or add the token with `knowledge token add --gitea`.
+
+**Where tokens are kept.** Each process that reads repositories has its own store, a file only its
+owner can read (mode 600; a store others can read is refused):
+
+| Store | Used by | Written by |
+|---|---|---|
+| `ragd`'s, in `/var/snap/rag-cli/common/ragd/repo-tokens.json` (root) | The UI, the REST API, and daemon-mode `knowledge check`/`refresh` | `knowledge token …` while `ragd` runs |
+| Yours, in `~/snap/rag-cli/common/repo-tokens.json` | Direct mode, and `knowledge ingest --batch` (which always runs in the CLI) | `knowledge token … --local`, or any token command when `ragd` is not running |
+
+Everyone allowed to use `ragd` can ingest with the tokens in its store, as with its environment;
+the binding limits where they can be sent. Tokens can be added or removed only from the CLI: the
+browser UI lists labels but cannot add, change or read a token. Exported and published archives
+never carry token labels.
 
 ---
 

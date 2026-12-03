@@ -24,6 +24,6 @@
 
 ## 5. Docs and checks
 
-- [ ] 5.1 `docs/usage.md` (token commands, batch `token`, `repo.gitea.host`, Gitea breaking change), `docs/local-ui.md`, `docs/rest-api.md`, ui-conventions if a new pattern is used
+- [x] 5.1 `docs/usage.md` (token commands, batch `token`, `repo.gitea.host`, Gitea breaking change), `docs/local-ui.md`, `docs/rest-api.md`, ui-conventions if a new pattern is used
 - [ ] 5.2 `make all`, integration suites, UI tests and build
 - [ ] 5.3 On the installed snap: add a token to `ragd`, assign it to the maas private repository ingests, check `maas` from the UI; confirm a loopback PUT is refused and `token list` shows no values

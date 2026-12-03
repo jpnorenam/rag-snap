@@ -99,9 +99,14 @@ between the tabs. Opening a base shows its sources; **Ingest document** ingests 
   re-resolved at ingest time. Each matched file becomes its own source, named by its path within
   the repository.
 
-Repository access uses the daemon's `GITHUB_TOKEN` / `GITEA_TOKEN` environment variables — the
-UI never asks for or stores tokens. If the daemon lacks the token, preview and ingest fail with
-the exact variable name to set.
+**Token** chooses how the repository is read: **Default** (the daemon's `GITHUB_TOKEN`, or
+`GITEA_TOKEN` for the host in `repo.gitea.host`), or one of the labeled tokens stored in the
+daemon for that forge, shown with the host and owner it is limited to. The UI never asks for, shows
+or stores a token: add tokens from the CLI with `rag-cli.rag k token add <label> --github` (see
+[usage](usage.md#knowledge-token)). A token outside its binding, or a private repository read
+without a usable token, fails the preview and the ingest with a message saying which token or
+setting applies. A batch manifest job's `token:` is used the same way, and the batch builder has
+the same **Token** choice per repository job.
 
 **Batch ingest** covers many sources at once, in two modes:
 
@@ -199,9 +204,11 @@ from it. Uploaded files cannot: they have no origin to read again.
 - An **Update available** source offers **Refresh** in its Health cell, in place of **Check**,
   to refresh just that source.
 - **Repository ingests**, below the sources, lists each repository the base was ingested from:
-  branch, path and extensions, how many files it holds, and its last check, including how many new
-  files are waiting upstream. **Check** and **Refresh** on a row act on that repository only
-  (`rag-cli.rag k refresh <kb> --group <id>`; the ID is under the repository name).
+  branch, path and extensions, how many files it holds, its token (**Default** or a label), and its
+  last check, including how many new files are waiting upstream. **Check** and **Refresh** on a row
+  act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is under the
+  repository name). **Token** changes which stored token its checks and refreshes use, without
+  re-ingesting it (`rag-cli.rag k token assign <kb> <id> <label>`).
 
 Checks and refreshes run as background operations, one at a time per base; the buttons are
 disabled while one runs. When it ends, a notification says what happened ("Refreshed docs: 2

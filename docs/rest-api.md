@@ -349,7 +349,10 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `POST /1.0/knowledge/{name}/sources/{id}/verify` | sync | Mark an uploaded file as still right ("Looks good"), restarting its review clock |
 | `POST /1.0/knowledge/{name}/check` | async | Check URL sources and repository ingests against their origin |
 | `POST /1.0/knowledge/{name}/refresh` | async | Re-ingest what changed at the origin, add new repository files, forget removed ones |
-| `GET /1.0/knowledge/{name}/groups` | sync | List a base's repository ingests with their last check |
+| `GET /1.0/knowledge/{name}/groups` | sync | List a base's repository ingests with their token and last check |
+| `PATCH /1.0/knowledge/{name}/groups/{id}` | sync | Set a repository ingest's `token_label` without re-ingesting |
+| `GET /1.0/repo-tokens` | sync | List the daemon's labeled repository tokens (never their values) |
+| `PUT`/`DELETE /1.0/repo-tokens/{label}` | sync | Add or replace / remove a repository token (unix socket only) |
 | `POST /1.0/knowledge/{name}/sources` | async | Ingest (file/URL/batch) |
 | `POST /1.0/knowledge/{name}/export` | async | Export a base |
 | `POST /1.0/knowledge/import` | async | Import a base |
@@ -518,9 +521,28 @@ check or refresh of it failed (the previous `result` is kept). A refresh that re
 clears `check`.
 
 **Repository ingests** — `GET /1.0/knowledge/{name}/groups` lists each repository ingest with its
-`group_id`, `origin` (repository), `branch`, `path_filter`, `extensions`, `files` (sources it
-holds) and, once checked, `check` (`checked_at`, `added_upstream` — matching files not yet
-ingested — and `error`).
+`group_id`, `origin` (repository), `token_label` (absent for the default token), `branch`,
+`path_filter`, `extensions`, `files` (sources it holds) and, once checked, `check` (`checked_at`,
+`added_upstream` — matching files not yet ingested — and `error`). `PATCH .../groups/{id}` with
+`{"token_label": "canonical"}` (or `""` for the default) sets the token its next check and refresh
+use; `400` for a label the daemon does not hold or that is not bound to the repository, `404` for
+an unknown base or ingest, `409` for a read-only or legacy base.
+
+**Repository tokens** — labeled tokens, each bound to a forge, host and optional owner, that
+repository ingests name with `token_label` (in a batch entry, the repo preview and the PATCH
+above). A labeled token is only ever sent within its binding, over https; outside it the entry
+fails before any request. Without a label, GitHub entries use the daemon's `GITHUB_TOKEN`, and
+Gitea entries use `GITEA_TOKEN` only on the host in `repo.gitea.host` (other Gitea hosts are read
+without a token).
+
+- `GET /1.0/repo-tokens` lists `label`, `forge`, `host`, `owner`, `last4` and `added_at`. No
+  response ever contains a token.
+- `PUT /1.0/repo-tokens/{label}` with `{"forge": "github", "owner": "canonical", "token": "…"}`
+  (or `"forge": "gitea", "host": "git.example.com"`) adds or replaces one and returns its listing;
+  `400` for an invalid label, forge, host or token.
+- `DELETE /1.0/repo-tokens/{label}` removes one; `404` if unknown.
+- `PUT` and `DELETE` are refused with `403` on the loopback listener: tokens are entered from the
+  CLI over the unix socket, never through the browser.
 
 ### Source records
 
