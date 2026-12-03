@@ -392,6 +392,10 @@ is listed outside a search hit. A source in an answer also carries `marker`, the
 `source_uri` existed resolve through the remaining fallbacks; re-ingest with `force` to record a
 link.
 
+**Links never carry credentials.** Userinfo (`user:pass@`) and the query string (for example a
+presigned S3 signature) are removed from `source_uri` when it is recorded, and from every `href`.
+The fragment is kept.
+
 | Surface | What carries citations |
 |---|---|
 | `POST /1.0/search` | Each hit has a `citation` object. |

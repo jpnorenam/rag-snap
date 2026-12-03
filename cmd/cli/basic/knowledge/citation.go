@@ -125,11 +125,14 @@ func (r MetadataResolver) Resolve(ctx context.Context, hits []SearchHit) {
 		cit := &h.Citation
 		if cit.Href == "" {
 			switch {
+			// Redacted here as well as on write: records stored before
+			// redaction, and file paths (never redacted), may still carry
+			// credentials in the URL.
 			case IsHTTPURL(meta.SourceURI):
-				cit.Href = meta.SourceURI
+				cit.Href = RedactURL(meta.SourceURI)
 				addVia(cit, "href=source_uri")
 			case IsHTTPURL(meta.FilePath):
-				cit.Href = meta.FilePath
+				cit.Href = RedactURL(meta.FilePath)
 				addVia(cit, "href=file_path")
 			}
 		}
@@ -194,6 +197,28 @@ func IsHTTPURL(s string) bool {
 		return false
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// RedactURL removes the parts of an http(s) URL that can carry credentials:
+// userinfo ("user:pass@host") and the query string (presigned S3 links put
+// their signature there). The fragment is kept, since it only points within
+// the page. Anything that is not an absolute http(s) URL is returned unchanged,
+// so the function is safe to apply to any recorded path or URI.
+func RedactURL(s string) string {
+	if !IsHTTPURL(s) {
+		return s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return s
+	}
+	if u.User == nil && u.RawQuery == "" && !u.ForceQuery {
+		return s
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	return u.String()
 }
 
 var whitespaceRun = regexp.MustCompile(`\s+`)

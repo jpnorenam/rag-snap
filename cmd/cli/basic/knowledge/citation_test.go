@@ -46,6 +46,12 @@ func TestCitationLinkAndLabel(t *testing.T) {
 			wantHref:  "https://ubuntu.com/pro",
 		},
 		{
+			name:      "credentials in a recorded URL are not shown",
+			meta:      &SourceMetadata{FilePath: "https://bob:secret@files.example.com/spec.pdf?X-Amz-Signature=abc#p2", FileName: "spec.pdf"},
+			wantLabel: "spec.pdf",
+			wantHref:  "https://files.example.com/spec.pdf#p2",
+		},
+		{
 			name: "recorded source URI wins over file path",
 			meta: &SourceMetadata{
 				SourceURI: "https://github.com/canonical/k8s-snap/blob/main/README.md",
@@ -175,6 +181,21 @@ func TestIsHTTPURL(t *testing.T) {
 	} {
 		if got := IsHTTPURL(s); got != want {
 			t.Errorf("IsHTTPURL(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://ubuntu.com/pro#install":                          "https://ubuntu.com/pro#install",
+		"https://bucket.s3.amazonaws.com/a.pdf?X-Amz-Signature=x": "https://bucket.s3.amazonaws.com/a.pdf",
+		"https://user:pass@git.example.com/repo/README.md":        "https://git.example.com/repo/README.md",
+		"http://token@example.com/doc?":                           "http://example.com/doc",
+		"/home/me/spec.pdf?x=1":                                   "/home/me/spec.pdf?x=1",
+		"":                                                        "",
+	} {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

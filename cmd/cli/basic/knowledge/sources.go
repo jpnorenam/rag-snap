@@ -172,9 +172,15 @@ func (c *OpenSearchClient) IndexSourceMetadata(ctx context.Context, meta SourceM
 }
 
 func (c *OpenSearchClient) indexSourceMetadata(ctx context.Context, meta SourceMetadata) error {
-	if err := c.getOrCreateSourcesIndex(ctx); err != nil {
+	// Cached per client, so an import writing one record per source does not
+	// repeat the index check for each of them.
+	if err := c.CreateSourcesIndex(ctx); err != nil {
 		return fmt.Errorf("ensuring sources index: %w", err)
 	}
+
+	// source_uri is shown as the citation link (chat Sources, UI, batch JSON,
+	// exports), so it must not carry credentials from the URL it came from.
+	meta.SourceURI = RedactURL(meta.SourceURI)
 
 	bodyBytes, err := json.Marshal(meta)
 	if err != nil {

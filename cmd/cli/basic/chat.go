@@ -1,11 +1,13 @@
 package basic
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
+	"github.com/jpnorenam/rag-snap/internal/apiclient"
 	"github.com/spf13/cobra"
 )
 
@@ -48,10 +50,10 @@ func (cmd *chatCommand) run(_ *cobra.Command, args []string) error {
 	}
 
 	// Prefer a running daemon: it owns the session, backends, and secrets.
-	// The session starts with the default base active, matching the direct REPL.
+	// The session starts with the default base active, matching the direct REPL,
+	// when the daemon has one.
 	if dc := daemonClient(cmd.Context); dc != nil {
-		defaultBase, _ := knowledge.KnowledgeBaseNameFromIndex(knowledge.DefaultIndexName())
-		return chat.RemoteClient(dc, llmModelName, []string{defaultBase}, cmd.temperature, cmd.prompt)
+		return chat.RemoteClient(dc, llmModelName, cmd.initialRemoteBases(dc), cmd.temperature, cmd.prompt)
 	}
 
 	// Named prompt variants live in the daemon; a daemonless run cannot resolve
@@ -83,4 +85,31 @@ func (cmd *chatCommand) run(_ *cobra.Command, args []string) error {
 	}
 
 	return chat.Client(backend, knowledgeClient, kapaClient, embeddingModelID, llmModelName, chat.LoadPrompts(), cmd.temperature, cmd.Verbose)
+}
+
+// initialRemoteBases returns the bases a daemon chat session starts with: the
+// default base when the daemon has it, otherwise none. A daemon whose default
+// base was deleted, or that cannot be listed, starts without one rather than
+// requesting a base that does not exist; /use-knowledge selects others.
+func (cmd *chatCommand) initialRemoteBases(dc *apiclient.Client) []string {
+	defaultBase, err := knowledge.KnowledgeBaseNameFromIndex(knowledge.DefaultIndexName())
+	if err != nil {
+		if cmd.Verbose {
+			fmt.Printf("Default knowledge base not available: %v\n", err)
+		}
+		return nil
+	}
+	bases, err := dc.ListKnowledge(context.Background())
+	if err != nil {
+		if cmd.Verbose {
+			fmt.Printf("Listing knowledge bases: %v\n", err)
+		}
+		return nil
+	}
+	for _, b := range bases {
+		if b.Name == defaultBase {
+			return []string{defaultBase}
+		}
+	}
+	return nil
 }

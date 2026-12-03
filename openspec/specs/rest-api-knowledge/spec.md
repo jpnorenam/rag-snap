@@ -236,6 +236,16 @@ link (absent when none), and locator — in addition to the fields it already ca
 - **WHEN** a search returns a chunk whose source has no recorded URL
 - **THEN** the hit's citation carries a label and no link
 
+### Requirement: Source links never carry credentials
+A recorded `source_uri` SHALL have any userinfo and query string removed, and every citation link
+SHALL be redacted the same way, so credentials in a URL never reach chat sources, search hits,
+batch results or exports. The fragment SHALL be kept.
+
+#### Scenario: Credentials in a source URL
+- **WHEN** a source is ingested from `https://bob:secret@files.example.com/spec.pdf?X-Amz-Signature=abc`
+- **THEN** its metadata records `source_uri` `https://files.example.com/spec.pdf`
+- **AND** citations of it link to `https://files.example.com/spec.pdf`
+
 ### Requirement: Ingest accepts an optional source URI
 `POST /1.0/knowledge/<name>/sources` SHALL accept an optional source URI for file uploads, recorded
 as the source's `source_uri`. URL ingests SHALL record their URL as `source_uri`, and `github` and

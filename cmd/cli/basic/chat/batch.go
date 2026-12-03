@@ -557,8 +557,8 @@ func RunBatch(
 			continue
 		}
 
-		// The judge scores the answer as stored: marker-free, or the no-answer
-		// response when it was withheld for citing nothing.
+		// The judge scores the answer as stored: marker-free, and kept as
+		// generated (flagged unsourced) when it cites nothing.
 		result := batchResultFor(q, domainMatch, answer, retrieved, counts, verbose)
 		results = append(results, result)
 		hooks.result(i, total, result)
