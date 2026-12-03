@@ -597,6 +597,7 @@ type RepoIngest struct {
 		Kind     string `json:"kind"`
 		Location string `json:"location"`
 	} `json:"origin"`
+	TokenLabel    string   `json:"token_label,omitempty"`
 	Branch        string   `json:"branch"`
 	PathFilter    string   `json:"path_filter"`
 	Extensions    []string `json:"extensions"`
@@ -616,4 +617,47 @@ func (c *Client) ListRepoIngests(ctx context.Context, name string) ([]RepoIngest
 		return nil, err
 	}
 	return out, nil
+}
+
+// RepoToken is a stored repository token as the daemon lists it: never the
+// token itself.
+type RepoToken struct {
+	Label   string `json:"label"`
+	Forge   string `json:"forge"`
+	Host    string `json:"host"`
+	Owner   string `json:"owner,omitempty"`
+	Last4   string `json:"last4"`
+	AddedAt string `json:"added_at"`
+}
+
+// ListRepoTokens lists the daemon's repository tokens.
+func (c *Client) ListRepoTokens(ctx context.Context) ([]RepoToken, error) {
+	var out []RepoToken
+	if err := c.Sync(ctx, "GET", "/1.0/repo-tokens", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// PutRepoToken stores token under label in the daemon, bound to forge
+// ("github" or "gitea"), host (Gitea) and owner (optional).
+func (c *Client) PutRepoToken(ctx context.Context, label, forge, host, owner, token string) (*RepoToken, error) {
+	var out RepoToken
+	body := map[string]string{"forge": forge, "host": host, "owner": owner, "token": token}
+	if err := c.Sync(ctx, "PUT", "/1.0/repo-tokens/"+url.PathEscape(label), body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteRepoToken removes the daemon's token stored under label.
+func (c *Client) DeleteRepoToken(ctx context.Context, label string) error {
+	return c.Sync(ctx, "DELETE", "/1.0/repo-tokens/"+url.PathEscape(label), nil, nil)
+}
+
+// SetRepoIngestToken sets (or with label "" clears) a repository ingest's
+// token label.
+func (c *Client) SetRepoIngestToken(ctx context.Context, name, groupID, label string) error {
+	path := "/1.0/knowledge/" + url.PathEscape(name) + "/groups/" + url.PathEscape(groupID)
+	return c.Sync(ctx, "PATCH", path, map[string]string{"token_label": label}, nil)
 }

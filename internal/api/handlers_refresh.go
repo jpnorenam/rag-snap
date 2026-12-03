@@ -149,6 +149,7 @@ type groupView struct {
 	GroupID       string           `json:"group_id"`
 	Origin        knowledge.Origin `json:"origin"`
 	Source        string           `json:"source,omitempty"`
+	TokenLabel    string           `json:"token_label,omitempty"`
 	Branch        string           `json:"branch"`
 	PathFilter    string           `json:"path_filter"`
 	Extensions    []string         `json:"extensions"`
@@ -217,7 +218,7 @@ func (s *Server) handleKnowledgeGroups(w http.ResponseWriter, r *http.Request) {
 	views := make([]groupView, 0, len(groups))
 	for _, g := range groups {
 		v := groupView{
-			GroupID: g.GroupID, Origin: g.Origin, Source: g.Source, Branch: g.Branch,
+			GroupID: g.GroupID, Origin: g.Origin, Source: g.Source, TokenLabel: g.TokenLabel, Branch: g.Branch,
 			PathFilter: g.PathFilter, Extensions: g.Extensions, Files: files[g.GroupID],
 			IngestedAt: g.IngestedAt, LastCheckedAt: g.LastCheckedAt,
 		}

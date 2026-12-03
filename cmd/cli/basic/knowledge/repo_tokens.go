@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -428,4 +429,47 @@ func LocalRepoAuth(cfg storage.Config) (RepoAuth, error) {
 		return RepoAuth{}, err
 	}
 	return RepoAuth{Store: NewTokenStore(path), GiteaHost: GiteaHostSetting(cfg)}, nil
+}
+
+// SetGroupTokenLabel sets (or, with label "", clears) the token label of the
+// repository ingest groupID in indexName, so its next check and refresh use
+// that token. Nothing is re-ingested. The label must be usable for the
+// ingest's repository in auth's store; legacy and read-only bases are
+// refused. It returns the updated record.
+func (c *OpenSearchClient) SetGroupTokenLabel(ctx context.Context, indexName, groupID, label string, auth RepoAuth) (*RepoGroup, error) {
+	if err := c.RefuseLegacy(ctx, indexName); err != nil {
+		return nil, err
+	}
+	if err := c.CheckWritable(ctx, indexName); err != nil {
+		return nil, err
+	}
+	if label != "" {
+		if err := ValidateTokenLabel(label); err != nil {
+			return nil, err
+		}
+	}
+	gen, err := c.currentGeneration(ctx, indexName)
+	if err != nil {
+		return nil, err
+	}
+	var g RepoGroup
+	found, err := c.getRecord(ctx, recordID(gen, RecordTypeGroup, groupID), &g)
+	if err != nil {
+		return nil, err
+	}
+	if !found || g.RecordType != RecordTypeGroup {
+		return nil, fmt.Errorf("%w: '%s'", ErrGroupNotFound, groupID)
+	}
+	if label != "" {
+		spec := SpecForGroup(g)
+		spec.TokenLabel = label
+		if err := auth.CheckLabel(spec); err != nil {
+			return nil, err
+		}
+	}
+	if err := c.updateRecord(ctx, recordID(gen, RecordTypeGroup, groupID), map[string]any{"token_label": label}, true); err != nil {
+		return nil, fmt.Errorf("setting the token label: %w", err)
+	}
+	g.TokenLabel = label
+	return &g, nil
 }

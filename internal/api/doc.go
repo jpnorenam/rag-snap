@@ -51,7 +51,7 @@ type errorResponseWrapper struct {
 	Body errorResponse
 }
 
-// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify knowledgeCheck knowledgeRefresh knowledgeGroups knowledgePublish
+// swagger:parameters knowledgeGet knowledgePatch knowledgeDelete knowledgeExport knowledgeExportDownload sourcesList sourcesIngest sourceGet sourceDelete sourceVerify knowledgeCheck knowledgeRefresh knowledgeGroups knowledgePublish knowledgeGroupPatch
 type knowledgeNameParam struct {
 	// The knowledge base name.
 	//
@@ -67,6 +67,24 @@ type sourceIDParam struct {
 	// in: path
 	// required: true
 	ID string `json:"id"`
+}
+
+// swagger:parameters knowledgeGroupPatch
+type groupIDParam struct {
+	// The repository ingest's group_id.
+	//
+	// in: path
+	// required: true
+	ID string `json:"id"`
+}
+
+// swagger:parameters repoTokenPut repoTokenDelete
+type repoTokenLabelParam struct {
+	// The token's label.
+	//
+	// in: path
+	// required: true
+	Label string `json:"label"`
 }
 
 // swagger:parameters knowledgeExportDownload

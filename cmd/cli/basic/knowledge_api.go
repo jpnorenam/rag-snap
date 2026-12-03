@@ -262,7 +262,7 @@ func printRepoIngests(base string, rows []repoIngestRow) {
 		fmt.Printf("'%s' has no repository ingests.\n", base)
 		return
 	}
-	fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6s %s\n", "ID", "REPOSITORY", "BRANCH", "PATH", "EXTENSIONS", "FILES", "LAST CHECK")
+	fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6s %-12s %s\n", "ID", "REPOSITORY", "BRANCH", "PATH", "EXTENSIONS", "FILES", "TOKEN", "LAST CHECK")
 	for _, r := range rows {
 		check := "never"
 		switch {
@@ -278,7 +278,11 @@ func printRepoIngests(base string, rows []repoIngestRow) {
 		if path == "" {
 			path = "-"
 		}
-		fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6d %s\n", r.ID, r.Repository, r.Branch, path, strings.Join(r.Extensions, ","), r.Files, check)
+		token := r.Token
+		if token == "" {
+			token = "default"
+		}
+		fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6d %-12s %s\n", r.ID, r.Repository, r.Branch, path, strings.Join(r.Extensions, ","), r.Files, token, check)
 	}
 }
 

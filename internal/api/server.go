@@ -358,7 +358,13 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /1.0/knowledge/{name}/check", s.requireAuth(s.handleKnowledgeCheck))
 	mux.HandleFunc("POST /1.0/knowledge/{name}/refresh", s.requireAuth(s.handleKnowledgeRefresh))
 	mux.HandleFunc("GET /1.0/knowledge/{name}/groups", s.requireAuth(s.handleKnowledgeGroups))
+	mux.HandleFunc("PATCH /1.0/knowledge/{name}/groups/{id}", s.requireAuth(s.handleKnowledgeGroupPatch))
 	mux.HandleFunc("DELETE /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceDelete))
+
+	// Repository tokens (writes only on the unix socket; see fromSocket).
+	mux.HandleFunc("GET /1.0/repo-tokens", s.requireAuth(s.handleRepoTokensList))
+	mux.HandleFunc("PUT /1.0/repo-tokens/{label}", s.requireAuth(s.handleRepoTokenPut))
+	mux.HandleFunc("DELETE /1.0/repo-tokens/{label}", s.requireAuth(s.handleRepoTokenDelete))
 
 	// Search and engine init.
 	mux.HandleFunc("POST /1.0/search", s.requireAuth(s.handleSearch))

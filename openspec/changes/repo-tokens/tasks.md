@@ -13,9 +13,9 @@
 
 ## 3. API and CLI
 
-- [ ] 3.1 `GET/PUT/DELETE /1.0/repo-tokens[/{label}]` with unix-socket-only writes and no token in responses; `PATCH /1.0/knowledge/{name}/groups/{id}` for `token_label`; `token_label` on group views; swagger annotations and `make spec`; handler tests (loopback 403, list has no token)
-- [ ] 3.2 `internal/apiclient` methods
-- [ ] 3.3 `knowledge token add|list|remove|assign` (hidden prompt or stdin, `--local`, daemon or direct); `--groups` listing shows the token; CLI tests
+- [x] 3.1 `GET/PUT/DELETE /1.0/repo-tokens[/{label}]` with unix-socket-only writes and no token in responses; `PATCH /1.0/knowledge/{name}/groups/{id}` for `token_label`; `token_label` on group views; swagger annotations and `make spec`; handler tests (loopback 403, list has no token)
+- [x] 3.2 `internal/apiclient` methods
+- [x] 3.3 `knowledge token add|list|remove|assign` (hidden prompt or stdin, `--local`, daemon or direct); `--groups` listing shows the token; CLI tests
 
 ## 4. UI
 

@@ -61,10 +61,10 @@ func TestPrintRepoIngestsAndCheckText(t *testing.T) {
 		printRepoIngests("docs", []repoIngestRow{
 			{ID: "5d41402abc4b2a76", Repository: "canonical/lxd", Branch: "main", PathFilter: "doc/", Extensions: []string{".md", ".rst"},
 				Files: 120, CheckedAt: "2026-11-24 09:12:03", AddedUpstream: 3},
-			{ID: "aa", Repository: "acme/docs", Branch: "main", Files: 2},
+			{ID: "aa", Repository: "acme/docs", Branch: "main", Files: 2, Token: "acme"},
 		})
 	})
-	for _, want := range []string{"5d41402abc4b2a76", "canonical/lxd", ".md,.rst", "2026-11-24 09:12:03 (3 new files upstream)", "never"} {
+	for _, want := range []string{"5d41402abc4b2a76", "canonical/lxd", ".md,.rst", "2026-11-24 09:12:03 (3 new files upstream)", "never", "default", "acme"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

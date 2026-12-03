@@ -270,6 +270,9 @@ definitions:
             source_id:
                 type: string
                 x-go-name: SourceID
+            token_label:
+                type: string
+                x-go-name: TokenLabel
             type:
                 type: string
                 x-go-name: Type
@@ -1400,6 +1403,44 @@ paths:
             summary: List repository ingests.
             tags:
                 - knowledge
+    /1.0/knowledge/{name}/groups/{id}:
+        patch:
+            description: |-
+                Sets "token_label" (a stored token's label, or "" for the default token);
+                the ingest's next check and refresh use it, and nothing is re-ingested. 400
+                for a label the daemon does not hold or that is not bound to the ingest's
+                repository; 404 for an unknown base or ingest; 409 for a read-only or
+                legacy base.
+            operationId: knowledgeGroupPatch
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: The repository ingest's group_id.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Set a repository ingest's token.
+            tags:
+                - knowledge
     /1.0/knowledge/{name}/publish:
         post:
             description: |-
@@ -1848,8 +1889,8 @@ paths:
             description: |-
                 Lists the files of a GitHub or Gitea repository that match the given branch,
                 path prefix, and extensions, without ingesting anything. Uses the same source
-                parsing, filtering, and daemon environment tokens (GITHUB_TOKEN/GITEA_TOKEN)
-                as ingestion. Returns a bounded sample of paths plus the full match count.
+                parsing, filtering and token choice (token_label, or the default token) as
+                ingestion. An unknown or unbound token label fails with 400. Returns a bounded sample of paths plus the full match count.
             operationId: repoPreview
             responses:
                 "200":
@@ -2296,6 +2337,76 @@ paths:
             summary: List a variant's version history.
             tags:
                 - prompts
+    /1.0/repo-tokens:
+        get:
+            description: |-
+                The daemon's labeled repository tokens: label, forge, host, owner, the last
+                four characters ("last4") and when each was added. Tokens themselves are
+                never returned.
+            operationId: repoTokensList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: List repository tokens.
+            tags:
+                - knowledge
+    /1.0/repo-tokens/{label}:
+        delete:
+            description: |-
+                Repository ingests that name the label fail their next check until another
+                label is assigned. Only accepted on the unix socket (403 on the loopback
+                listener); 404 for an unknown label.
+            operationId: repoTokenDelete
+            parameters:
+                - description: The token's label.
+                  in: path
+                  name: label
+                  required: true
+                  type: string
+                  x-go-name: Label
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Remove a repository token.
+            tags:
+                - knowledge
+        put:
+            description: |-
+                Stores the token under the label, bound to its forge ("github" or
+                "gitea"), host (Gitea only) and optional owner; it is only ever sent there.
+                Only accepted on the unix socket (403 on the loopback listener). Returns
+                the token's listing, without the token. 400 for an invalid label, forge,
+                host or token.
+            operationId: repoTokenPut
+            parameters:
+                - description: The token's label.
+                  in: path
+                  name: label
+                  required: true
+                  type: string
+                  x-go-name: Label
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Add or replace a repository token.
+            tags:
+                - knowledge
     /1.0/search:
         post:
             description: |-
