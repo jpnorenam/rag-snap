@@ -52,7 +52,7 @@ export function ageText(days: number): string {
 // dueText says when a source is (or was) due for review, from its due time
 // formatted by the caller (e.g. absoluteTime).
 export function dueText(h: SourceHealth, formattedDue: string): string {
-  if (h.state === "error") return "The last ingest failed";
+  if (h.state === "error") return "The last ingest, check or refresh failed";
   if (h.state === "update_available") return "The origin changed since this was ingested: refresh it";
   return h.state === "stale" ? `Review overdue since ${formattedDue}` : `Review due ${formattedDue}`;
 }
@@ -66,12 +66,13 @@ export function countByState(sources: { health?: SourceHealth }[]): HealthCounts
   return c;
 }
 
-// filterByState keeps the sources whose state is not hidden. Sources without
-// a state (still ingesting) stay visible only while nothing is hidden, so a
+// filterByState keeps the sources in the chosen states: choosing a state adds
+// its sources to those shown, and choosing none shows every source. Sources
+// without a state (still ingesting) show only when nothing is chosen, so a
 // filter never shows rows the user did not ask for.
-export function filterByState<T extends { health?: SourceHealth }>(sources: T[], hidden: ReadonlySet<HealthState>): T[] {
-  if (hidden.size === 0) return sources;
-  return sources.filter((s) => s.health && !hidden.has(s.health.state));
+export function filterByState<T extends { health?: SourceHealth }>(sources: T[], shown: ReadonlySet<HealthState>): T[] {
+  if (shown.size === 0) return sources;
+  return sources.filter((s) => s.health && shown.has(s.health.state));
 }
 
 // intervalText describes a base's review interval:

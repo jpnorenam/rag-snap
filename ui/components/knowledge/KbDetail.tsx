@@ -9,9 +9,10 @@ import BatchIngestModal from "@/components/knowledge/BatchIngestModal";
 import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
 import RepoIngestTokenModal from "@/components/knowledge/RepoIngestTokenModal";
+import ActionIcon from "@/components/common/ActionIcon";
 import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
 import PublishModal from "@/components/knowledge/PublishModal";
-import SourceHealthLabel from "@/components/common/SourceHealthLabel";
+import SourceHealthLabel, { HealthIcon } from "@/components/common/SourceHealthLabel";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import EmptyState from "@/components/common/EmptyState";
@@ -97,9 +98,9 @@ export default function KbDetail({ name, notify }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [showInterval, setShowInterval] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
-  // hiddenStates are the health states the filter hides; verifying holds the
-  // sources whose "Looks good" request is in flight.
-  const [hiddenStates, setHiddenStates] = useState<ReadonlySet<HealthState>>(new Set());
+  // shownStates are the health states the filter shows (none: every source);
+  // verifying holds the sources whose "Looks good" request is in flight.
+  const [shownStates, setShownStates] = useState<ReadonlySet<HealthState>>(new Set());
   const [verifying, setVerifying] = useState<ReadonlySet<string>>(new Set());
 
   const exportOps = useRef<Set<string>>(new Set());
@@ -299,7 +300,7 @@ export default function KbDetail({ name, notify }: Props) {
   };
 
   const toggleState = (state: HealthState) => {
-    setHiddenStates((h) => {
+    setShownStates((h) => {
       const next = new Set(h);
       if (next.has(state)) next.delete(state);
       else next.add(state);
@@ -325,7 +326,7 @@ export default function KbDetail({ name, notify }: Props) {
   const health = detail?.source_health;
   const counts = countByState(sources ?? []);
   const hasHealth = HEALTH_STATES.some((h) => counts[h] > 0);
-  const shownSources = sources ? filterByState(sources, hiddenStates) : null;
+  const shownSources = sources ? filterByState(sources, shownStates) : null;
   const canRefresh = actions.forget && ((sources ?? []).some(refreshable) || (ingests ?? []).length > 0);
 
   return (
@@ -387,24 +388,26 @@ export default function KbDetail({ name, notify }: Props) {
         </div>
         <div className="kb__actions">
           {actions.ingest && (
-            <>
+            <div className="kb__action-group" role="group" aria-label="Add sources">
               <button
                 type="button"
-                className="p-button--positive u-no-margin--bottom"
+                className="p-button--positive u-no-margin--bottom action-button"
                 onClick={() => setShowIngest(true)}
               >
+                <ActionIcon name="ingest" />
                 Ingest document
               </button>
-              <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
+              <button type="button" className="p-button u-no-margin--bottom action-button" onClick={() => setShowBatch(true)}>
+                <ActionIcon name="batch" />
                 Batch ingest
               </button>
-            </>
+            </div>
           )}
           {canRefresh && (
-            <>
+            <div className="kb__action-group" role="group" aria-label="Keep sources up to date">
               <button
                 type="button"
-                className="p-button u-no-margin--bottom"
+                className="p-button u-no-margin--bottom action-button"
                 disabled={runningRefresh}
                 onClick={() => void startRefresh("check")}
               >
@@ -413,39 +416,51 @@ export default function KbDetail({ name, notify }: Props) {
                     <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
                   </>
                 ) : (
-                  "Check for updates"
+                  <>
+                    <ActionIcon name="check" />
+                    Check for updates
+                  </>
                 )}
               </button>
               <button
                 type="button"
-                className="p-button u-no-margin--bottom"
+                className="p-button u-no-margin--bottom action-button"
                 disabled={runningRefresh}
                 onClick={() => void startRefresh("refresh")}
               >
+                <ActionIcon name="refresh" />
                 Refresh
               </button>
-            </>
+            </div>
           )}
-          {actions.export && (
-            <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
-              Export
-            </button>
-          )}
-          {actions.forget && (sources ?? []).length > 0 && (
-            <button
-              type="button"
-              className="p-button u-no-margin--bottom"
-              disabled={!!runningPublish}
-              onClick={() => setShowPublish(true)}
-            >
-              {publishLabel ? (
-                <>
-                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> {publishLabel}
-                </>
-              ) : (
-                "Publish to Drive"
+          {(actions.export || (actions.forget && (sources ?? []).length > 0)) && (
+            <div className="kb__action-group" role="group" aria-label="Share this base">
+              {actions.export && (
+                <button type="button" className="p-button u-no-margin--bottom action-button" onClick={() => void onExport()}>
+                  <ActionIcon name="export" />
+                  Export
+                </button>
               )}
-            </button>
+              {actions.forget && (sources ?? []).length > 0 && (
+                <button
+                  type="button"
+                  className="p-button u-no-margin--bottom action-button"
+                  disabled={!!runningPublish}
+                  onClick={() => setShowPublish(true)}
+                >
+                  {publishLabel ? (
+                    <>
+                      <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> {publishLabel}
+                    </>
+                  ) : (
+                    <>
+                      <ActionIcon name="publish" />
+                      Publish to Drive
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -553,32 +568,50 @@ export default function KbDetail({ name, notify }: Props) {
       )}
 
       {sources && sources.length > 0 && state !== "legacy" && hasHealth && (
-        <div className="source-filter" role="group" aria-label="Filter sources by health">
-          <p className="source-filter__title u-no-margin--bottom">Show:</p>
+        <div className="source-filter" role="group" aria-label="Show sources by health">
+          <p className="source-filter__title u-no-margin--bottom">Show only:</p>
           <div className="source-filter__chips">
             {HEALTH_STATES.map((h) => (
               <button
                 key={h}
                 type="button"
-                aria-pressed={!hiddenStates.has(h)}
+                aria-pressed={shownStates.has(h)}
+                disabled={counts[h] === 0 && !shownStates.has(h)}
                 onClick={() => toggleState(h)}
                 className="p-chip u-no-margin--bottom"
               >
-                <span className="p-chip__lead">{healthText(h)}</span>
+                <span className="p-chip__lead">
+                  <HealthIcon state={h} />
+                  {healthText(h)}
+                </span>
                 <span className="p-chip__value">{counts[h]}</span>
               </button>
             ))}
           </div>
+          <p className="source-filter__summary p-text--small u-text--muted u-no-margin--bottom" aria-live="polite">
+            {shownStates.size === 0
+              ? `Showing all ${sources.length} sources`
+              : `Showing ${shownSources?.length ?? 0} of ${sources.length} sources`}
+          </p>
+          {shownStates.size > 0 && (
+            <button
+              type="button"
+              className="p-button--base u-no-margin--bottom source-filter__reset"
+              onClick={() => setShownStates(new Set())}
+            >
+              Show all
+            </button>
+          )}
         </div>
       )}
 
       {shownSources && sources && sources.length > 0 && shownSources.length === 0 && state !== "legacy" && (
-        <p className="u-text--muted">No sources in the states shown. Choose a state above to show its sources.</p>
+        <p className="u-text--muted">No sources in the chosen states. Choose Show all to see every source.</p>
       )}
 
       {shownSources && shownSources.length > 0 && state !== "legacy" && (
         <div className="kb__table-wrap">
-          <table aria-label={`Sources in ${name}`}>
+          <table className="kb-detail__sources" aria-label={`Sources in ${name}`}>
             <thead>
               <tr>
                 <th>Source ID</th>
@@ -642,7 +675,7 @@ export default function KbDetail({ name, notify }: Props) {
                               Refresh
                             </button>
                           )}
-                          {actions.forget && refreshable(src) && src.health.state !== "error" && src.health.state !== "update_available" && (
+                          {actions.forget && refreshable(src) && src.health.state !== "update_available" && (src.health.state !== "error" || !!src.check?.error) && (
                             <button
                               type="button"
                               className="p-button--base u-no-margin--bottom source-health-cell__verify"
@@ -709,49 +742,48 @@ export default function KbDetail({ name, notify }: Props) {
             Repository ingests
           </h3>
           <div className="kb__table-wrap">
-            <table aria-label={`Repository ingests of ${name}`}>
+            <table className="kb-ingests__table" aria-label={`Repository ingests of ${name}`}>
               <thead>
                 <tr>
                   <th>Repository</th>
                   <th className="kb-ingests__col--branch">Branch</th>
-                  <th>Path and extensions</th>
-                  <th className="u-align--right kb-ingests__col--files">Files</th>
-                  <th>Token</th>
-                  <th>Last check</th>
-                  {canRefresh && <th className="u-align--right kb__actions-col">Actions</th>}
+                  <th className="kb-ingests__col--files u-align--right">Files</th>
+                  <th className="kb-ingests__col--token">Token</th>
+                  <th className="kb-ingests__col--check">Last check</th>
+                  {canRefresh && <th className="u-align--right kb__actions-col kb-ingests__col--actions">Actions</th>}
                 </tr>
               </thead>
-              <tbody>
-                {ingests.map((g) => (
-                  <tr key={g.group_id}>
+              {ingests.map((g) => (
+                <tbody key={g.group_id} className="kb-ingests__group">
+                  <tr>
                     <td>
-                      {g.origin.location}
+                      <span className="kb-ingests__repo">{g.origin.location}</span>
+                      <span className="p-text--small u-text--muted u-no-margin--bottom kb-ingests__scope">
+                        {g.path_filter || "Whole repository"}
+                        {g.extensions && g.extensions.length > 0 && <> · {g.extensions.join(", ")}</>}
+                      </span>
                       <span className="p-text--small u-text--muted u-no-margin--bottom kb-ingests__id">ID {g.group_id}</span>
                     </td>
                     <td>{g.branch}</td>
-                    <td>
-                      {g.path_filter || "whole repository"}
-                      {g.extensions && g.extensions.length > 0 && (
-                        <span className="p-text--small u-text--muted u-no-margin--bottom"> · {g.extensions.join(", ")}</span>
-                      )}
-                    </td>
                     <td className="u-align--right">{g.files}</td>
                     <td>{g.token_label || <span className="u-text--muted">Default</span>}</td>
                     <td title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
                       {!g.check ? (
                         <span className="u-text--muted">Never checked</span>
                       ) : g.check.error ? (
-                        <span>Check failed: {g.check.error}</span>
+                        <span className="kb-ingests__check">
+                          <SourceHealthLabel state="error" />
+                          <span className="p-text--small u-text--muted u-no-margin--bottom">{relativeTime(g.check.checked_at)}</span>
+                        </span>
                       ) : (
-                        <>
+                        <span className="kb-ingests__check">
                           {relativeTime(g.check.checked_at)}
                           {g.check.added_upstream > 0 && (
                             <strong className="kb-ingests__new">
-                              {" "}
-                              · {g.check.added_upstream} new file{g.check.added_upstream === 1 ? "" : "s"} upstream
+                              {g.check.added_upstream} new file{g.check.added_upstream === 1 ? "" : "s"} upstream
                             </strong>
                           )}
-                        </>
+                        </span>
                       )}
                     </td>
                     {canRefresh && (
@@ -759,36 +791,48 @@ export default function KbDetail({ name, notify }: Props) {
                         <div className="kb-actions-cell">
                           <button
                             type="button"
-                            className="p-button--base kb-action u-no-margin--bottom"
+                            className="p-button--base kb-action action-button u-no-margin--bottom"
                             aria-label={`Check ${g.origin.location} for updates`}
                             disabled={runningRefresh}
                             onClick={() => void startRefresh("check", { group: g.group_id })}
                           >
+                            <ActionIcon name="check" />
                             Check
                           </button>
                           <button
                             type="button"
-                            className="p-button--base kb-action u-no-margin--bottom"
+                            className="p-button--base kb-action action-button u-no-margin--bottom"
                             aria-label={`Refresh ${g.origin.location}`}
                             disabled={runningRefresh}
                             onClick={() => void startRefresh("refresh", { group: g.group_id })}
                           >
+                            <ActionIcon name="refresh" />
                             Refresh
                           </button>
                           <button
                             type="button"
-                            className="p-button--base kb-action u-no-margin--bottom"
+                            className="p-button--base kb-action action-button u-no-margin--bottom"
                             aria-label={`Change the token for ${g.origin.location}`}
                             onClick={() => setTokenTarget(g)}
                           >
+                            <ActionIcon name="token" />
                             Token
                           </button>
                         </div>
                       </td>
                     )}
                   </tr>
-                ))}
-              </tbody>
+                  {g.check?.error && (
+                    <tr className="kb-ingests__error-row">
+                      <td colSpan={canRefresh ? 6 : 5}>
+                        <p className="kb-ingests__error u-no-margin--bottom" role="note">
+                          <strong>Check failed:</strong> {g.check.error}
+                        </p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              ))}
             </table>
           </div>
         </section>

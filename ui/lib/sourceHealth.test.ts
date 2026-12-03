@@ -55,18 +55,23 @@ test("ages and due dates read naturally", () => {
   assert.equal(ageText(25), "25 days");
   assert.equal(dueText({ state: "aging", age_days: 25, due_at: "" }, "1 Dec 2026"), "Review due 1 Dec 2026");
   assert.equal(dueText({ state: "stale", age_days: 45, due_at: "" }, "9 Oct 2026"), "Review overdue since 9 Oct 2026");
-  assert.equal(dueText({ state: "error", age_days: 1, due_at: "" }, "x"), "The last ingest failed");
+  assert.equal(dueText({ state: "error", age_days: 1, due_at: "" }, "x"), "The last ingest, check or refresh failed");
 });
 
 test("sources are counted per state, skipping those without one", () => {
   assert.deepEqual(countByState(sources), { fresh: 1, aging: 1, stale: 1, update_available: 0, error: 0 });
 });
 
-test("filtering hides states and, once filtering, sources without one", () => {
+test("filtering adds the chosen states and, once filtering, drops sources without one", () => {
+  // Nothing chosen: every source, including the one still ingesting.
   assert.equal(filterByState(sources, new Set()).length, 4);
-  const onlyStale = new Set<HealthState>(["fresh", "aging", "error"]);
-  assert.deepEqual(filterByState(sources, onlyStale).map((s) => s.source_id), ["b"]);
-  assert.deepEqual(filterByState(sources, new Set<HealthState>(["fresh", "aging", "stale", "error"])), []);
+  assert.deepEqual(filterByState(sources, new Set<HealthState>(["stale"])).map((s) => s.source_id), ["b"]);
+  // Choosing another state adds its sources.
+  assert.deepEqual(
+    filterByState(sources, new Set<HealthState>(["stale", "fresh"])).map((s) => s.source_id).sort(),
+    ["a", "b"]
+  );
+  assert.deepEqual(filterByState(sources, new Set<HealthState>(["error"])), []);
 });
 
 test("the interval reads with whose it is", () => {

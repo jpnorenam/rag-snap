@@ -158,9 +158,10 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
   of its sources are fresh ("85% fresh", rounded down); hover it for the count in each state
   ("12 fresh, 1 aging, 1 stale").
 - **On a base's page**, the **Health** column shows each source's state and age; hover it for when
-  the source is (or was) due for review. The **Show** chips above the table filter the sources by
-  state, each with its count: a hidden state is struck through, and when nothing is left the page
-  says so.
+  the source is (or was) due for review. The **Show only** chips above the table filter the sources
+  by state, each with its count. With none chosen every source is shown; choosing a state shows
+  only its sources, and choosing more adds theirs (**Fresh** then **Aging** shows both). **Show
+  all** clears the choice, and a state with no sources cannot be chosen.
 - **Looks good** under an uploaded file's state records that you checked it and it is still right.
   Its clock restarts and it shows **Fresh**; only the time is recorded, not who checked
   (`rag-cli.rag k verify <kb> <id>`). If the content is out of date, re-ingest it instead: changed
@@ -199,13 +200,16 @@ from it. Uploaded files cannot: they have no origin to read again.
   unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
 - **Refresh** updates what changed: changed pages and files are re-ingested, files new to a
   repository ingest are added, and files gone upstream are removed. Unchanged sources are not
-  re-embedded. A source that cannot be fetched keeps its content; its Health cell then says
-  **Last check failed** (hover it for the error). CLI: `rag-cli.rag k refresh <kb>`.
+  re-embedded. A source that cannot be fetched keeps its content, but is counted as **Error**
+  until a check or refresh reads it again; its Health cell says **Last check failed** with the
+  error, and offers **Check** to try again. CLI: `rag-cli.rag k refresh <kb>`.
 - An **Update available** source offers **Refresh** in its Health cell, in place of **Check**,
   to refresh just that source.
 - **Repository ingests**, below the sources, lists each repository the base was ingested from:
   branch, path and extensions, how many files it holds, its token (**Default** or a label), and its
-  last check, including how many new files are waiting upstream. **Check** and **Refresh** on a row
+  last check, including how many new files are waiting upstream. A failed check shows **Error**
+  in the row and its full message on a line under it: for a private repository, choose a token
+  with **Token**, then **Check** again. **Check** and **Refresh** on a row
   act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is under the
   repository name). **Token** changes which stored token its checks and refreshes use, without
   re-ingesting it (`rag-cli.rag k token assign <kb> <id> <label>`).
