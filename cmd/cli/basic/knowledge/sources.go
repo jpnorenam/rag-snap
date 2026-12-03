@@ -157,7 +157,10 @@ type RepoGroup struct {
 	// Source is the repository as the user gave it ("owner/repo" or a Gitea
 	// URL), so a refresh can list it again. Empty for groups recorded before
 	// refresh existed (see SpecForGroup).
-	Source        string   `json:"source,omitempty"`
+	Source string `json:"source,omitempty"`
+	// TokenLabel names the stored repository token its checks and refreshes
+	// read with; empty uses the forge's default. Never exported.
+	TokenLabel    string   `json:"token_label,omitempty"`
 	Branch        string   `json:"branch"`
 	PathFilter    string   `json:"path_filter"`
 	Extensions    []string `json:"extensions"`

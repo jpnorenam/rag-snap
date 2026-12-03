@@ -143,11 +143,12 @@ func TestRepoPreviewSampleCap(t *testing.T) {
 	}
 }
 
-// TestRepoPreviewValidation covers missing tokens, bad sources, and bad types —
-// all rejected with 400 before any forge call.
+// TestRepoPreviewValidation covers unknown token labels, bad sources, and bad
+// types — all rejected with 400 before any forge call.
 func TestRepoPreviewValidation(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GITEA_TOKEN", "")
+	t.Setenv("SNAP_COMMON", t.TempDir()) // an empty token store
 
 	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: "http://127.0.0.1:1"})
 	client := dialSocket(sock)
@@ -157,8 +158,7 @@ func TestRepoPreviewValidation(t *testing.T) {
 		body     map[string]any
 		wantHint string
 	}{
-		{"missing github token", map[string]any{"type": "github", "source": "owner/repo"}, "GITHUB_TOKEN"},
-		{"missing gitea token", map[string]any{"type": "gitea", "source": "https://gitea.example.com/owner/repo"}, "GITEA_TOKEN"},
+		{"unknown token label", map[string]any{"type": "github", "source": "owner/repo", "token_label": "work"}, `token not found: \"work\"`},
 		{"invalid github source", map[string]any{"type": "github", "source": "just-one-part"}, "invalid GitHub source"},
 		{"invalid gitea source", map[string]any{"type": "gitea", "source": "not-a-url"}, "invalid Gitea source"},
 		{"unknown type", map[string]any{"type": "svn", "source": "owner/repo"}, "type must be"},

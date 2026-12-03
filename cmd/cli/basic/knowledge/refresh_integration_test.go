@@ -83,7 +83,7 @@ func TestIntegrationRefresh(t *testing.T) {
 	up.install(t)
 
 	// Ingest: a repository ingest, a URL source and an uploaded file.
-	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}})
+	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}}, RepoAuth{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,4 +225,86 @@ func TestIntegrationRefresh(t *testing.T) {
 		t.Errorf("check during a refresh: %v", err)
 	}
 	_ = c.releaseLock(ctx, held)
+}
+
+// TestIntegrationRefreshTokenLabel: a repository ingest recorded with a token
+// label is checked with that token; after the token is removed, its check
+// fails naming the label, before the forge is asked anything, and its content
+// stays.
+func TestIntegrationRefreshTokenLabel(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-tokens-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.getOrCreateIndex(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteKnowledgeBase(ctx, alias) })
+
+	up := &fakeUpstream{t: t, dir: t.TempDir(), files: map[string]string{"docs/a.md": "1"}}
+	up.install(t)
+	var tokens []string
+	list := listGitHubRepo
+	listGitHubRepo = func(owner, repo, branch, path string, exts []string, token string) (processing.RepoListing, error) {
+		tokens = append(tokens, token)
+		return list(owner, repo, branch, path, exts, token)
+	}
+
+	store := NewTokenStore(filepath.Join(t.TempDir(), RepoTokenFile))
+	if _, err := store.Put(RepoToken{Label: "acme", Forge: OriginGitHub, Owner: "acme", Token: "tok-acme"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	auth := RepoAuth{Store: store, Getenv: func(string) string { return "" }}
+
+	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}, TokenLabel: "acme"}, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group, err = c.RecordRepoGroup(ctx, alias, group); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range listing.Entries {
+		if _, err := c.IngestRepoFile(ctx, tika, alias, group, e, token, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A re-ingest without a label keeps the recorded one.
+	unlabeled := group
+	unlabeled.TokenLabel = ""
+	if again, err := c.RecordRepoGroup(ctx, alias, unlabeled); err != nil || again.TokenLabel != "acme" {
+		t.Fatalf("re-recorded group: label %q, %v", again.TokenLabel, err)
+	}
+	refreshSources(t, c)
+
+	r := &Refresher{Client: c, TikaURL: tika, Owner: "itest", Auth: auth}
+	rep, err := r.Check(ctx, kb, RefreshScope{})
+	if err != nil || rep.Failed != 0 || rep.UpToDate != 1 {
+		t.Fatalf("check with the label: %+v, %v", rep, err)
+	}
+	if tokens[len(tokens)-1] != "tok-acme" {
+		t.Errorf("the check listed with %q, want the labeled token", tokens[len(tokens)-1])
+	}
+
+	if err := store.Delete("acme"); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(tokens)
+	rep, err = r.Check(ctx, kb, RefreshScope{})
+	if err != nil || rep.Failed != 1 || len(rep.Failures) != 1 || !strings.Contains(rep.Failures[0].Error, `"acme"`) {
+		t.Fatalf("check without the token: %+v, %v", rep, err)
+	}
+	if len(tokens) != calls {
+		t.Error("the forge was asked with the label's token gone")
+	}
+	refreshSources(t, c)
+	if srcs, _ := c.ListSourceMetadata(ctx, alias); len(srcs) != 1 {
+		t.Errorf("a failed check changed the sources: %d", len(srcs))
+	}
 }

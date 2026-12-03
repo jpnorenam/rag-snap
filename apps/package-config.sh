@@ -102,3 +102,10 @@ register_package_key api.loopback.address "127.0.0.1:0"
 # A base can override it (`rag k review-interval <base> <days>`).
 #   sudo rag set knowledge.review.days=14
 register_package_key knowledge.review.days "30"
+
+# Repository tokens: the one Gitea host (host[:port]) the default GITEA_TOKEN is
+# sent to, over https. Empty sends it nowhere; repositories on other hosts are
+# read without a token unless their ingest names a labeled token
+# (`rag k token add <label> --gitea <host>`).
+#   sudo rag set repo.gitea.host=git.example.com
+register_package_key repo.gitea.host ""

@@ -69,6 +69,8 @@ type Server struct {
 	// chats is the daemon-owned store of saved chat conversations, shared by the
 	// UI and the CLI's remote mode. Sessions save into it and resume from it.
 	chats *chatstore.Store
+	// repoTokens is the daemon's store of labeled repository tokens.
+	repoTokens *knowledge.TokenStore
 	// builds stages parsed spreadsheet/CSV tables between the two answer-build
 	// passes (inspect → extract) so the document is parsed once, not re-uploaded.
 	builds *buildStore
@@ -119,17 +121,18 @@ type Options struct {
 // socket or start polling; call Serve for that.
 func New(opts Options) *Server {
 	s := &Server{
-		ctx:      opts.Context,
-		socket:   opts.Socket,
-		loopback: opts.Loopback,
-		backends: newBackendState(opts.BackendURLs),
-		clients:  newClientCache(opts.Context, opts.BackendURLs),
-		kapa:     opts.Kapa,
-		events:   newEventsHub(),
-		prompts:  newPromptStore(),
-		chats:    newChatStore(),
-		builds:   newBuildStore(),
-		analyses: newAnalysisStore(),
+		ctx:        opts.Context,
+		socket:     opts.Socket,
+		loopback:   opts.Loopback,
+		backends:   newBackendState(opts.BackendURLs),
+		clients:    newClientCache(opts.Context, opts.BackendURLs),
+		kapa:       opts.Kapa,
+		events:     newEventsHub(),
+		prompts:    newPromptStore(),
+		chats:      newChatStore(),
+		repoTokens: newRepoTokenStore(),
+		builds:     newBuildStore(),
+		analyses:   newAnalysisStore(),
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s.routes(),

@@ -1,14 +1,14 @@
 ## 1. Token store and resolver
 
-- [ ] 1.1 Add `repo_tokens.go` in `cmd/cli/basic/knowledge`: entry type, label/host validation, `TokenStore` (load with owner-only checks, atomic 0600 put/delete), unit tests for permissions, replace, delete and corrupt files
-- [ ] 1.2 Add `RepoAuth` resolution: labeled tokens with forge/host/owner binding, default `GITHUB_TOKEN`, `GITEA_TOKEN` only for `repo.gitea.host`, anonymous otherwise; access hints per case; unit tests including wrong host, wrong owner, unknown label, Gitea default on and off its host
-- [ ] 1.3 Change `ListRepo` to take the resolved token and the label; record `RepoGroup.TokenLabel`; keep an existing label on re-ingest without one; strip `token_label` on export (test)
-- [ ] 1.4 Seed `repo.gitea.host` (empty) in `apps/package-config.sh`
+- [x] 1.1 Add `repo_tokens.go` in `cmd/cli/basic/knowledge`: entry type, label/host validation, `TokenStore` (load with owner-only checks, atomic 0600 put/delete), unit tests for permissions, replace, delete and corrupt files
+- [x] 1.2 Add `RepoAuth` resolution: labeled tokens with forge/host/owner binding, default `GITHUB_TOKEN`, `GITEA_TOKEN` only for `repo.gitea.host`, anonymous otherwise; access hints per case; unit tests including wrong host, wrong owner, unknown label, Gitea default on and off its host
+- [x] 1.3 Change `ListRepo` to take the resolved token and the label; record `RepoGroup.TokenLabel`; keep an existing label on re-ingest without one; strip `token_label` on export (test)
+- [x] 1.4 Seed `repo.gitea.host` (empty) in `apps/package-config.sh`
 
 ## 2. Ingest, preview, check and refresh
 
-- [ ] 2.1 Batch YAML `token` field resolved from the per-user store; direct-mode refresh uses the per-user store and the group's label
-- [ ] 2.2 Daemon: ingest entries accept `token_label`; repo preview accepts it; daemon refresh uses the daemon store; drop the hard default-token requirement
+- [x] 2.1 Batch YAML `token` field resolved from the per-user store; direct-mode refresh uses the per-user store and the group's label
+- [x] 2.2 Daemon: ingest entries accept `token_label`; repo preview accepts it; daemon refresh uses the daemon store; drop the hard default-token requirement
 - [ ] 2.3 Integration test: a labeled group's refresh reads with its token; an unknown label fails before any request
 
 ## 3. API and CLI

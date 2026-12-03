@@ -359,7 +359,7 @@ func TestIntegrationRepoGroup(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ProcessBatch(ctx, c, tika, manifest, false); err != nil {
+	if err := ProcessBatch(ctx, c, tika, manifest, false, RepoAuth{}); err != nil {
 		t.Fatal(err)
 	}
 	refreshSources(t, c)

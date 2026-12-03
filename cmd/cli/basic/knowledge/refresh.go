@@ -84,6 +84,9 @@ type Refresher struct {
 	Progress func(done, total int)
 	// Now returns the current time; time.Now when nil.
 	Now func() time.Time
+	// Auth chooses each repository ingest's token from its label (see
+	// RepoAuth); the zero value uses the default tokens only.
+	Auth RepoAuth
 
 	refresh   bool
 	lock      *baseLock
@@ -488,7 +491,7 @@ func (r *Refresher) repoGroup(ctx context.Context, index string, gp groupPlan, r
 	c := r.Client
 	g := gp.group
 	spec := SpecForGroup(g)
-	_, listing, token, err := ListRepo(spec)
+	_, listing, token, err := ListRepo(spec, r.Auth)
 	if err != nil {
 		if gp.only == "" {
 			_ = c.updateGroupFields(ctx, g, map[string]any{"check_error": err.Error(), "check_at": r.stamp()})

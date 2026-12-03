@@ -451,7 +451,13 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return knowledge.ProcessBatch(context.Background(), client, apiUrls[tika], batchFlag, forceFlag)
+				// Batch ingests run here, never on ragd, so job token labels
+				// come from this user's store.
+				auth, err := knowledge.LocalRepoAuth(cmd.Config)
+				if err != nil {
+					return err
+				}
+				return knowledge.ProcessBatch(context.Background(), client, apiUrls[tika], batchFlag, forceFlag, auth)
 			}
 
 			// Single-document mode: require exactly 2 positional args.

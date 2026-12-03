@@ -21,6 +21,8 @@ type BatchJob struct {
 	Extensions []string `yaml:"extensions,omitempty"`
 	Path       string   `yaml:"path,omitempty"`
 	Label      string   `yaml:"label,omitempty"`
+	// Token names a stored repository token (github-repo, gitea-repo).
+	Token string `yaml:"token,omitempty"`
 }
 
 // BatchConfig is the top-level structure of a batch YAML file.
@@ -31,7 +33,7 @@ type BatchConfig struct {
 
 // ProcessBatch reads a YAML batch file and ingests each job into OpenSearch.
 // When force is false, sources that are already ingested (status=completed) are skipped.
-func ProcessBatch(ctx context.Context, client *OpenSearchClient, tikaURL, yamlPath string, force bool) error {
+func ProcessBatch(ctx context.Context, client *OpenSearchClient, tikaURL, yamlPath string, force bool, auth RepoAuth) error {
 	data, err := os.ReadFile(yamlPath)
 	if err != nil {
 		return fmt.Errorf("reading batch file: %w", err)
@@ -61,7 +63,7 @@ func ProcessBatch(ctx context.Context, client *OpenSearchClient, tikaURL, yamlPa
 	for i, job := range batchCfg.Jobs {
 		fmt.Printf("[%d/%d] Processing: %s\n", i+1, len(batchCfg.Jobs), job.Source)
 
-		if err := processSingleJob(ctx, client, tikaURL, job, force); err != nil {
+		if err := processSingleJob(ctx, client, tikaURL, job, force, auth); err != nil {
 			fmt.Printf("❌ Error processing %s: %v\n", job.Source, err)
 			continue
 		}
@@ -119,7 +121,7 @@ func jobTargetIndex(job BatchJob) string {
 }
 
 // processSingleJob ingests one job from a batch config into OpenSearch.
-func processSingleJob(ctx context.Context, client *OpenSearchClient, tikaURL string, job BatchJob, force bool) error {
+func processSingleJob(ctx context.Context, client *OpenSearchClient, tikaURL string, job BatchJob, force bool, auth RepoAuth) error {
 	targetIndex := jobTargetIndex(job)
 
 	switch job.Type {
@@ -167,7 +169,7 @@ func processSingleJob(ctx context.Context, client *OpenSearchClient, tikaURL str
 		if job.Type == "gitea-repo" {
 			kind = OriginGitea
 		}
-		group, listing, token, err := ListRepo(RepoSpec{Kind: kind, Source: job.Source, Branch: job.Branch, Path: job.Path, Extensions: job.Extensions})
+		group, listing, token, err := ListRepo(RepoSpec{Kind: kind, Source: job.Source, Branch: job.Branch, Path: job.Path, Extensions: job.Extensions, TokenLabel: job.Token}, auth)
 		if err != nil {
 			return err
 		}

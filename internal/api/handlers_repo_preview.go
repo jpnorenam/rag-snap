@@ -2,11 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"os"
 	"strings"
 
-	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
+	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 )
 
 // maxPreviewFiles caps the sampled paths returned by a repo preview; Total
@@ -21,6 +21,8 @@ type repoPreviewRequest struct {
 	Branch     string   `json:"branch,omitempty"`
 	Path       string   `json:"path,omitempty"`
 	Extensions []string `json:"extensions,omitempty"`
+	// TokenLabel names a stored repository token; empty uses the default.
+	TokenLabel string `json:"token_label,omitempty"`
 }
 
 // repoPreviewResponse lists the files a repo ingest would match.
@@ -36,8 +38,8 @@ type repoPreviewResponse struct {
 //
 // Lists the files of a GitHub or Gitea repository that match the given branch,
 // path prefix, and extensions, without ingesting anything. Uses the same source
-// parsing, filtering, and daemon environment tokens (GITHUB_TOKEN/GITEA_TOKEN)
-// as ingestion. Returns a bounded sample of paths plus the full match count.
+// parsing, filtering and token choice (token_label, or the default token) as
+// ingestion. An unknown or unbound token label fails with 400. Returns a bounded sample of paths plus the full match count.
 //
 //	Responses:
 //	  200: syncResponse
@@ -56,42 +58,25 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var listing processing.RepoListing
+	var kind string
 	switch req.Type {
 	case "github":
-		owner, repo, err := processing.ParseGitHubSource(req.Source)
-		if err != nil {
-			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		token := os.Getenv("GITHUB_TOKEN")
-		if token == "" {
-			respondError(w, http.StatusBadRequest, "GitHub ingestion requires the GITHUB_TOKEN environment variable")
-			return
-		}
-		listing, err = processing.ListGitHubRepoFiles(owner, repo, req.Branch, req.Path, req.Extensions, token)
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
-			return
-		}
+		kind = knowledge.OriginGitHub
 	case "gitea":
-		baseURL, owner, repo, err := processing.ParseGiteaSource(req.Source)
-		if err != nil {
-			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		token := os.Getenv("GITEA_TOKEN")
-		if token == "" {
-			respondError(w, http.StatusBadRequest, "Gitea ingestion requires the GITEA_TOKEN environment variable")
-			return
-		}
-		listing, err = processing.ListGiteaRepoFiles(baseURL, owner, repo, req.Branch, req.Path, req.Extensions, token)
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
-			return
-		}
+		kind = knowledge.OriginGitea
 	default:
 		respondError(w, http.StatusBadRequest, `type must be "github" or "gitea"`)
+		return
+	}
+	spec := knowledge.RepoSpec{Kind: kind, Source: req.Source, Branch: req.Branch, Path: req.Path,
+		Extensions: req.Extensions, TokenLabel: req.TokenLabel}
+	if err := s.repoAuth().CheckLabel(spec); err != nil {
+		respondError(w, repoTokenErrorStatus(err), err.Error())
+		return
+	}
+	_, listing, _, err := knowledge.ListRepo(spec, s.repoAuth())
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -104,4 +89,15 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 		files = append(files, entry.Path)
 	}
 	respondSync(w, repoPreviewResponse{Files: files, Total: len(entries), Truncated: truncated})
+}
+
+// repoTokenErrorStatus maps a token choice error: a bad source, label or
+// binding is the request's fault (400); anything else, such as an unreadable
+// store, is the daemon's (500).
+func repoTokenErrorStatus(err error) int {
+	if errors.Is(err, knowledge.ErrTokenNotFound) || errors.Is(err, knowledge.ErrTokenBinding) ||
+		errors.Is(err, knowledge.ErrInvalidTokenLabel) || errors.Is(err, knowledge.ErrInvalidRepoSource) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }

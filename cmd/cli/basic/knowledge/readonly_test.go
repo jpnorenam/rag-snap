@@ -101,7 +101,7 @@ func TestReadOnlyBaseRefusesEveryChange(t *testing.T) {
 			return err
 		},
 		"batch ingest": func(ctx context.Context, c *OpenSearchClient) error {
-			return ProcessBatch(ctx, c, "http://tika.invalid", batch, true)
+			return ProcessBatch(ctx, c, "http://tika.invalid", batch, true, RepoAuth{})
 		},
 		"forget": func(ctx context.Context, c *OpenSearchClient) error {
 			_, err := c.ForgetSource(ctx, index, "README.md")

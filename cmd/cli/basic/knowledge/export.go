@@ -210,6 +210,10 @@ func ExportKnowledgeBase(ctx context.Context, client *OpenSearchClient, kbName s
 // and generation it was exported from; they are rewritten on import.
 var archiveRecordScope = []string{"kb", "generation", "index_name"}
 
+// archiveRecordPrivate lists the record fields that never leave this
+// machine: a repository ingest's token label names a local credential.
+var archiveRecordPrivate = []string{"token_label"}
+
 // exportRecords writes the generation's source and repository-group records
 // to path, one JSON object per line, without their base and generation. It
 // returns the number of source records written.
@@ -253,7 +257,8 @@ func (c *OpenSearchClient) exportRecords(ctx context.Context, generation, path s
 	return sources, f.Close()
 }
 
-// stripRecordScope removes the base/generation fields from a record and
+// stripRecordScope removes the base/generation fields and private fields
+// (archiveRecordPrivate) from a record and
 // returns it with its record type.
 func stripRecordScope(raw json.RawMessage) (line []byte, recordType string, err error) {
 	var doc map[string]any
@@ -261,6 +266,9 @@ func stripRecordScope(raw json.RawMessage) (line []byte, recordType string, err 
 		return nil, "", fmt.Errorf("decoding record: %w", err)
 	}
 	for _, k := range archiveRecordScope {
+		delete(doc, k)
+	}
+	for _, k := range archiveRecordPrivate {
 		delete(doc, k)
 	}
 	recordType, _ = doc["record_type"].(string)

@@ -57,3 +57,27 @@ func filterExistingBases(ctx context.Context, kc *knowledge.OpenSearchClient, wa
 	}
 	return kept, dropped
 }
+
+// repoTokensRelPath is the daemon's repository token store under $SNAP_COMMON,
+// root-owned with mode 600 (see knowledge.TokenStore).
+const repoTokensRelPath = "ragd/" + knowledge.RepoTokenFile
+
+// newRepoTokenStore opens the daemon's token store (temp-dir fallback
+// off-snap, as for the chat store).
+func newRepoTokenStore() *knowledge.TokenStore {
+	base := env.SnapCommon()
+	if base == "" {
+		base = os.TempDir()
+	}
+	return knowledge.NewTokenStore(filepath.Join(base, repoTokensRelPath))
+}
+
+// repoAuth is how the daemon chooses repository tokens: its own store, and
+// the repo.gitea.host setting read now so a change applies without a restart.
+func (s *Server) repoAuth() knowledge.RepoAuth {
+	auth := knowledge.RepoAuth{Store: s.repoTokens}
+	if s.ctx != nil {
+		auth.GiteaHost = knowledge.GiteaHostSetting(s.ctx.Config)
+	}
+	return auth
+}

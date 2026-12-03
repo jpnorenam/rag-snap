@@ -34,13 +34,14 @@ type repoIngestRow struct {
 type directRefresh struct {
 	client  *knowledge.OpenSearchClient
 	tikaURL string
+	auth    knowledge.RepoAuth
 }
 
 func (d directRefresh) run(ctx context.Context, base string, scope knowledge.RefreshScope, action string) (*knowledge.RefreshReport, error) {
 	label := actionLabel(action, base)
 	update, stop := common.StartUpdatableSpinner(label)
 	defer stop()
-	r := &knowledge.Refresher{Client: d.client, TikaURL: d.tikaURL, Progress: func(done, total int) {
+	r := &knowledge.Refresher{Client: d.client, TikaURL: d.tikaURL, Auth: d.auth, Progress: func(done, total int) {
 		if total > 0 {
 			update(fmt.Sprintf("%s (%d/%d)", label, done, total))
 		}
@@ -135,7 +136,11 @@ func (cmd *knowledgeCommand) refreshBackendFor() (refreshBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return directRefresh{client: client, tikaURL: apiURLs[tika]}, nil
+	auth, err := knowledge.LocalRepoAuth(cmd.Config)
+	if err != nil {
+		return nil, err
+	}
+	return directRefresh{client: client, tikaURL: apiURLs[tika], auth: auth}, nil
 }
 
 func actionLabel(action, base string) string {

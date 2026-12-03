@@ -24,7 +24,7 @@ func TestListRepoBuildsTheGroup(t *testing.T) {
 		return processing.RepoListing{Branch: "master"}, nil
 	}
 
-	g, listing, _, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "canonical/lxd", Path: "doc/", Extensions: []string{".md"}})
+	g, listing, _, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "canonical/lxd", Path: "doc/", Extensions: []string{".md"}}, RepoAuth{})
 	if err != nil || len(listing.Entries) != 1 {
 		t.Fatalf("github: %v, %+v", err, listing)
 	}
@@ -32,16 +32,16 @@ func TestListRepoBuildsTheGroup(t *testing.T) {
 		t.Errorf("github group: %+v", g)
 	}
 	// The same selection gives the same group id, so a re-ingest updates it.
-	again, _, _, _ := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "canonical/lxd", Path: "doc/", Extensions: []string{".md"}})
+	again, _, _, _ := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "canonical/lxd", Path: "doc/", Extensions: []string{".md"}}, RepoAuth{})
 	if again.GroupID != g.GroupID {
 		t.Error("the group id is not stable")
 	}
 
-	gt, _, _, err := ListRepo(RepoSpec{Kind: OriginGitea, Source: "https://opendev.org/openstack/nova", Extensions: []string{".rst"}})
+	gt, _, _, err := ListRepo(RepoSpec{Kind: OriginGitea, Source: "https://opendev.org/openstack/nova", Extensions: []string{".rst"}}, RepoAuth{})
 	if err != nil || gt.Origin.Location != "opendev.org/openstack/nova" || gt.Branch != "master" {
 		t.Errorf("gitea group: %+v, %v", gt, err)
 	}
-	if _, _, _, err := ListRepo(RepoSpec{Kind: "svn", Source: "x"}); err == nil {
+	if _, _, _, err := ListRepo(RepoSpec{Kind: "svn", Source: "x"}, RepoAuth{}); err == nil {
 		t.Error("an unknown kind was accepted")
 	}
 }
@@ -75,21 +75,21 @@ func TestListRepoAccessHint(t *testing.T) {
 	spec := RepoSpec{Kind: OriginGitHub, Source: "canonical/private"}
 
 	t.Setenv("GITHUB_TOKEN", "")
-	_, _, _, err := ListRepo(spec)
+	_, _, _, err := ListRepo(spec, RepoAuth{})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404 Not Found") || !strings.Contains(err.Error(), "GITHUB_TOKEN is not set") ||
 		!strings.Contains(err.Error(), "ragd service environment") || strings.Contains(err.Error(), "404 404") {
 		t.Errorf("without a token: %v", err)
 	}
 
 	t.Setenv("GITHUB_TOKEN", "tok")
-	if _, _, _, err := ListRepo(spec); err == nil || !strings.Contains(err.Error(), "check that the GITHUB_TOKEN in use can read it") {
+	if _, _, _, err := ListRepo(spec, RepoAuth{}); err == nil || !strings.Contains(err.Error(), "check that GITHUB_TOKEN can read it") {
 		t.Errorf("with a token: %v", err)
 	}
 
 	listGitHubRepo = func(_, _, _, _ string, _ []string, _ string) (processing.RepoListing, error) {
 		return processing.RepoListing{}, &processing.HTTPStatusError{Code: 500, Status: "500 Internal Server Error"}
 	}
-	if _, _, _, err := ListRepo(spec); err == nil || strings.Contains(err.Error(), "private") {
+	if _, _, _, err := ListRepo(spec, RepoAuth{}); err == nil || strings.Contains(err.Error(), "private") {
 		t.Errorf("a server error got an access hint: %v", err)
 	}
 }

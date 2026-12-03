@@ -99,7 +99,7 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 		return
 	}
 	name := r.PathValue("name")
-	refresher := &knowledge.Refresher{Client: client, TikaURL: s.clients.tikaURL()}
+	refresher := &knowledge.Refresher{Client: client, TikaURL: s.clients.tikaURL(), Auth: s.repoAuth()}
 	pending, err := refresher.Begin(r.Context(), name, knowledge.RefreshScope{SourceID: req.Source, GroupID: req.Group}, action)
 	if err != nil {
 		respondError(w, refreshErrorStatus(err), err.Error())

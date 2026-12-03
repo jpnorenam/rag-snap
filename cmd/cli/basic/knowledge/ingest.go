@@ -265,10 +265,16 @@ func (c *OpenSearchClient) RecordRepoGroup(ctx context.Context, indexName string
 	group.IngestedAt = ts
 	group.LastCheckedAt = ts // the repository was just listed
 	// Re-ingesting the same repository, branch, path and extensions rewrites
-	// its group record; it keeps the date the repository was first added.
+	// its group record; it keeps the date the repository was first added,
+	// and its token label unless the re-ingest names one.
 	var existing RepoGroup
-	if found, err := c.getRecord(ctx, recordID(generation, RecordTypeGroup, group.GroupID), &existing); err == nil && found && existing.IngestedAt != "" {
-		group.IngestedAt = existing.IngestedAt
+	if found, err := c.getRecord(ctx, recordID(generation, RecordTypeGroup, group.GroupID), &existing); err == nil && found {
+		if existing.IngestedAt != "" {
+			group.IngestedAt = existing.IngestedAt
+		}
+		if group.TokenLabel == "" {
+			group.TokenLabel = existing.TokenLabel
+		}
 	}
 	if err := c.IndexRepoGroup(ctx, group); err != nil {
 		return group, fmt.Errorf("recording repository group: %w", err)

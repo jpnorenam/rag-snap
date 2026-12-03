@@ -20,12 +20,13 @@ import (
 type ingestItem struct {
 	SourceID   string   `json:"source_id"`
 	URL        string   `json:"url,omitempty"`
-	Type       string   `json:"type,omitempty"`       // "", "url", "github", "gitea", "file"
-	Source     string   `json:"source,omitempty"`     // repo reference for github/gitea
-	Branch     string   `json:"branch,omitempty"`     // repo branch (github/gitea)
-	Path       string   `json:"path,omitempty"`       // repo subpath (github/gitea)
-	Extensions []string `json:"extensions,omitempty"` // repo file extensions (github/gitea)
-	Label      string   `json:"label,omitempty"`      // knowledge label; empty means the base default
+	Type       string   `json:"type,omitempty"`        // "", "url", "github", "gitea", "file"
+	Source     string   `json:"source,omitempty"`      // repo reference for github/gitea
+	Branch     string   `json:"branch,omitempty"`      // repo branch (github/gitea)
+	Path       string   `json:"path,omitempty"`        // repo subpath (github/gitea)
+	Extensions []string `json:"extensions,omitempty"`  // repo file extensions (github/gitea)
+	Label      string   `json:"label,omitempty"`       // knowledge label; empty means the base default
+	TokenLabel string   `json:"token_label,omitempty"` // stored repository token (github/gitea); empty uses the default
 	filePath   string   // server-side path to the staged upload; not from JSON
 	fileName   string   // the uploaded file's original name; not from JSON
 	cleanup    func()   // optional cleanup for crawled/uploaded temp files
@@ -128,7 +129,7 @@ func (s *Server) handleSourcesIngest(w http.ResponseWriter, r *http.Request) {
 		resources, true,
 		func(ctx context.Context, op *Operation) error {
 			defer cleanupItems(items)
-			return runIngest(ctx, op, client, tikaURL, index, items, force)
+			return runIngest(ctx, op, client, tikaURL, index, items, force, s.repoAuth())
 		},
 	)
 	if err != nil {
@@ -236,7 +237,7 @@ func (s *Server) collectUploadedItems(r *http.Request) ([]ingestItem, bool, erro
 
 // runIngest processes each item, updating operation progress and honoring
 // cancellation between items. Repo items expand into many files server-side.
-func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchClient, tikaURL, index string, items []ingestItem, force bool) error {
+func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchClient, tikaURL, index string, items []ingestItem, force bool, auth knowledge.RepoAuth) error {
 	total := len(items)
 	op.UpdateMetadata(map[string]any{"sources_total": total, "sources_done": 0})
 
@@ -244,7 +245,7 @@ func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchC
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := ingestOneItem(ctx, client, tikaURL, index, items[i], force); err != nil {
+		if err := ingestOneItem(ctx, client, tikaURL, index, items[i], force, auth); err != nil {
 			return fmt.Errorf("ingesting %q: %w", effectiveSourceID(items[i]), err)
 		}
 		op.UpdateMetadata(map[string]any{"sources_total": total, "sources_done": i + 1})
@@ -255,12 +256,12 @@ func runIngest(ctx context.Context, op *Operation, client *knowledge.OpenSearchC
 // ingestOneItem dispatches one item by type. github/gitea items expand into
 // multiple files; url/file items ingest a single source. In batch context an
 // already-completed source is skipped unless force is set.
-func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, item ingestItem, force bool) error {
+func ingestOneItem(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index string, item ingestItem, force bool, auth knowledge.RepoAuth) error {
 	switch item.Type {
 	case "github":
-		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitHub, item, force)
+		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitHub, item, force, auth)
 	case "gitea":
-		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitea, item, force)
+		return ingestRepo(ctx, client, tikaURL, index, knowledge.OriginGitea, item, force, auth)
 	case "url":
 		path, webMeta, cleanup, err := processing.CrawlURL(ctx, item.URL)
 		if err != nil {
@@ -315,19 +316,15 @@ func ingestResolvedFile(ctx context.Context, client *knowledge.OpenSearchClient,
 	return err
 }
 
-// ingestRepo lists a repository's matching files and ingests each. A missing
-// token fails the whole repository entry with the exact env-var hint.
-func ingestRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index, kind string, item ingestItem, force bool) error {
-	if os.Getenv(knowledge.RepoTokenEnv(kind)) == "" {
-		forge := "GitHub"
-		if kind == knowledge.OriginGitea {
-			forge = "Gitea"
-		}
-		return fmt.Errorf("%s ingestion requires the %s environment variable", forge, knowledge.RepoTokenEnv(kind))
-	}
+// ingestRepo lists a repository's matching files and ingests each, with the
+// item's labeled token or the default (see knowledge.RepoAuth). An unusable
+// label fails the entry before any request; a private repository read
+// without a token fails with a hint naming what to set.
+func ingestRepo(ctx context.Context, client *knowledge.OpenSearchClient, tikaURL, index, kind string, item ingestItem, force bool, auth knowledge.RepoAuth) error {
 	group, listing, token, err := knowledge.ListRepo(knowledge.RepoSpec{
 		Kind: kind, Source: item.Source, Branch: item.Branch, Path: item.Path, Extensions: item.Extensions,
-	})
+		TokenLabel: item.TokenLabel,
+	}, auth)
 	if err != nil {
 		return err
 	}

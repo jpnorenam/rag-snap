@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -19,6 +18,9 @@ type RepoSpec struct {
 	Branch     string
 	Path       string
 	Extensions []string
+	// TokenLabel names the stored token to read the repository with; empty
+	// uses the forge's default (see RepoAuth).
+	TokenLabel string
 }
 
 // The forge calls, replaceable in tests.
@@ -36,56 +38,47 @@ func RepoTokenEnv(kind string) string {
 	return "GITHUB_TOKEN"
 }
 
-// repoAccessHint explains a forge refusing a repository (404 included: a
-// private repository looks missing without access). It is "" for any other
-// error. The token comes from the environment of the process listing, which
-// for the UI and daemon mode is the ragd service, not the user's shell.
-func repoAccessHint(err error, kind, token string) string {
+// accessHint is hint when err is the forge refusing the repository (404
+// included: a private repository looks missing without access), else "".
+func accessHint(err error, hint string) string {
 	var status *processing.HTTPStatusError
 	if !errors.As(err, &status) || !status.Denied() {
 		return ""
 	}
-	env := RepoTokenEnv(kind)
-	if token == "" {
-		return fmt.Sprintf(" (the repository may be private: %s is not set where this ran; "+
-			"for the UI and daemon mode, set it in the ragd service environment)", env)
-	}
-	return fmt.Sprintf(" (the repository may be private or gone: check that the %s in use can read it)", env)
+	return hint
 }
 
 // ListRepo lists the files a repository selection matches now, and returns
-// the group record describing the selection (not yet stored) and the token
-// used, for fetching the files.
-func ListRepo(spec RepoSpec) (RepoGroup, processing.RepoListing, string, error) {
-	token := os.Getenv(RepoTokenEnv(spec.Kind))
+// the group record describing the selection (not yet stored, carrying the
+// spec's token label) and the token to fetch the files with, chosen by auth.
+// A labeled token outside its binding fails before any request.
+func ListRepo(spec RepoSpec, auth RepoAuth) (RepoGroup, processing.RepoListing, string, error) {
+	cred, err := auth.resolve(spec)
+	if err != nil {
+		return RepoGroup{}, processing.RepoListing{}, "", err
+	}
+	token := cred.token
+	var group RepoGroup
+	var listing processing.RepoListing
 	switch spec.Kind {
 	case OriginGitHub:
-		owner, repo, err := processing.ParseGitHubSource(spec.Source)
+		owner, repo, _ := processing.ParseGitHubSource(spec.Source) // checked by resolve
+		listing, err = listGitHubRepo(owner, repo, spec.Branch, spec.Path, spec.Extensions, token)
 		if err != nil {
-			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("parsing GitHub source: %w", err)
+			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("listing repository files: %w%s", err, accessHint(err, cred.hint))
 		}
-		listing, err := listGitHubRepo(owner, repo, spec.Branch, spec.Path, spec.Extensions, token)
-		if err != nil {
-			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("listing repository files: %w%s", err, repoAccessHint(err, spec.Kind, token))
-		}
-		group := NewRepoGroup(OriginGitHub, owner+"/"+repo, listing.Branch, spec.Path, spec.Extensions)
-		group.Source = spec.Source
-		return group, listing, token, nil
+		group = NewRepoGroup(OriginGitHub, owner+"/"+repo, listing.Branch, spec.Path, spec.Extensions)
 	case OriginGitea:
-		baseURL, owner, repo, err := processing.ParseGiteaSource(spec.Source)
+		baseURL, owner, repo, _ := processing.ParseGiteaSource(spec.Source)
+		listing, err = listGiteaRepo(baseURL, owner, repo, spec.Branch, spec.Path, spec.Extensions, token)
 		if err != nil {
-			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("parsing Gitea source: %w", err)
+			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("listing repository files: %w%s", err, accessHint(err, cred.hint))
 		}
-		listing, err := listGiteaRepo(baseURL, owner, repo, spec.Branch, spec.Path, spec.Extensions, token)
-		if err != nil {
-			return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("listing repository files: %w%s", err, repoAccessHint(err, spec.Kind, token))
-		}
-		group := NewRepoGroup(OriginGitea, processing.GiteaRepoNamespace(baseURL, owner, repo), listing.Branch, spec.Path, spec.Extensions)
-		group.Source = spec.Source
-		return group, listing, token, nil
-	default:
-		return RepoGroup{}, processing.RepoListing{}, "", fmt.Errorf("unsupported repository kind %q", spec.Kind)
+		group = NewRepoGroup(OriginGitea, processing.GiteaRepoNamespace(baseURL, owner, repo), listing.Branch, spec.Path, spec.Extensions)
 	}
+	group.Source = spec.Source
+	group.TokenLabel = spec.TokenLabel
+	return group, listing, token, nil
 }
 
 // SpecForGroup is the selection a recorded group was ingested with, on the
@@ -106,6 +99,7 @@ func SpecForGroup(g RepoGroup) RepoSpec {
 		Branch:     g.Branch,
 		Path:       g.PathFilter,
 		Extensions: g.Extensions,
+		TokenLabel: g.TokenLabel,
 	}
 }
 
