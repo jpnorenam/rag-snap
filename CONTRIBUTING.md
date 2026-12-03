@@ -51,15 +51,24 @@ make all                # tidy + fmt + vet + lint + test + build
 go test ./pkg/utils/ -run TestName   # run a single test
 ```
 
-There is **no test/lint gate in CI**, so please run `make all` locally before
-pushing.
+CI (`.github/workflows/ci.yml`) runs on every pull request: `golangci-lint`
+(pinned to v2.15.0), `go mod tidy -diff`, `go vet`, `go test` and
+`make spec-check`. The snap is only published to `edge` or `stable` when it
+passes. Run `make all` locally before pushing to catch failures early, with the
+same golangci-lint version as `ci.yml`.
 
 ### Building and validating the snap
 
 ```bash
-snapcraft -v
+SNAPCRAFT_BUILD_INFO=1 snapcraft pack -v
 sudo snap install --dangerous ./rag-cli_*.snap
 ```
+
+`SNAPCRAFT_BUILD_INFO=1` records `snap/manifest.yaml` (parts, sources, staged
+packages) in the snap, as `snapcore/action-build` does for the `edge` and
+`stable` builds. Keep it on any snap you upload to the store, for example to a
+branch such as `latest/edge/<name>`, so downstream images that stage it (the
+charmed rock) can trace what they were built from.
 
 > **Important:** in the snap, all configuration is read and written through
 > `snapctl` (see `pkg/storage/`), so `make run` / `go run` fail on

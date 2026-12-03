@@ -22,7 +22,7 @@ make lint           # golangci-lint run ./...  (config in .golangci.yml)
 make all            # tidy fmt vet lint test build
 go test ./pkg/utils/ -run TestName   # run a single test
 
-snapcraft -v        # build the .snap
+SNAPCRAFT_BUILD_INFO=1 snapcraft pack -v   # build the .snap, with build info (as CI does)
 sudo snap install --dangerous ./rag-cli_*.snap
 ```
 
