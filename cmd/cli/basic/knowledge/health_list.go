@@ -23,6 +23,10 @@ if (ref == 0) { return -1; }
 long age = (params.now - ref) / 86400000L;
 return age < 0 ? 0 : age;`
 
+// checkErrorExists matches sources whose last check or refresh failed; a
+// successful one clears the field.
+var checkErrorExists = map[string]any{"exists": map[string]any{"field": "check_error"}}
+
 // updateResults are the check results that make a source update available.
 var updateResults = []string{CheckUpdateAvailable, CheckRemovedUpstream}
 
@@ -97,17 +101,32 @@ func (c *OpenSearchClient) sourceAgesByGeneration(ctx context.Context, gens []st
 		"aggs": map[string]any{"gen": map[string]any{
 			"terms": map[string]any{"field": "generation", "size": len(gens)},
 			"aggs": map[string]any{
-				"failed": map[string]any{"filter": termFilter("status", StatusFailed)},
+				// Failed ingests, and finished sources whose last check or
+				// refresh could not read the origin: error, whatever their age.
+				"failed": map[string]any{"filter": map[string]any{"bool": map[string]any{
+					"should": []map[string]any{
+						termFilter("status", StatusFailed),
+						{"bool": map[string]any{
+							"filter":   []map[string]any{checkErrorExists},
+							"must_not": []map[string]any{termFilter("status", StatusProcessing)},
+						}},
+					},
+					"minimum_should_match": 1,
+				}}},
 				// Finished sources whose last check found the origin changed
 				// or gone: update available, whatever their age.
 				"update": map[string]any{"filter": map[string]any{"bool": map[string]any{
-					"filter":   []map[string]any{termsFilter("check_result", updateResults)},
-					"must_not": []map[string]any{termsFilter("status", []string{StatusFailed, StatusProcessing})},
+					"filter": []map[string]any{termsFilter("check_result", updateResults)},
+					"must_not": []map[string]any{
+						termsFilter("status", []string{StatusFailed, StatusProcessing}),
+						checkErrorExists,
+					},
 				}}},
 				"done": map[string]any{
 					"filter": map[string]any{"bool": map[string]any{"must_not": []map[string]any{
 						termsFilter("status", []string{StatusFailed, StatusProcessing}),
 						termsFilter("check_result", updateResults),
+						checkErrorExists,
 					}}},
 					"aggs": map[string]any{"age": map[string]any{"histogram": map[string]any{
 						"interval":      1,

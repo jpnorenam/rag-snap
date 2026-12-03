@@ -9,7 +9,7 @@
 
 - [x] 2.1 Batch YAML `token` field resolved from the per-user store; direct-mode refresh uses the per-user store and the group's label
 - [x] 2.2 Daemon: ingest entries accept `token_label`; repo preview accepts it; daemon refresh uses the daemon store; drop the hard default-token requirement
-- [ ] 2.3 Integration test: a labeled group's refresh reads with its token; an unknown label fails before any request
+- [x] 2.3 Integration test: a labeled group's refresh reads with its token; an unknown label fails before any request
 
 ## 3. API and CLI
 

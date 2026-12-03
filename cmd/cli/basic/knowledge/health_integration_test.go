@@ -182,10 +182,17 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 	add("broken", StatusFailed, 1)
 	add("busy", StatusProcessing, 1)
 	add("changed", StatusCompleted, 1)
+	add("unreadable", StatusCompleted, 1)
 	if err := c.EnsureCheckMapping(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.updateSourceFields(ctx, gen, "changed", map[string]any{"check_result": CheckUpdateAvailable}); err != nil {
+		t.Fatal(err)
+	}
+	// A failed check keeps its earlier result but is an error.
+	if err := c.updateSourceFields(ctx, gen, "unreadable", map[string]any{
+		"check_result": CheckUpdateAvailable, "check_error": "listing repository files: HTTP 404 Not Found",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	ten := 10
@@ -208,11 +215,11 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 	t.Logf("%d bases: list %v, source health %v added", len(bases), listed, time.Since(start))
 
 	// With a 10-day interval: fresh-1 and fresh-2 fresh, aging (25 days) and
-	// stale (45 days) both stale, broken error, changed update available,
-	// busy not counted.
+	// stale (45 days) both stale, broken and unreadable error, changed update
+	// available, busy not counted.
 	got, ok := health[alias]
 	want := BaseHealth{ReviewIntervalDays: 10, IntervalOverridden: true,
-		Counts: HealthCounts{Fresh: 2, Stale: 2, UpdateAvailable: 1, Error: 1}, Worst: HealthError}
+		Counts: HealthCounts{Fresh: 2, Stale: 2, UpdateAvailable: 1, Error: 2}, Worst: HealthError}
 	if !ok || got != want {
 		t.Fatalf("health = %+v (found %v), want %+v", got, ok, want)
 	}
@@ -243,7 +250,7 @@ func TestIntegrationSourceHealthByBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	warns := BaseWarnings([]string{alias}, statuses)
-	wantWarn := []BaseWarning{{Name: kb, Total: 6, Stale: 2, UpdateAvailable: 1, Error: 1}}
+	wantWarn := []BaseWarning{{Name: kb, Total: 7, Stale: 2, UpdateAvailable: 1, Error: 2}}
 	if !reflect.DeepEqual(warns, wantWarn) {
 		t.Errorf("warnings = %+v, want %+v", warns, wantWarn)
 	}

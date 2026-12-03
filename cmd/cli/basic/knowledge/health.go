@@ -109,7 +109,9 @@ func ComputeSourceHealth(m SourceMetadata, intervalDays int, now time.Time) *Sou
 	}
 	var state string
 	switch {
-	case m.Status == StatusFailed:
+	case m.Status == StatusFailed, m.CheckError != "":
+		// A failed ingest, or a last check or refresh that could not read
+		// the origin: either needs the user's attention before its age does.
 		state = HealthError
 	case m.HasUpdate():
 		state = HealthUpdateAvailable

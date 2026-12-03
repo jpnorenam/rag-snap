@@ -1289,7 +1289,7 @@ content is compared with its base's review interval:
 | `aging` | In the last quarter of the interval: review it soon |
 | `stale` | Older than the interval: review it, then re-ingest it or mark it as still right |
 | `update available` | Its last [check](#knowledge-check-and-knowledge-refresh) found the page or repository file changed, or the file gone upstream: refresh it |
-| `error` | Its last ingest failed |
+| `error` | Its last ingest failed, or its last check or refresh could not read its origin (for example a private repository without a token); a successful check clears it |
 
 A source's age runs from the later of when its content last changed and when it was last
 verified. With the default 30 days, a source is fresh up to 22 days old, aging from 23 to 30 and

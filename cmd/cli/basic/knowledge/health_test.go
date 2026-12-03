@@ -156,6 +156,13 @@ func TestSourceHealthUpdateAvailable(t *testing.T) {
 	if h := ComputeSourceHealth(failed, 30, healthNow); h.State != HealthError {
 		t.Errorf("failed: %+v", h)
 	}
+	// A last check that could not read the origin is an error too, even on
+	// a fresh source, and outranks the result it kept from before.
+	checkFailed := changed
+	checkFailed.CheckError = "listing repository files: HTTP 404 Not Found"
+	if h := ComputeSourceHealth(checkFailed, 30, healthNow); h.State != HealthError {
+		t.Errorf("check failed: %+v", h)
+	}
 	upToDate := SourceMetadata{Status: StatusCompleted, LastChangedAt: daysAgo(40), CheckResult: CheckUpToDate}
 	if h := ComputeSourceHealth(upToDate, 30, healthNow); h.State != HealthStale {
 		t.Errorf("up to date but old: %+v", h)

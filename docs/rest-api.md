@@ -427,7 +427,7 @@ its base's review interval:
 | `aging` | In the last quarter of the interval |
 | `stale` | Older than the interval |
 | `update_available` | Its last [check](#check-and-refresh) found the origin changed, or the file gone upstream; until refreshed, whatever its age |
-| `error` | Its ingest failed |
+| `error` | Its ingest failed, or its last check or refresh could not read its origin |
 
 Age runs from the later of `last_changed_at` and `last_verified_at` (else `ingested_at`), in
 whole days. A source still being ingested has no state. The interval is the base's own, when

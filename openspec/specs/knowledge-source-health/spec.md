@@ -10,8 +10,9 @@ whole, and let them confirm a source is still correct so its clock restarts.
 
 Every completed source in a custom (non-subscribed) base SHALL have a health state: `fresh`,
 `aging` or `stale`, from its age against its base's review interval, or `update available` when
-its last check found its origin changed or removed. A source whose ingest failed SHALL be
-`error`. A source still being ingested SHALL have no health state.
+its last check found its origin changed or removed. A source whose ingest failed, or whose last
+check or refresh could not read its origin, SHALL be `error` until a check or refresh succeeds. A
+source still being ingested SHALL have no health state.
 
 #### Scenario: Fresh source
 
@@ -23,6 +24,13 @@ its last check found its origin changed or removed. A source whose ingest failed
 
 - **WHEN** a source's ingest failed
 - **THEN** its state is `error`, whatever its age
+
+#### Scenario: Check could not read the origin
+
+- **GIVEN** a source of a private repository last changed 3 days ago
+- **WHEN** a check of its repository fails with HTTP 404
+- **THEN** its state is `error` and it is counted as an error in its base's summary
+- **AND** a later successful check returns it to a state from its age or check result
 
 #### Scenario: Ingest in progress
 
