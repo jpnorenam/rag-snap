@@ -154,6 +154,9 @@ export interface BatchItem {
   path?: string;
   extensions?: string[];
   label?: string;
+  // token_label names a stored repository token (github/gitea); unset uses
+  // the default token.
+  token_label?: string;
 }
 
 // listKnowledge fetches the available knowledge bases, sorted alphabetically by
@@ -293,9 +296,10 @@ export interface RepoPreview {
 }
 
 // previewRepo lists the files a github/gitea batch item would ingest, without
-// ingesting. Fails with the daemon's env-var hint when its token is missing.
+// ingesting. Fails when its token label is unknown or not bound to the
+// repository, or (for a private repository) with a hint naming the token.
 export async function previewRepo(
-  item: Pick<BatchItem, "type" | "source" | "branch" | "path" | "extensions">
+  item: Pick<BatchItem, "type" | "source" | "branch" | "path" | "extensions" | "token_label">
 ): Promise<RepoPreview> {
   const preview = await postSync<RepoPreview>("/1.0/knowledge/repo-preview", {
     type: item.type,
@@ -303,6 +307,7 @@ export async function previewRepo(
     branch: item.branch || undefined,
     path: item.path || undefined,
     extensions: item.extensions?.length ? item.extensions : undefined,
+    token_label: item.token_label || undefined,
   });
   return { ...preview, files: preview.files ?? [] };
 }
@@ -417,6 +422,8 @@ export interface RepoIngest {
   group_id: string;
   origin: { kind: string; location: string };
   source?: string;
+  // token_label is the stored token its checks use; unset is the default.
+  token_label?: string;
   branch: string;
   path_filter: string;
   extensions: string[] | null;
@@ -429,4 +436,30 @@ export interface RepoIngest {
 // listRepoIngests lists a base's repository ingests ([] when none).
 export async function listRepoIngests(name: string): Promise<RepoIngest[]> {
   return (await getSync<RepoIngest[] | null>(`/1.0/knowledge/${encodeURIComponent(name)}/groups`)) ?? [];
+}
+
+// RepoToken is a stored repository token as the daemon lists it: its label
+// and where it may be sent, never the token itself.
+export interface RepoToken {
+  label: string;
+  forge: "github" | "gitea";
+  host: string;
+  owner?: string;
+  last4: string;
+  added_at: string;
+}
+
+// listRepoTokens lists the daemon's repository tokens ([] when none). Tokens
+// are added only from the CLI (`rag-cli.rag k token add`).
+export async function listRepoTokens(): Promise<RepoToken[]> {
+  return (await getSync<RepoToken[] | null>("/1.0/repo-tokens")) ?? [];
+}
+
+// setRepoIngestToken sets a repository ingest's token label ("" for the
+// default token) without re-ingesting it.
+export async function setRepoIngestToken(name: string, groupId: string, label: string): Promise<void> {
+  await patchSync(
+    `/1.0/knowledge/${encodeURIComponent(name)}/groups/${encodeURIComponent(groupId)}`,
+    { token_label: label }
+  );
 }

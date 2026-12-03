@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import FileDropzone from "@/components/knowledge/FileDropzone";
+import RepoTokenSelect from "@/components/knowledge/RepoTokenSelect";
 import { ApiError, errorMessage } from "@/lib/api/envelope";
 import type { OperationView } from "@/lib/api/operations";
 import {
@@ -58,6 +59,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
   const branchId = useId();
   const pathId = useId();
   const extensionsId = useId();
+  const tokenId = useId();
   const labelId = useId();
   const forceId = useId();
   const { dialogRef, onKeyDown } = useModalDialog(onClose);
@@ -72,6 +74,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
   const [repoPath, setRepoPath] = useState("");
   const [extensionsText, setExtensionsText] = useState("");
   const [extensions, setExtensions] = useState<string[]>([]);
+  const [tokenLabel, setTokenLabel] = useState("");
   const [label, setLabel] = useState("");
   const [force, setForce] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +135,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
           branch: branch.trim() || undefined,
           path: repoPath.trim() || undefined,
           extensions: repo.exts,
+          token_label: tokenLabel || undefined,
         })
       );
     } catch (e) {
@@ -183,6 +187,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
               path: repoPath.trim() || undefined,
               extensions: (repo as { exts: string[] }).exts,
               label: trimmedLabel || undefined,
+              token_label: tokenLabel || undefined,
             },
           ],
           force
@@ -245,6 +250,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
                       setMode(tab.value);
                       setError(null);
                       setPreview(null);
+                      setTokenLabel(""); // labels belong to one forge
                     }}
                   />
                   <span className="p-radio__label">{tab.text}</span>
@@ -300,11 +306,22 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
                   <p className="p-form-validation__message">{error}</p>
                 ) : (
                   <p className="p-form-help-text">
-                    Files are fetched with the daemon’s{" "}
-                    <code>{mode === "github" ? "GITHUB_TOKEN" : "GITEA_TOKEN"}</code> environment
-                    variable.
+                    {mode === "github" ? "owner/repo, or its GitHub URL." : "The repository’s full URL."}
                   </p>
                 )}
+              </div>
+
+              <div className="p-form__group">
+                <label htmlFor={tokenId}>Token</label>
+                <RepoTokenSelect
+                  id={tokenId}
+                  forge={mode}
+                  value={tokenLabel}
+                  onChange={(l) => {
+                    setTokenLabel(l);
+                    invalidatePreview();
+                  }}
+                />
               </div>
 
               <div className="p-form__group">

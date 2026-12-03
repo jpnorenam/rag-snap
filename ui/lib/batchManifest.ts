@@ -12,6 +12,8 @@ export interface PreviewEntry {
   source: string;
   unsupported?: string;
   warning?: string;
+  // token is a repository job's token label, when it names one.
+  token?: string;
 }
 
 // BuilderJob is the builder's editable view of one manifest job, keyed by the
@@ -32,6 +34,8 @@ export interface BuilderJob {
   path: string;
   extensions: string[];
   label: string;
+  // token is a repository job's stored token label ("" for the default).
+  token: string;
 }
 
 // FILE_JOB_UNSUPPORTED explains why local `file` jobs cannot run over the API.
@@ -67,6 +71,7 @@ interface RawJob {
   path?: string;
   extensions?: string[];
   label?: string;
+  token?: string;
   // unknownKeys collects manifest keys this reader does not model, so they can be
   // reported rather than dropped without trace.
   unknownKeys?: string[];
@@ -143,6 +148,7 @@ export function builderJobToBatchItem(job: BuilderJob): BatchItem | null {
     path: job.path || undefined,
     extensions: job.extensions.length > 0 ? job.extensions : undefined,
     label: job.label || undefined,
+    token_label: job.token || undefined,
   };
 }
 
@@ -197,6 +203,9 @@ export function parseBatchManifest(
       case "label":
         job.label = stripQuotes(value);
         break;
+      case "token":
+        job.token = stripQuotes(value);
+        break;
       default:
         // Never drop a key on the floor: an unmodelled field is something the
         // operator wrote and expects to take effect, so it is reported.
@@ -249,6 +258,7 @@ export function parseBatchManifest(
       path: job.path ?? "",
       extensions: job.extensions ?? [],
       label: job.label ?? "",
+      token: job.token ?? "",
     });
     // Index names are lower-cased (knowledge.FullIndexName), so a target naming
     // the destination in another case is the same base, not a mismatch.
@@ -287,6 +297,7 @@ export function parseBatchManifest(
       type: mapped,
       source,
       warning: [targetIssue, unknownIssue].filter(Boolean).join(" ") || undefined,
+      token: mapped !== "url" && job.token ? job.token : undefined,
     });
     if (mapped === "url") {
       items.push({ type: "url", url: source, source_id: job.name, label: job.label });
@@ -299,6 +310,7 @@ export function parseBatchManifest(
         path: job.path,
         extensions: job.extensions,
         label: job.label,
+        token_label: job.token || undefined,
       });
     }
   }
@@ -323,6 +335,7 @@ export function serializeBatchManifest(jobs: BuilderJob[]): string {
       fields.push(`extensions: [${job.extensions.map(yamlScalar).join(", ")}]`);
     }
     if (job.label) fields.push(`label: ${yamlScalar(job.label)}`);
+    if (job.token) fields.push(`token: ${yamlScalar(job.token)}`);
     out.push(`  - ${fields[0]}`);
     for (const field of fields.slice(1)) out.push(`    ${field}`);
   }

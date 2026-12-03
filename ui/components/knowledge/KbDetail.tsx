@@ -8,6 +8,7 @@ import IngestModal from "@/components/knowledge/IngestModal";
 import BatchIngestModal from "@/components/knowledge/BatchIngestModal";
 import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
+import RepoIngestTokenModal from "@/components/knowledge/RepoIngestTokenModal";
 import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
 import PublishModal from "@/components/knowledge/PublishModal";
 import SourceHealthLabel from "@/components/common/SourceHealthLabel";
@@ -88,6 +89,8 @@ export default function KbDetail({ name, notify }: Props) {
   const [showBatch, setShowBatch] = useState(false);
   const [showEditLabel, setShowEditLabel] = useState(false);
   const [metaTarget, setMetaTarget] = useState<SourceMetadata | null>(null);
+  // tokenTarget is the repository ingest whose token is being changed.
+  const [tokenTarget, setTokenTarget] = useState<RepoIngest | null>(null);
   const [forgetTarget, setForgetTarget] = useState<SourceMetadata | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -713,6 +716,7 @@ export default function KbDetail({ name, notify }: Props) {
                   <th className="kb-ingests__col--branch">Branch</th>
                   <th>Path and extensions</th>
                   <th className="u-align--right kb-ingests__col--files">Files</th>
+                  <th>Token</th>
                   <th>Last check</th>
                   {canRefresh && <th className="u-align--right kb__actions-col">Actions</th>}
                 </tr>
@@ -732,6 +736,7 @@ export default function KbDetail({ name, notify }: Props) {
                       )}
                     </td>
                     <td className="u-align--right">{g.files}</td>
+                    <td>{g.token_label || <span className="u-text--muted">Default</span>}</td>
                     <td title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
                       {!g.check ? (
                         <span className="u-text--muted">Never checked</span>
@@ -770,6 +775,14 @@ export default function KbDetail({ name, notify }: Props) {
                           >
                             Refresh
                           </button>
+                          <button
+                            type="button"
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            aria-label={`Change the token for ${g.origin.location}`}
+                            onClick={() => setTokenTarget(g)}
+                          >
+                            Token
+                          </button>
                         </div>
                       </td>
                     )}
@@ -792,6 +805,23 @@ export default function KbDetail({ name, notify }: Props) {
             notify({ kind: "positive", message: `Publishing “${name}” to Google Drive…` });
           }}
           onClose={() => setShowPublish(false)}
+        />
+      )}
+
+      {tokenTarget && (
+        <RepoIngestTokenModal
+          name={name}
+          ingest={tokenTarget}
+          onSaved={(label) => {
+            const id = tokenTarget.group_id;
+            setTokenTarget(null);
+            setIngests((list) => list?.map((g) => (g.group_id === id ? { ...g, token_label: label || undefined } : g)) ?? list);
+            notify({
+              kind: "positive",
+              message: `${tokenTarget.origin.location} now uses ${label ? `the “${label}” token` : "the default token"}. Check it to confirm access.`,
+            });
+          }}
+          onClose={() => setTokenTarget(null)}
         />
       )}
 

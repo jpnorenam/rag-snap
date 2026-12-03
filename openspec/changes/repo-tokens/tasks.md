@@ -19,8 +19,8 @@
 
 ## 4. UI
 
-- [ ] 4.1 API client (`repoTokens`, `setGroupToken`), token `<select>` in the repository ingest form with the empty state, token in the batch preview
-- [ ] 4.2 Repository ingests table: Token column and a change-token modal; UI tests for the option filtering
+- [x] 4.1 API client (`repoTokens`, `setGroupToken`), token `<select>` in the repository ingest form with the empty state, token in the batch preview
+- [x] 4.2 Repository ingests table: Token column and a change-token modal; UI tests for the option filtering
 
 ## 5. Docs and checks
 

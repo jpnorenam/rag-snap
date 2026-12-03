@@ -46,6 +46,7 @@ test("parses all job types with their fields, including label", () => {
     path: "docs/",
     extensions: [".md", ".rst"],
     label: "docs",
+    token: "",
   });
   assert.equal(items[0].type, "github");
   assert.equal(items[0].label, "docs");
@@ -64,6 +65,7 @@ test("parse(serialize(jobs)) round-trips builder jobs exactly", () => {
       path: "docs/how-to/",
       extensions: [".md", ".rst"],
       label: "docs",
+      token: "",
     },
     {
       name: "",
@@ -74,6 +76,7 @@ test("parse(serialize(jobs)) round-trips builder jobs exactly", () => {
       path: "",
       extensions: [".go"],
       label: "",
+      token: "work",
     },
     {
       name: "faq: common questions", // colon forces quoting
@@ -84,6 +87,7 @@ test("parse(serialize(jobs)) round-trips builder jobs exactly", () => {
       path: "",
       extensions: [],
       label: "faq",
+      token: "",
     },
   ];
   const { jobs: reparsed, error } = parseBatchManifest(serializeBatchManifest(jobs));
@@ -100,7 +104,7 @@ test("round-trips a parsed CLI manifest through the builder model", () => {
 
 test("serializes empty optionals by omission", () => {
   const yaml = serializeBatchManifest([
-    { name: "", type: "url", source: "https://a.example", targetKB: "", branch: "", path: "", extensions: [], label: "" },
+    { name: "", type: "url", source: "https://a.example", targetKB: "", branch: "", path: "", extensions: [], label: "", token: "" },
   ]);
   assert.equal(yaml.includes("branch"), false);
   assert.equal(yaml.includes("extensions"), false);
@@ -119,6 +123,7 @@ test("builderJobToBatchItem maps repo jobs and rejects file jobs", () => {
     path: "p/",
     extensions: [".md"],
     label: "l",
+    token: "canonical",
   });
   assert.deepEqual(repo, {
     type: "github",
@@ -128,6 +133,7 @@ test("builderJobToBatchItem maps repo jobs and rejects file jobs", () => {
     path: "p/",
     extensions: [".md"],
     label: "l",
+    token_label: "canonical",
   });
 
   const url = builderJobToBatchItem({
@@ -139,11 +145,12 @@ test("builderJobToBatchItem maps repo jobs and rejects file jobs", () => {
     path: "",
     extensions: [],
     label: "",
+    token: "",
   });
   assert.deepEqual(url, { type: "url", url: "https://a.example", source_id: undefined, label: undefined });
 
   assert.equal(
-    builderJobToBatchItem({ name: "", type: "file", source: "/tmp/x.pdf", targetKB: "", branch: "", path: "", extensions: [], label: "" }),
+    builderJobToBatchItem({ name: "", type: "file", source: "/tmp/x.pdf", targetKB: "", branch: "", path: "", extensions: [], label: "", token: "" }),
     null
   );
 });
@@ -167,6 +174,7 @@ test("round-trips values whose YAML form needs escaping", () => {
       path: "docs\\windows",
       extensions: [],
       label: "yes",
+      token: "",
     },
   ];
   const { jobs: reparsed, error } = parseBatchManifest(serializeBatchManifest(jobs));
@@ -251,4 +259,23 @@ jobs:
 `);
   assert.equal(items.length, 1);
   assert.match(preview[0].warning ?? "", /future_field/);
+});
+
+test("a repository job's token is carried to the item and shown in the preview", () => {
+  const manifest = `version: "1"
+jobs:
+  - type: github-repo
+    source: canonical/maas-bot
+    extensions: [".md"]
+    token: canonical
+  - type: url
+    source: https://example.com
+`;
+  const { items, preview, jobs } = parseBatchManifest(manifest);
+  assert.equal(jobs[0].token, "canonical");
+  assert.equal(items[0].token_label, "canonical");
+  assert.equal(preview[0].token, "canonical");
+  assert.equal(items[1].token_label, undefined);
+  assert.equal(preview[1].token, undefined);
+  assert.match(serializeBatchManifest(jobs), /token: canonical/);
 });

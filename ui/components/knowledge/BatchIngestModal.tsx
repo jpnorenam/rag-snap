@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import FileDropzone from "@/components/knowledge/FileDropzone";
+import RepoTokenSelect from "@/components/knowledge/RepoTokenSelect";
 import { normalizeExtensions } from "@/components/knowledge/IngestModal";
 import { errorMessage } from "@/lib/api/envelope";
 import type { OperationView } from "@/lib/api/operations";
@@ -66,7 +67,7 @@ let nextRowId = 0;
 
 // emptyJob returns a fresh builder job of the given type.
 function emptyJob(type: BuilderJob["type"] = "url"): BuilderJob {
-  return { name: "", type, source: "", targetKB: "", branch: "", path: "", extensions: [], label: "" };
+  return { name: "", type, source: "", targetKB: "", branch: "", path: "", extensions: [], label: "", token: "" };
 }
 
 // newRow wraps a job as a row, seeding the extensions text from the job so a job
@@ -221,6 +222,7 @@ export default function BatchIngestModal({ name, onStarted, onClose }: Props) {
         branch: job.branch.trim() || undefined,
         path: job.path.trim() || undefined,
         extensions: job.extensions,
+        token_label: job.token || undefined,
       });
       setJobPreviews((prev) => ({ ...prev, [id]: { result } }));
     } catch (e) {
@@ -364,6 +366,9 @@ export default function BatchIngestModal({ name, onStarted, onClose }: Props) {
                               {entry.unsupported && (
                                 <span className="u-text--muted p-text--small"> — {entry.unsupported}</span>
                               )}
+                              {entry.token && (
+                                <span className="u-text--muted p-text--small"> — token {entry.token}</span>
+                              )}
                               {entry.warning && (
                                 <span className="u-text--muted p-text--small"> — {entry.warning}</span>
                               )}
@@ -435,7 +440,8 @@ export default function BatchIngestModal({ name, onStarted, onClose }: Props) {
                       <select
                         id={`${titleId}-type-${id}`}
                         value={job.type}
-                        onChange={(e) => updateRow(id, { type: e.target.value as BuilderJob["type"] })}
+                        // A token label belongs to one forge.
+                        onChange={(e) => updateRow(id, { type: e.target.value as BuilderJob["type"], token: "" })}
                       >
                         <option value="url">url</option>
                         <option value="github-repo">github-repo</option>
@@ -520,6 +526,15 @@ export default function BatchIngestModal({ name, onStarted, onClose }: Props) {
                           {errs.extensions && (
                             <p className="p-form-validation__message">{errs.extensions}</p>
                           )}
+                        </div>
+                        <div className="p-form__group">
+                          <label htmlFor={`${titleId}-token-${id}`}>Token</label>
+                          <RepoTokenSelect
+                            id={`${titleId}-token-${id}`}
+                            forge={job.type === "gitea-repo" ? "gitea" : "github"}
+                            value={job.token}
+                            onChange={(token) => updateRow(id, { token })}
+                          />
                         </div>
                         <div className="p-form__group">
                           <button
