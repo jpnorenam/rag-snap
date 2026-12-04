@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Notice } from "@/components/KnowledgeScreen";
@@ -48,6 +48,7 @@ import {
   healthText,
   intervalText,
   failureText,
+  pendingUpdatesText,
   refreshable,
   reportText,
 } from "@/lib/sourceHealth";
@@ -56,6 +57,7 @@ import { knowledgeTabHref } from "@/lib/knowledgeTabs";
 import { healthWarning } from "@/lib/baseWarnings";
 import { publishedText, uploadProgressText } from "@/lib/publish";
 import type { PublishReport } from "@/lib/api/knowledge";
+import { NO_TOKEN } from "@/lib/repoTokens";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -85,6 +87,8 @@ export default function KbDetail({ name, notify }: Props) {
   const [metaTarget, setMetaTarget] = useState<SourceMetadata | null>(null);
   // tokenTarget is the repository ingest whose token is being changed.
   const [tokenTarget, setTokenTarget] = useState<RepoIngest | null>(null);
+  const checkTipId = useId();
+  const applyTipId = useId();
   const [forgetTarget, setForgetTarget] = useState<SourceMetadata | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -321,6 +325,11 @@ export default function KbDetail({ name, notify }: Props) {
   const hasHealth = HEALTH_STATES.some((h) => counts[h] > 0);
   const shownSources = sources ? filterByState(sources, shownStates) : null;
   const canRefresh = actions.forget && ((sources ?? []).some(refreshable) || (ingests ?? []).length > 0);
+  // What the last checks found to apply: changed (or removed) sources, and
+  // files new to a repository ingest. Updating is offered only then.
+  const changed = counts.update_available;
+  const newFiles = (ingests ?? []).reduce((n, g) => n + (g.check && !g.check.error ? g.check.added_upstream : 0), 0);
+  const pendingText = pendingUpdatesText(changed, newFiles);
 
   return (
     <>
@@ -330,12 +339,40 @@ export default function KbDetail({ name, notify }: Props) {
         </Link>
       </div>
 
+      <div className="kb-detail__title-row">
+        <h2 className="u-no-margin--bottom">
+          {name}
+          <BaseStateBadge state={state} />
+        </h2>
+        {canRefresh && (
+          <button
+            type="button"
+            className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+            aria-describedby={checkTipId}
+            disabled={runningRefresh}
+            onClick={() => void startRefresh("check")}
+          >
+            {runningRefresh ? (
+              <>
+                <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
+              </>
+            ) : (
+              <>
+                <ActionIcon name="check" />
+                Check for changes
+              </>
+            )}
+            <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
+              Compares every web page and repository in this base with its origin. Nothing is
+              re-ingested: changed sources are marked Update available, and you choose when to update
+              them.
+            </span>
+          </button>
+        )}
+      </div>
+
       <div className="kb__header">
         <div className="kb-detail__heading">
-          <h2 className="u-no-margin--bottom">
-            {name}
-            <BaseStateBadge state={state} />
-          </h2>
           {state !== "legacy" && (
             <div className="kb-detail__summary">
               <p className="u-text--muted p-text--small u-no-margin--bottom">
@@ -399,36 +436,6 @@ export default function KbDetail({ name, notify }: Props) {
               </button>
             </div>
           )}
-          {canRefresh && (
-            <div className="kb__action-group" role="group" aria-label="Keep sources up to date">
-              <button
-                type="button"
-                className="p-button u-no-margin--bottom action-button"
-                disabled={runningRefresh}
-                onClick={() => void startRefresh("check")}
-              >
-                {runningRefresh ? (
-                  <>
-                    <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
-                  </>
-                ) : (
-                  <>
-                    <ActionIcon name="check" />
-                    Check for updates
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                className="p-button u-no-margin--bottom action-button"
-                disabled={runningRefresh}
-                onClick={() => void startRefresh("refresh")}
-              >
-                <ActionIcon name="refresh" />
-                Refresh
-              </button>
-            </div>
-          )}
           {(actions.export || (actions.forget && (sources ?? []).length > 0)) && (
             <div className="kb__action-group" role="group" aria-label="Share this base">
               {actions.export && (
@@ -460,6 +467,32 @@ export default function KbDetail({ name, notify }: Props) {
           )}
         </div>
       </div>
+
+      {canRefresh && pendingText && (
+        <div className="p-notification--information kb-updates" role="status">
+          <div className="p-notification__content">
+            <p className="p-notification__message">{pendingText}</p>
+            <div className="p-notification__meta">
+              <div className="p-notification__actions">
+                <button
+                  type="button"
+                  className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+                  aria-describedby={applyTipId}
+                  disabled={runningRefresh}
+                  onClick={() => void startRefresh("refresh")}
+                >
+                  <ActionIcon name="refresh" />
+                  Apply updates
+                  <span className="p-tooltip__message" role="tooltip" id={applyTipId}>
+                    Re-ingests the changed sources, adds the new repository files and removes the ones
+                    deleted upstream. Unchanged sources are not re-embedded.
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {detail?.subscription && (
         <div className="p-notification--information" role="status">
@@ -644,10 +677,13 @@ export default function KbDetail({ name, notify }: Props) {
             const id = tokenTarget.group_id;
             setTokenTarget(null);
             setIngests((list) => list?.map((g) => (g.group_id === id ? { ...g, token_label: label || undefined } : g)) ?? list);
+            const choice = label === NO_TOKEN ? "no token" : label ? `the “${label}” token` : "the default token";
             notify({
               kind: "positive",
-              message: `${tokenTarget.origin.location} now uses ${label ? `the “${label}” token` : "no token"}. Check it to confirm access.`,
+              message: `${tokenTarget.origin.location} now uses ${choice}. Check it to confirm access.`,
             });
+            // The daemon says which token is now in use.
+            void load();
           }}
           onClose={() => setTokenTarget(null)}
         />

@@ -165,6 +165,7 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge token add <label> --github\|--gitea <host>` | Store a repository token under a label, bound to where it may be sent |
 | `knowledge token list` / `remove <label>` | List tokens (never their values) / remove one |
 | `knowledge token assign <name> <group-id> <label>` | Choose the token a repository ingest is checked and refreshed with |
+| `knowledge token default <label>` | Make a token the default for its forge (GitHub or Gitea) |
 
 ---
 
@@ -1454,7 +1455,8 @@ one for others, or two Gitea servers).
 rag-cli.rag knowledge token add <label> (--github | --gitea <host>) [--owner <owner>] [--local]
 rag-cli.rag knowledge token list [--local]
 rag-cli.rag knowledge token remove <label> [--local]
-rag-cli.rag knowledge token assign <knowledge_base_name> <group-id> (<label> | --clear) [--local]
+rag-cli.rag knowledge token assign <knowledge_base_name> <group-id> (<label> | none | --default) [--local]
+rag-cli.rag knowledge token default (<label> | --clear --github|--gitea) [--local]
 ```
 
 Each token is **bound** to where it may be sent: GitHub (`--github`), or one Gitea server
@@ -1475,26 +1477,40 @@ Stored token 'canonical' (…k3Qz) in ragd, for github.com (owner canonical).
 $ gh auth token | rag-cli.rag knowledge token add mine --github
 Stored token 'mine' (…9fA2) in ragd, for github.com.
 
+$ rag-cli.rag knowledge token default canonical
+Token 'canonical' is now the default github token in ragd.
+
 $ rag-cli.rag knowledge token list
-LABEL      FORGE   HOST        OWNER      TOKEN  ADDED
-canonical  github  github.com  canonical  …k3Qz  2026-12-03 10:12:40
-mine       github  github.com  -          …9fA2  2026-12-03 10:13:05
+LABEL      FORGE   HOST        OWNER      TOKEN  ADDED                DEFAULT
+canonical  github  github.com  canonical  …k3Qz  2026-12-03 10:12:40  yes
+mine       github  github.com  -          …9fA2  2026-12-03 10:13:05  -
 ```
 
-**Choosing a token.** A repository ingest records the label it was ingested with: `token:` in a
-[batch job](#knowledge-ingest---batch), or the **Token** choice in the UI. Its checks and refreshes use it. A
+**Default tokens.** One GitHub and one Gitea token can be the default (`knowledge token default
+<label>`; `--clear --github` or `--clear --gitea` removes it). Every repository ingest starts on its
+forge's default: changing the default changes the token they all use, with nothing to re-ingest.
+The default is only sent where its binding allows: a GitHub default bound to the owner
+`canonical` reads `canonical/…` repositories, and the others are read without a token. With no
+default set, those ingests are read without a token, which is all a public repository needs.
+
+**Choosing a token.** An ingest can instead name a label (`token:` in a
+[batch job](#knowledge-ingest---batch), or the **Token** choice in the UI), or `none` to always be
+read without a token, even when a default is set. Its checks and refreshes use that choice. A
 re-ingest without a label keeps the one recorded. `assign` changes it on an existing ingest without
-re-ingesting (the ID is in `knowledge list <base> --groups`); `--clear` reads it without a token again:
+re-ingesting (the ID is in `knowledge list <base> --groups`); `--default` returns it to the
+forge's default:
 
 ```bash
 $ rag-cli.rag knowledge token assign maas 31f4365cb2284775 canonical
 Repository ingest 31f4365cb2284775 of 'maas' now uses token 'canonical'.
+
+$ rag-cli.rag knowledge token assign maas 0a1b2c3d4e5f6a7b none
+Repository ingest 0a1b2c3d4e5f6a7b of 'maas' is now read without a token.
 ```
 
-**No default token.** An ingest without a label is read without a token, which is all a public
-repository needs. The `GITHUB_TOKEN` and `GITEA_TOKEN` environment variables are not used: if you
-relied on one for private repositories, add the token with `knowledge token add` and choose it for
-those ingests (`knowledge token assign`).
+`knowledge list <base> --groups` shows each ingest's token: its label, `none`, `<label>
+(default)` when the default reads it, or `default: none` when no default applies. The
+`GITHUB_TOKEN` and `GITEA_TOKEN` environment variables are never used.
 
 **Where tokens are kept.** Each process that reads repositories has its own store, a file only its
 owner can read (mode 600; a store others can read is refused):
@@ -1506,7 +1522,7 @@ owner can read (mode 600; a store others can read is refused):
 
 Everyone allowed to use `ragd` can ingest with the tokens in its store, as with its environment;
 the binding limits where they can be sent. Tokens can be added or removed only from the CLI: the
-browser UI lists labels but cannot add, change or read a token. Exported and published archives
+browser UI lists labels and can choose the default, but cannot add, change or read a token. Exported and published archives
 never carry token labels.
 
 ---

@@ -21,6 +21,7 @@
 
 - [x] 4.1 API client (`repoTokens`, `setGroupToken`), token `<select>` in the repository ingest form with the empty state, token in the batch preview
 - [x] 4.2 Repository ingests table: Token column and a change-token modal; UI tests for the option filtering
+- [x] 4.3 Default tokens: one per forge in the store (`knowledge token default`, `PUT/DELETE /1.0/repo-token-defaults/<forge>`), `none` label, `token_in_use`/`token_default` on ingest views, the Token button highlighted with the token in its tooltip, "make default" in the token dialog
 
 ## 5. Docs and checks
 

@@ -26,6 +26,8 @@ type tokenBackend interface {
 	put(ctx context.Context, t knowledge.RepoToken) (knowledge.RepoTokenInfo, error)
 	remove(ctx context.Context, label string) error
 	assign(ctx context.Context, base, groupID, label string) error
+	setDefault(ctx context.Context, forge, label string) error
+	clearDefault(ctx context.Context, forge string) error
 }
 
 // tokenBackendFor uses ragd's store when the daemon runs and local is not
@@ -54,7 +56,7 @@ func (d daemonTokens) list(ctx context.Context) ([]knowledge.RepoTokenInfo, erro
 	}
 	out := make([]knowledge.RepoTokenInfo, 0, len(list))
 	for _, t := range list {
-		out = append(out, knowledge.RepoTokenInfo{Label: t.Label, Forge: t.Forge, Host: t.Host, Owner: t.Owner, Last4: t.Last4, AddedAt: t.AddedAt})
+		out = append(out, knowledge.RepoTokenInfo{Label: t.Label, Forge: t.Forge, Host: t.Host, Owner: t.Owner, Last4: t.Last4, AddedAt: t.AddedAt, Default: t.Default})
 	}
 	return out, nil
 }
@@ -64,7 +66,7 @@ func (d daemonTokens) put(ctx context.Context, t knowledge.RepoToken) (knowledge
 	if err != nil {
 		return knowledge.RepoTokenInfo{}, err
 	}
-	return knowledge.RepoTokenInfo{Label: info.Label, Forge: info.Forge, Host: info.Host, Owner: info.Owner, Last4: info.Last4, AddedAt: info.AddedAt}, nil
+	return knowledge.RepoTokenInfo{Label: info.Label, Forge: info.Forge, Host: info.Host, Owner: info.Owner, Last4: info.Last4, AddedAt: info.AddedAt, Default: info.Default}, nil
 }
 
 func (d daemonTokens) remove(ctx context.Context, label string) error {
@@ -73,6 +75,14 @@ func (d daemonTokens) remove(ctx context.Context, label string) error {
 
 func (d daemonTokens) assign(ctx context.Context, base, groupID, label string) error {
 	return d.dc.SetRepoIngestToken(ctx, base, groupID, label)
+}
+
+func (d daemonTokens) setDefault(ctx context.Context, forge, label string) error {
+	return d.dc.SetRepoTokenDefault(ctx, forge, label)
+}
+
+func (d daemonTokens) clearDefault(ctx context.Context, forge string) error {
+	return d.dc.ClearRepoTokenDefault(ctx, forge)
 }
 
 type localTokens struct {
@@ -92,6 +102,22 @@ func (l *localTokens) put(_ context.Context, t knowledge.RepoToken) (knowledge.R
 
 func (l *localTokens) remove(_ context.Context, label string) error {
 	return l.auth.Store.Delete(label)
+}
+
+func (l *localTokens) setDefault(_ context.Context, forge, label string) error {
+	t, err := l.auth.Store.Get(label)
+	if err != nil {
+		return err
+	}
+	if t.Forge != forge {
+		return fmt.Errorf("%w: token %q is for %s, not %s", knowledge.ErrTokenBinding, label, t.Forge, forge)
+	}
+	_, err = l.auth.Store.SetDefault(label)
+	return err
+}
+
+func (l *localTokens) clearDefault(_ context.Context, forge string) error {
+	return l.auth.Store.ClearDefault(forge)
 }
 
 func (l *localTokens) assign(ctx context.Context, base, groupID, label string) error {
@@ -146,13 +172,17 @@ func printRepoTokens(w io.Writer, where string, list []knowledge.RepoTokenInfo) 
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "LABEL\tFORGE\tHOST\tOWNER\tTOKEN\tADDED")
+	_, _ = fmt.Fprintln(tw, "LABEL\tFORGE\tHOST\tOWNER\tTOKEN\tADDED\tDEFAULT")
 	for _, t := range list {
 		owner := t.Owner
 		if owner == "" {
 			owner = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t…%s\t%s\n", t.Label, t.Forge, t.Host, owner, t.Last4, t.AddedAt)
+		def := "-"
+		if t.Default {
+			def = "yes"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t…%s\t%s\t%s\n", t.Label, t.Forge, t.Host, owner, t.Last4, t.AddedAt, def)
 	}
 	_ = tw.Flush()
 }
@@ -163,9 +193,12 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 		Use:   "token",
 		Short: "Manage labeled repository tokens and which one each repository ingest uses",
 		Long: "Repository tokens are kept under labels, each bound to a forge, host and optional owner:\n" +
-			"a token is only ever sent there. A repository ingest names a label (batch YAML 'token:',\n" +
-			"the UI, or 'knowledge token assign'); without one, the repository is read without a token,\n" +
-			"which is all a public repository needs.\n\n" +
+			"a token is only ever sent there. One GitHub and one Gitea token can be the default\n" +
+			"('knowledge token default'): a repository ingest with no token chosen is read with its\n" +
+			"forge's default where the default's binding fits, and without a token otherwise. A\n" +
+			"repository ingest can instead name a label (batch YAML 'token:', the UI, or 'knowledge\n" +
+			"token assign'), or 'none' to always be read without a token, which is all a public\n" +
+			"repository needs.\n\n" +
 			"Tokens are stored in ragd when it is running (for the UI, the API and daemon-mode checks\n" +
 			"and refreshes), and in your own store otherwise or with --local (for direct mode and\n" +
 			"'knowledge ingest --batch', which always runs in the CLI).",
@@ -187,6 +220,9 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 			}
 			if err := knowledge.ValidateTokenLabel(args[0]); err != nil {
 				return err
+			}
+			if args[0] == knowledge.TokenLabelNone {
+				return fmt.Errorf("%q is reserved for reading a repository without a token: choose another label", args[0])
 			}
 			t := knowledge.RepoToken{Label: args[0], Forge: knowledge.OriginGitHub, Owner: owner}
 			if gitea != "" {
@@ -232,7 +268,9 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 	remove := &cobra.Command{
 		Use:   "remove <label>",
 		Short: "Remove a token; ingests that name it fail their next check until another is assigned",
-		Args:  cobra.ExactArgs(1),
+		Long: "Remove a token. Repository ingests that name it fail their next check until another is\n" +
+			"assigned; if it was its forge's default, ingests with no token chosen are read without one.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			backend, err := cmd.tokenBackendFor(local)
 			if err != nil {
@@ -246,21 +284,22 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 		},
 	}
 
-	var clearLabel bool
+	var useDefault bool
 	assign := &cobra.Command{
-		Use:   "assign <knowledge_base> <group-id> (<label> | --clear)",
+		Use:   "assign <knowledge_base> <group-id> (<label> | none | --default)",
 		Short: "Set the token a repository ingest is checked and refreshed with",
 		Long: "Set which stored token a repository ingest uses (its ID from 'knowledge list <base> --groups'),\n" +
-			"without re-ingesting it; --clear reads it without a token again. The label must be in the\n" +
-			"store that will read the repository: ragd's for the UI and daemon mode, yours with --local.",
+			"without re-ingesting it: a label, 'none' to always read it without a token, or --default to\n" +
+			"use its forge's default token again. The label must be in the store that will read the\n" +
+			"repository: ragd's for the UI and daemon mode, yours with --local.",
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(c *cobra.Command, args []string) error {
 			label := ""
 			switch {
-			case clearLabel && len(args) == 3:
-				return errors.New("give a label or --clear, not both")
-			case !clearLabel && len(args) != 3:
-				return errors.New("give a token label, or --clear to read it without a token")
+			case useDefault && len(args) == 3:
+				return errors.New("give a label, 'none' or --default, not more than one")
+			case !useDefault && len(args) != 3:
+				return errors.New("give a token label, 'none' to read it without a token, or --default")
 			case len(args) == 3:
 				label = args[2]
 			}
@@ -271,16 +310,71 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 			if err := backend.assign(context.Background(), args[0], args[1], label); err != nil {
 				return err
 			}
-			if label == "" {
+			switch label {
+			case "":
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' now uses its forge's default token.\n", args[1], args[0])
+			case knowledge.TokenLabelNone:
 				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' is now read without a token.\n", args[1], args[0])
-			} else {
+			default:
 				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' now uses token '%s'.\n", args[1], args[0], label)
 			}
 			return nil
 		},
 	}
-	assign.Flags().BoolVar(&clearLabel, "clear", false, "read it without a token again")
+	assign.Flags().BoolVar(&useDefault, "default", false, "use its forge's default token again")
 
-	c.AddCommand(add, list, remove, assign)
+	var clearDefault, defGitHub, defGitea bool
+	def := &cobra.Command{
+		Use:   "default (<label> | --clear --github|--gitea)",
+		Short: "Set or clear the default GitHub or Gitea token",
+		Long: "Make a stored token the default of its forge: repository ingests on that forge with no\n" +
+			"token chosen are then read with it, where its host and owner binding fits (it is never sent\n" +
+			"elsewhere). There is one default for GitHub and one for Gitea. --clear removes a forge's\n" +
+			"default, so those ingests are read without a token.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			backend, err := cmd.tokenBackendFor(local)
+			if err != nil {
+				return err
+			}
+			if clearDefault {
+				if len(args) != 0 || defGitHub == defGitea {
+					return errors.New("give --clear with exactly one of --github or --gitea, and no label")
+				}
+				forge := knowledge.OriginGitHub
+				if defGitea {
+					forge = knowledge.OriginGitea
+				}
+				if err := backend.clearDefault(context.Background(), forge); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "Cleared the default %s token in %s.\n", forge, backend.where())
+				return nil
+			}
+			if len(args) != 1 {
+				return errors.New("give a token label, or --clear --github|--gitea")
+			}
+			tokens, err := backend.list(context.Background())
+			if err != nil {
+				return err
+			}
+			for _, t := range tokens {
+				if t.Label != args[0] {
+					continue
+				}
+				if err := backend.setDefault(context.Background(), t.Forge, t.Label); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "Token '%s' is now the default %s token in %s.\n", t.Label, t.Forge, backend.where())
+				return nil
+			}
+			return fmt.Errorf("%w: %q in %s", knowledge.ErrTokenNotFound, args[0], backend.where())
+		},
+	}
+	def.Flags().BoolVar(&clearDefault, "clear", false, "remove a forge's default token")
+	def.Flags().BoolVar(&defGitHub, "github", false, "with --clear: the GitHub default")
+	def.Flags().BoolVar(&defGitea, "gitea", false, "with --clear: the Gitea default")
+
+	c.AddCommand(add, list, remove, assign, def)
 	return c
 }

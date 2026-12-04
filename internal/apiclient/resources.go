@@ -598,6 +598,8 @@ type RepoIngest struct {
 		Location string `json:"location"`
 	} `json:"origin"`
 	TokenLabel    string   `json:"token_label,omitempty"`
+	TokenInUse    string   `json:"token_in_use,omitempty"`
+	TokenDefault  bool     `json:"token_default,omitempty"`
 	Branch        string   `json:"branch"`
 	PathFilter    string   `json:"path_filter"`
 	Extensions    []string `json:"extensions"`
@@ -628,6 +630,7 @@ type RepoToken struct {
 	Owner   string `json:"owner,omitempty"`
 	Last4   string `json:"last4"`
 	AddedAt string `json:"added_at"`
+	Default bool   `json:"default,omitempty"`
 }
 
 // ListRepoTokens lists the daemon's repository tokens.
@@ -655,8 +658,18 @@ func (c *Client) DeleteRepoToken(ctx context.Context, label string) error {
 	return c.Sync(ctx, "DELETE", "/1.0/repo-tokens/"+url.PathEscape(label), nil, nil)
 }
 
-// SetRepoIngestToken sets (or with label "" clears) a repository ingest's
-// token label.
+// SetRepoTokenDefault makes the daemon's token label the default of forge.
+func (c *Client) SetRepoTokenDefault(ctx context.Context, forge, label string) error {
+	return c.Sync(ctx, "PUT", "/1.0/repo-token-defaults/"+url.PathEscape(forge), map[string]string{"label": label}, nil)
+}
+
+// ClearRepoTokenDefault removes the daemon's default token of forge.
+func (c *Client) ClearRepoTokenDefault(ctx context.Context, forge string) error {
+	return c.Sync(ctx, "DELETE", "/1.0/repo-token-defaults/"+url.PathEscape(forge), nil, nil)
+}
+
+// SetRepoIngestToken sets a repository ingest's token label: a stored label,
+// "none" for no token, or "" for the forge's default.
 func (c *Client) SetRepoIngestToken(ctx context.Context, name, groupID, label string) error {
 	path := "/1.0/knowledge/" + url.PathEscape(name) + "/groups/" + url.PathEscape(groupID)
 	return c.Sync(ctx, "PATCH", path, map[string]string{"token_label": label}, nil)

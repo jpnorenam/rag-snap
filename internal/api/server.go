@@ -365,6 +365,8 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /1.0/repo-tokens", s.requireAuth(s.handleRepoTokensList))
 	mux.HandleFunc("PUT /1.0/repo-tokens/{label}", s.requireAuth(s.handleRepoTokenPut))
 	mux.HandleFunc("DELETE /1.0/repo-tokens/{label}", s.requireAuth(s.handleRepoTokenDelete))
+	mux.HandleFunc("PUT /1.0/repo-token-defaults/{forge}", s.requireAuth(s.handleRepoTokenDefaultPut))
+	mux.HandleFunc("DELETE /1.0/repo-token-defaults/{forge}", s.requireAuth(s.handleRepoTokenDefaultDelete))
 
 	// Search and engine init.
 	mux.HandleFunc("POST /1.0/search", s.requireAuth(s.handleSearch))

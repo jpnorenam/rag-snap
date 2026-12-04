@@ -70,8 +70,10 @@ allowed on both listeners. No API response SHALL contain a token.
 
 A repository ingest SHALL accept an optional token label. The label SHALL be saved on the
 repository ingest record; the token SHALL NOT be. Checks and refreshes of that ingest SHALL use its
-saved label. A user SHALL be able to set or clear the label of an existing repository ingest
-without re-ingesting it. A label that is not in the store used for the operation SHALL fail that
+saved label. The label `none` SHALL be reserved: it records that the repository is read without a
+token, and SHALL NOT be stored as a token's label. A user SHALL be able to set the label of an
+existing repository ingest, set it to `none`, or return it to the forge's default, without
+re-ingesting it. A label that is not in the store used for the operation SHALL fail that
 repository with an error naming the label and the store, before any request to the forge.
 
 #### Scenario: Ingesting with a label
@@ -117,20 +119,43 @@ refused before any request is sent.
 - **WHEN** an ingest uses it for `jessi/notes`
 - **THEN** the repository fails with an error naming the token's owner
 
-### Requirement: No default token
+### Requirement: Default tokens
 
-A repository ingest without a label SHALL be read without a token. The `GITHUB_TOKEN` and
-`GITEA_TOKEN` environment variables SHALL NOT be read. An access error (401, 403 or 404) on a
-repository read without a token SHALL say that it was read without one and how to add a stored
-token and choose it for the repository.
+Each store SHALL hold at most one default token for GitHub and one for Gitea, set with `knowledge
+token default <label>` (or the API), and cleared with `--clear --github|--gitea` or by removing
+the token. A repository ingest without a label SHALL be read with its forge's default when the
+default's binding allows that repository, and without a token otherwise; the default SHALL NOT be
+sent outside its binding. An ingest labeled `none` SHALL be read without a token even when a
+default is set. The `GITHUB_TOKEN` and `GITEA_TOKEN` environment variables SHALL NOT be read. An
+access error (401, 403 or 404) on a repository read without a token SHALL say that it was read
+without one and how to add a token, make it the default or choose it for the repository.
 
-#### Scenario: Public repository without a label
+#### Scenario: Default applies
 
-- **WHEN** a public repository is ingested without a label
+- **GIVEN** the GitHub default `canonical`, bound to owner `canonical`
+- **WHEN** `canonical/maas` is ingested without a label
+- **THEN** it is read with the `canonical` token, and its view names `canonical` as the default
+  in use
+
+#### Scenario: Default outside its binding
+
+- **GIVEN** the GitHub default `canonical`, bound to owner `canonical`
+- **WHEN** `openstack/nova` is ingested without a label
+- **THEN** it is read without a token, and an access error says the default is not for this
+  repository
+
+#### Scenario: No default set
+
+- **WHEN** a public repository is ingested without a label and no default is set
 - **THEN** it is read without a token, even when `GITHUB_TOKEN` is set in the environment
 
-#### Scenario: Private repository without a label
+#### Scenario: Explicitly no token
 
-- **WHEN** a private GitHub repository is ingested without a label
-- **THEN** it fails with an error saying it was read without a token, and naming
-  `knowledge token add <label> --github` and choosing the token for the repository
+- **GIVEN** a GitHub default is set
+- **WHEN** a repository ingest is labeled `none`
+- **THEN** it is read without a token
+
+#### Scenario: Removing the default token
+
+- **WHEN** the default GitHub token is removed
+- **THEN** no GitHub default is set, and ingests without a label are read without a token

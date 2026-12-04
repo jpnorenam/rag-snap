@@ -179,3 +179,13 @@ export function reportText(r: RefreshReport): string {
 export function failureText(f: { source?: string; group?: string; error: string }): string {
   return `${f.source ?? `repository ingest ${f.group}`}: ${f.error}`;
 }
+
+// pendingUpdatesText says what the last checks found to apply: "3 sources
+// changed upstream and 2 new files are waiting.", or null when nothing is.
+export function pendingUpdatesText(changed: number, newFiles: number): string | null {
+  const parts: string[] = [];
+  if (changed > 0) parts.push(`${changed} source${changed === 1 ? "" : "s"} changed upstream`);
+  if (newFiles > 0) parts.push(`${newFiles} new file${newFiles === 1 ? " is" : "s are"} waiting`);
+  if (parts.length === 0) return null;
+  return `${parts.join(" and ")}. Nothing changes here until you apply them.`;
+}

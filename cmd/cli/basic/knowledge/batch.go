@@ -21,7 +21,8 @@ type BatchJob struct {
 	Extensions []string `yaml:"extensions,omitempty"`
 	Path       string   `yaml:"path,omitempty"`
 	Label      string   `yaml:"label,omitempty"`
-	// Token names a stored repository token (github-repo, gitea-repo).
+	// Token names a stored repository token (github-repo, gitea-repo), "none"
+	// for no token; empty uses the forge's default token.
 	Token string `yaml:"token,omitempty"`
 }
 

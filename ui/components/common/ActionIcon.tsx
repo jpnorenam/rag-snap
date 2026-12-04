@@ -13,7 +13,8 @@ export type ActionName =
   | "create"
   | "import"
   | "files"
-  | "drive";
+  | "drive"
+  | "confirm";
 
 // ActionIcon is the small line glyph in front of an action button's label
 // (line-SVG like NavIcon: currentColor stroke, viewBox 0 0 24 24), so buttons
@@ -107,6 +108,13 @@ export default function ActionIcon({ name }: { name: ActionName }) {
           <path d="M8.5 3h7l6 10.5h-7z" />
           <path d="M8.5 3 2.5 13.5 6 19.5l6-10.5" />
           <path d="M6 19.5h12l3.5-6h-12z" />
+        </>
+      )}
+      {name === "confirm" && (
+        // A clock: restarts the review clock.
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
         </>
       )}
       {name === "metadata" && (

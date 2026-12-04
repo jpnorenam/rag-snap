@@ -107,8 +107,11 @@ uploads and web pages follow. **Ingest document** ingests a single source, with 
   re-resolved at ingest time. Each matched file becomes its own source, named by its path within
   the repository.
 
-**Token** chooses how the repository is read: **No token** (the default, all a public repository
-needs), or one of the labeled tokens stored in the daemon for that forge, shown with the host and owner it is limited to. The UI never asks for, shows
+**Token** chooses how the repository is read: **Default GitHub token** (or Gitea; the starting
+choice, naming the default if one is set), **No token** (all a public repository needs), or one of
+the labeled tokens stored in the daemon for that forge, shown with the host and owner it is limited
+to. The default is only sent to repositories its host and owner binding allows; others are read
+without a token. The UI never asks for, shows
 or stores a token: add tokens from the CLI with `rag-cli.rag k token add <label> --github` (see
 [usage](usage.md#knowledge-token)). A token outside its binding, or a private repository read
 without a usable token, fails the preview and the ingest with a message saying which token or
@@ -130,7 +133,7 @@ the same **Token** choice per repository job.
 Re-running a batch is safe by default: sources already ingested are skipped unless **Force
 re-ingest** is set, which replaces them (the same semantics as the CLI).
 
-**Source metadata.** **Metadata** on a source opens its stored record in three parts, followed
+**Source metadata.** The **ⓘ** button at the start of a source (its tooltip says **Metadata**) opens its stored record in three parts, followed
 by the raw JSON (the same record `rag-cli.rag k metadata <kb> <id>` prints):
 
 - **Source** — what extraction found: source ID, title, file name, content type, language,
@@ -146,8 +149,8 @@ by the raw JSON (the same record `rag-cli.rag k metadata <kb> <id>` prints):
 
 ### Knowledge bases: source health
 
-Every source in a custom base has a **health** state, shown as a tag whose icon and word both
-carry it (colour is only a third cue):
+Every source in a custom base has a **health** state, shown as a small rounded tag (not a button:
+it does nothing when clicked) whose icon and word both carry it (colour is only a third cue):
 
 | State | Icon | When |
 |---|---|---|
@@ -172,11 +175,11 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
   choosing a state shows only its sources, opening the repositories that have some and leaving
   out the others, and choosing more adds theirs (**Fresh** then **Aging** shows both). **Show
   all** clears the choice, and a state with no sources cannot be chosen.
-- **Looks good** under an uploaded file's state records that you checked it and it is still right.
+- **Confirm current** (clock icon) beside an uploaded file records that you checked it and it is still accurate.
   Its clock restarts and it shows **Fresh**; only the time is recorded, not who checked
   (`rag-cli.rag k verify <kb> <id>`). If the content is out of date, re-ingest it instead: changed
-  content also restarts the clock. A failed source has no **Looks good**; re-ingest it.
-- **Check**, in place of **Looks good** for a web page or repository file, compares that source
+  content also restarts the clock. A failed source has no **Confirm current**; re-ingest it.
+- **Check**, in place of **Confirm current** for a web page or repository file, compares that source
   with its origin (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources)).
   If it is unchanged its clock restarts; these sources cannot be marked as checked by hand.
 - **Review every N days**, under the default label, is the base's interval: **(default)** is the
@@ -187,7 +190,7 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
 
 Bases on the [Google Drive](#knowledge-bases-drive-subscriptions) tab have no source health: the
 team that publishes them keeps them fresh, and their sync state is shown instead. Read-only bases
-offer no **Looks good** or **Edit**.
+offer no **Confirm current** or **Edit**.
 
 **Where bases are used.** Chat, Search and Answer RFPs warn about a selected base with sources
 that are stale, have an update available or failed to ingest; aging and fresh sources never warn.
@@ -196,7 +199,7 @@ The base's chip names its worst such state with that state's icon and a count (*
 ("“docs”: 2 of 14 sources stale, 1 with an update available") with a **Review** link to the base's
 page, where you fix them. The warning never blocks a question or a search. The screens update
 when an ingest, check, refresh or import finishes, in this browser, another one, or through the
-CLI; **Looks good** shows on the next visit. The CLI prints the same warnings
+CLI; **Confirm current** shows on the next visit. The CLI prints the same warnings
 (see [usage](usage.md#warnings-where-bases-are-used)).
 
 ### Knowledge bases: checking and refreshing sources
@@ -204,24 +207,32 @@ CLI; **Looks good** shows on the next visit. The CLI prints the same warnings
 Sources ingested from a web page or a repository can be compared with their origin and updated
 from it. Uploaded files cannot: they have no origin to read again.
 
-- **Check for updates** (on a base's page) compares every web page and repository ingest of the
-  base with its origin, without re-embedding anything. A changed source shows **Update available**
-  until it is refreshed; a file deleted upstream says so when you hover its state; an
+Keeping them up to date is two steps: a check finds what changed, and you then choose to apply
+it. Every button below explains what it does in a tooltip (hover or focus it).
+
+- **Check for changes**, at the top right of a base's page, compares every web page and
+  repository ingest of the base with its origin. Nothing is re-ingested: a changed source shows
+  **Update available**, a file deleted upstream says so when you hover its state, and an
   unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
-- **Refresh** updates what changed: changed pages and files are re-ingested, files new to a
-  repository ingest are added, and files gone upstream are removed. Unchanged sources are not
-  re-embedded. A source that cannot be fetched keeps its content, but is counted as **Error**
-  until a check or refresh reads it again; it says **Last check failed** (hover it for the
-  error) and offers **Check** to try again. CLI: `rag-cli.rag k refresh <kb>`.
-- An **Update available** source offers **Refresh**, in place of **Check**,
-  to refresh just that source.
-- **A repository** item shows its branch, path and extensions, how many files it holds, its token
-  (**none** or a label), and its last check, including how many new files are waiting
-  upstream; click its name to show or hide its files. A failed check shows **Error** on the item
-  and its full message under it: for a private repository, choose a token with **Token**, then
-  **Check** again. **Check** and **Refresh** on a repository act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is on its second
-  line). **Token** changes which stored token its checks and refreshes use, without
-  re-ingesting it (`rag-cli.rag k token assign <kb> <id> <label>`).
+- When the last checks found something, a line under the base's header says what ("3 sources
+  changed upstream and 2 new files are waiting") with **Apply updates**, which re-ingests the
+  changed pages and files, adds the new files and removes the ones gone upstream. Unchanged
+  sources are not re-embedded. CLI: `rag-cli.rag k refresh <kb>`. A source that cannot be fetched
+  keeps its content, but is counted as **Error** until a check or update reads it again; it says
+  **Last check failed** (hover it for the error) and offers **Check** to try again.
+- Each web page and repository file offers **Check**, or **Update** once a check found it changed,
+  to do the same for that source alone.
+- **A repository** item shows its branch, path and extensions, how many files it holds and its
+  last check, including how many new files are waiting upstream; click its name to show or hide
+  its files. **Check** compares that repository alone, and **Update** appears once a check found
+  changed, removed or new files (`rag-cli.rag k refresh <kb> --group <id>`; the ID is on its second
+  line). A failed check shows **Error** on the item and its full message under it: for a private
+  repository, choose a token with **Token**, then **Check** again.
+- **Token** is highlighted when a token is sent for the repository, and its tooltip names it
+  ("Token: canonical (GitHub default)") or says why none is sent. It opens a dialog that changes
+  the repository's choice (the forge's default, a label or no token) without re-ingesting it
+  (`rag-cli.rag k token assign <kb> <id> <label>`), and can make the chosen token the default
+  for its forge (`rag-cli.rag k token default <label>`).
 
 Checks and refreshes run as background operations, one at a time per base; the buttons are
 disabled while one runs. When it ends, a notification says what happened ("Refreshed docs: 2

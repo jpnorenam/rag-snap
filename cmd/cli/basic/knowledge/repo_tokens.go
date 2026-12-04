@@ -30,6 +30,11 @@ const RepoTokenFile = "repo-tokens.json"
 // GitHubHost is the host every GitHub token is bound to.
 const GitHubHost = "github.com"
 
+// TokenLabelNone is the token label of a repository ingest that is always
+// read without a token, even when its forge has a default token. A
+// repository ingest without a label uses the default.
+const TokenLabelNone = "none"
+
 var (
 	// ErrInvalidTokenLabel is returned for a label outside [a-z0-9-]{1,40}.
 	ErrInvalidTokenLabel = errors.New("token labels are 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit")
@@ -48,7 +53,8 @@ var (
 
 var tokenLabelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
-// ValidateTokenLabel checks a token label.
+// ValidateTokenLabel checks a token label: a stored one, or TokenLabelNone
+// when choosing a repository ingest's token.
 func ValidateTokenLabel(label string) error {
 	if !tokenLabelPattern.MatchString(label) {
 		return fmt.Errorf("%w: %q", ErrInvalidTokenLabel, label)
@@ -77,6 +83,9 @@ type RepoTokenInfo struct {
 	Owner   string `json:"owner,omitempty"`
 	Last4   string `json:"last4"`
 	AddedAt string `json:"added_at"`
+	// Default marks the token repositories on its forge use when none is
+	// chosen for them.
+	Default bool `json:"default,omitempty"`
 }
 
 // Info is the token without its value.
@@ -114,6 +123,9 @@ func (t *RepoToken) normalize() error {
 	if err := ValidateTokenLabel(t.Label); err != nil {
 		return err
 	}
+	if t.Label == TokenLabelNone {
+		return fmt.Errorf("%w: %q is reserved for reading a repository without a token", ErrInvalidTokenLabel, t.Label)
+	}
 	if t.Forge != OriginGitHub && t.Forge != OriginGitea {
 		return fmt.Errorf("%w: forge must be %q or %q", ErrInvalidTokenEntry, OriginGitHub, OriginGitea)
 	}
@@ -144,42 +156,67 @@ func NewTokenStore(path string) *TokenStore { return &TokenStore{Path: path} }
 
 type tokenFile struct {
 	Tokens []RepoToken `json:"tokens"`
+	// Defaults maps a forge to the label of its default token.
+	Defaults map[string]string `json:"defaults,omitempty"`
+}
+
+// defaultFor returns the forge's default token, if one is set and stored.
+func (f tokenFile) defaultFor(forge string) (RepoToken, bool) {
+	label := f.Defaults[forge]
+	if label == "" {
+		return RepoToken{}, false
+	}
+	for _, t := range f.Tokens {
+		if t.Label == label && t.Forge == forge {
+			return t, true
+		}
+	}
+	return RepoToken{}, false
 }
 
 // load reads the store, refusing a file that others could read or replace.
-func (s *TokenStore) load() ([]RepoToken, error) {
+func (s *TokenStore) load() (tokenFile, error) {
 	fi, err := os.Lstat(s.Path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return tokenFile{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("token store %s: %w", s.Path, err)
+		return tokenFile{}, fmt.Errorf("token store %s: %w", s.Path, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("token store %s must be a regular file, not a symlink or special file", s.Path)
+		return tokenFile{}, fmt.Errorf("token store %s must be a regular file, not a symlink or special file", s.Path)
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-		return nil, fmt.Errorf("token store %s must be owned by the current user (uid %d)", s.Path, os.Geteuid())
+		return tokenFile{}, fmt.Errorf("token store %s must be owned by the current user (uid %d)", s.Path, os.Geteuid())
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("token store %s must not be accessible by group or others (run: chmod 600 %s)", s.Path, s.Path)
+		return tokenFile{}, fmt.Errorf("token store %s must not be accessible by group or others (run: chmod 600 %s)", s.Path, s.Path)
 	}
 	data, err := os.ReadFile(s.Path)
 	if err != nil {
-		return nil, fmt.Errorf("token store %s: %w", s.Path, err)
+		return tokenFile{}, fmt.Errorf("token store %s: %w", s.Path, err)
 	}
 	var f tokenFile
 	if err := json.Unmarshal(data, &f); err != nil {
 		// Never quote the content: it holds tokens.
-		return nil, fmt.Errorf("token store %s is not valid JSON", s.Path)
+		return tokenFile{}, fmt.Errorf("token store %s is not valid JSON", s.Path)
 	}
-	return f.Tokens, nil
+	return f, nil
 }
 
-// save writes the store atomically with mode 600.
-func (s *TokenStore) save(tokens []RepoToken) error {
-	sort.Slice(tokens, func(i, j int) bool { return tokens[i].Label < tokens[j].Label })
-	data, err := json.MarshalIndent(tokenFile{Tokens: tokens}, "", "  ")
+// save writes the store atomically with mode 600, dropping defaults whose
+// token is gone or now for another forge.
+func (s *TokenStore) save(f tokenFile) error {
+	sort.Slice(f.Tokens, func(i, j int) bool { return f.Tokens[i].Label < f.Tokens[j].Label })
+	for forge := range f.Defaults {
+		if _, ok := f.defaultFor(forge); !ok {
+			delete(f.Defaults, forge)
+		}
+	}
+	if len(f.Defaults) == 0 {
+		f.Defaults = nil
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -213,13 +250,15 @@ func (s *TokenStore) save(tokens []RepoToken) error {
 func (s *TokenStore) List() ([]RepoTokenInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tokens, err := s.load()
+	f, err := s.load()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]RepoTokenInfo, 0, len(tokens))
-	for _, t := range tokens {
-		out = append(out, t.Info())
+	out := make([]RepoTokenInfo, 0, len(f.Tokens))
+	for _, t := range f.Tokens {
+		info := t.Info()
+		info.Default = f.Defaults[t.Forge] == t.Label
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
 	return out, nil
@@ -229,16 +268,74 @@ func (s *TokenStore) List() ([]RepoTokenInfo, error) {
 func (s *TokenStore) Get(label string) (RepoToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tokens, err := s.load()
+	f, err := s.load()
 	if err != nil {
 		return RepoToken{}, err
 	}
-	for _, t := range tokens {
+	for _, t := range f.Tokens {
 		if t.Label == label {
 			return t, nil
 		}
 	}
 	return RepoToken{}, fmt.Errorf("%w: %q in %s", ErrTokenNotFound, label, s.Path)
+}
+
+// Default returns the default token of forge, if one is set.
+func (s *TokenStore) Default(forge string) (RepoToken, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	if err != nil {
+		return RepoToken{}, false, err
+	}
+	t, ok := f.defaultFor(forge)
+	return t, ok, nil
+}
+
+// SetDefault makes the token stored under label the default of its forge,
+// replacing any other. It returns the token's listing.
+func (s *TokenStore) SetDefault(label string) (RepoTokenInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	if err != nil {
+		return RepoTokenInfo{}, err
+	}
+	for _, t := range f.Tokens {
+		if t.Label != label {
+			continue
+		}
+		if f.Defaults == nil {
+			f.Defaults = map[string]string{}
+		}
+		f.Defaults[t.Forge] = label
+		if err := s.save(f); err != nil {
+			return RepoTokenInfo{}, err
+		}
+		info := t.Info()
+		info.Default = true
+		return info, nil
+	}
+	return RepoTokenInfo{}, fmt.Errorf("%w: %q in %s", ErrTokenNotFound, label, s.Path)
+}
+
+// ClearDefault removes forge's default token, if any: its repositories
+// without a chosen token are then read without one.
+func (s *TokenStore) ClearDefault(forge string) error {
+	if forge != OriginGitHub && forge != OriginGitea {
+		return fmt.Errorf("%w: forge must be %q or %q", ErrInvalidTokenEntry, OriginGitHub, OriginGitea)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	if err != nil {
+		return err
+	}
+	if f.Defaults[forge] == "" {
+		return nil
+	}
+	delete(f.Defaults, forge)
+	return s.save(f)
 }
 
 // Put adds t, or replaces the token stored under its label. It returns the
@@ -250,45 +347,53 @@ func (s *TokenStore) Put(t RepoToken, now time.Time) (RepoTokenInfo, error) {
 	t.AddedAt = now.UTC().Format(DateFormat)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tokens, err := s.load()
+	f, err := s.load()
 	if err != nil {
 		return RepoTokenInfo{}, err
 	}
-	kept := tokens[:0]
-	for _, old := range tokens {
+	kept := f.Tokens[:0]
+	for _, old := range f.Tokens {
 		if old.Label != t.Label {
 			kept = append(kept, old)
 		}
 	}
-	if err := s.save(append(kept, t)); err != nil {
+	kept = append(kept, t)
+	f.Tokens = kept
+	if err := s.save(f); err != nil {
 		return RepoTokenInfo{}, err
 	}
-	return t.Info(), nil
+	info := t.Info()
+	info.Default = f.Defaults[t.Forge] == t.Label
+	return info, nil
 }
 
 // Delete removes the token stored under label.
 func (s *TokenStore) Delete(label string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tokens, err := s.load()
+	f, err := s.load()
 	if err != nil {
 		return err
 	}
-	kept := tokens[:0]
-	for _, t := range tokens {
+	n := len(f.Tokens)
+	kept := f.Tokens[:0]
+	for _, t := range f.Tokens {
 		if t.Label != label {
 			kept = append(kept, t)
 		}
 	}
-	if len(kept) == len(tokens) {
+	if len(kept) == n {
 		return fmt.Errorf("%w: %q in %s", ErrTokenNotFound, label, s.Path)
 	}
-	return s.save(kept)
+	// A default naming the removed token is dropped by save.
+	f.Tokens = kept
+	return s.save(f)
 }
 
 // RepoAuth chooses the token for a repository: the labeled one, within its
-// binding, or none. There is no default token: a repository without a label
-// is read anonymously, which is all a public repository needs.
+// binding; for a repository without a label, its forge's default token when
+// one is set and its binding fits; otherwise (and always for
+// TokenLabelNone) none, which is all a public repository needs.
 type RepoAuth struct {
 	// Store holds the labeled tokens; nil means none can be used.
 	Store *TokenStore
@@ -323,48 +428,99 @@ func targetOf(spec RepoSpec) (repoTarget, error) {
 // repoCredential is a resolved token and how to explain an access failure.
 type repoCredential struct {
 	token string
+	// label is the token's label, "" when none is sent.
+	label string
+	// isDefault is set when the token is its forge's default.
+	isDefault bool
 	// hint is appended to a 401/403/404 from the forge.
 	hint string
 }
 
+// forgeName is a forge as messages name it.
+func forgeName(forge string) string {
+	if forge == OriginGitea {
+		return "Gitea"
+	}
+	return "GitHub"
+}
+
 // resolve returns the token to read spec's repository with: the labeled
 // token when spec names one (failing before any request outside its
-// binding), else none.
+// binding), none for TokenLabelNone, else the forge's default token when
+// its binding fits, else none.
 func (a RepoAuth) resolve(spec RepoSpec) (repoCredential, error) {
 	target, err := targetOf(spec)
 	if err != nil {
 		return repoCredential{}, err
 	}
-	if spec.TokenLabel != "" {
-		return a.resolveLabel(spec.TokenLabel, target)
+	switch spec.TokenLabel {
+	case TokenLabelNone:
+		return repoCredential{hint: " (the repository may be private: it is set to be read without a token; " +
+			"choose a token for it with 'knowledge token assign')"}, nil
+	case "":
+		return a.resolveDefault(target)
+	default:
+		t, err := a.lookup(spec.TokenLabel)
+		if err != nil {
+			return repoCredential{}, err
+		}
+		if err := checkBinding(t, target); err != nil {
+			return repoCredential{}, err
+		}
+		return repoCredential{token: t.Token, label: t.Label,
+			hint: fmt.Sprintf(" (the repository may be private or gone: check that token %q can read it)", t.Label)}, nil
 	}
+}
+
+// resolveDefault returns the forge's default token when it may be sent to
+// target, else no token with a hint saying how to add or choose one.
+func (a RepoAuth) resolveDefault(target repoTarget) (repoCredential, error) {
 	flag := "--github"
 	if target.forge == OriginGitea {
 		flag = "--gitea " + target.host
 	}
+	if a.Store != nil {
+		t, ok, err := a.Store.Default(target.forge)
+		if err != nil {
+			return repoCredential{}, err
+		}
+		if ok {
+			if bindErr := checkBinding(t, target); bindErr == nil {
+				return repoCredential{token: t.Token, label: t.Label, isDefault: true,
+					hint: fmt.Sprintf(" (the repository may be private or gone: check that the default %s token %q can read it)", forgeName(t.Forge), t.Label)}, nil
+			}
+			// The default is never sent outside its binding: read without it.
+			return repoCredential{hint: fmt.Sprintf(" (the repository may be private: it was read without a token, because the "+
+				"default %s token %q is not for this repository; choose one for it with 'knowledge token assign')", forgeName(t.Forge), t.Label)}, nil
+		}
+	}
 	return repoCredential{hint: fmt.Sprintf(" (the repository may be private: it was read without a token; add one with "+
-		"'knowledge token add <label> %s' and choose it for this repository)", flag)}, nil
+		"'knowledge token add <label> %s', then make it the default with 'knowledge token default <label>' "+
+		"or choose it for this repository)", flag)}, nil
 }
 
-func (a RepoAuth) resolveLabel(label string, target repoTarget) (repoCredential, error) {
+func (a RepoAuth) lookup(label string) (RepoToken, error) {
 	if a.Store == nil {
-		return repoCredential{}, fmt.Errorf("%w: %q (no token store here)", ErrTokenNotFound, label)
+		return RepoToken{}, fmt.Errorf("%w: %q (no token store here)", ErrTokenNotFound, label)
 	}
-	t, err := a.Store.Get(label)
-	if err != nil {
-		return repoCredential{}, err
-	}
+	return a.Store.Get(label)
+}
+
+// checkBinding refuses a token outside the forge, host and owner it was
+// added for, or over plain http.
+func checkBinding(t RepoToken, target repoTarget) error {
+	label := t.Label
 	switch {
 	case t.Forge != target.forge:
-		return repoCredential{}, fmt.Errorf("%w: token %q is for %s, not %s", ErrTokenBinding, label, t.Forge, target.forge)
+		return fmt.Errorf("%w: token %q is for %s, not %s", ErrTokenBinding, label, t.Forge, target.forge)
 	case t.Host != target.host:
-		return repoCredential{}, fmt.Errorf("%w: token %q is for %s, not %s", ErrTokenBinding, label, t.Host, target.host)
+		return fmt.Errorf("%w: token %q is for %s, not %s", ErrTokenBinding, label, t.Host, target.host)
 	case t.Owner != "" && !strings.EqualFold(t.Owner, target.owner):
-		return repoCredential{}, fmt.Errorf("%w: token %q is for %s's repositories, not %s's", ErrTokenBinding, label, t.Owner, target.owner)
+		return fmt.Errorf("%w: token %q is for %s's repositories, not %s's", ErrTokenBinding, label, t.Owner, target.owner)
 	case !target.https:
-		return repoCredential{}, fmt.Errorf("%w: token %q is only sent over https", ErrTokenBinding, label)
+		return fmt.Errorf("%w: token %q is only sent over https", ErrTokenBinding, label)
 	}
-	return repoCredential{token: t.Token, hint: fmt.Sprintf(" (the repository may be private or gone: check that token %q can read it)", label)}, nil
+	return nil
 }
 
 // CheckLabel reports whether label is stored and usable for spec, without
@@ -372,6 +528,20 @@ func (a RepoAuth) resolveLabel(label string, target repoTarget) (repoCredential,
 func (a RepoAuth) CheckLabel(spec RepoSpec) error {
 	_, err := a.resolve(spec)
 	return err
+}
+
+// TokenInUse says which token reads spec's repository, without any request:
+// its label ("" for none) and whether it is the forge's default. A label
+// that cannot be used is reported as the label, for the check to fail on.
+func (a RepoAuth) TokenInUse(spec RepoSpec) (label string, isDefault bool) {
+	cred, err := a.resolve(spec)
+	if err != nil {
+		if spec.TokenLabel != TokenLabelNone {
+			return spec.TokenLabel, false
+		}
+		return "", false
+	}
+	return cred.label, cred.isDefault
 }
 
 // UserTokenStorePath is the CLI's (direct mode) token store: in
@@ -396,9 +566,9 @@ func LocalRepoAuth() (RepoAuth, error) {
 	return RepoAuth{Store: NewTokenStore(path)}, nil
 }
 
-// SetGroupTokenLabel sets (or, with label "", clears) the token label of the
-// repository ingest groupID in indexName, so its next check and refresh use
-// that token. Nothing is re-ingested. The label must be usable for the
+// SetGroupTokenLabel sets the token label of the repository ingest groupID
+// in indexName, so its next check and refresh use that token: a stored
+// label, TokenLabelNone for no token, or "" for its forge's default. Nothing is re-ingested. The label must be usable for the
 // ingest's repository in auth's store; legacy and read-only bases are
 // refused. It returns the updated record.
 func (c *OpenSearchClient) SetGroupTokenLabel(ctx context.Context, indexName, groupID, label string, auth RepoAuth) (*RepoGroup, error) {
@@ -425,7 +595,7 @@ func (c *OpenSearchClient) SetGroupTokenLabel(ctx context.Context, indexName, gr
 	if !found || g.RecordType != RecordTypeGroup {
 		return nil, fmt.Errorf("%w: '%s'", ErrGroupNotFound, groupID)
 	}
-	if label != "" {
+	if label != "" && label != TokenLabelNone {
 		spec := SpecForGroup(g)
 		spec.TokenLabel = label
 		if err := auth.CheckLabel(spec); err != nil {

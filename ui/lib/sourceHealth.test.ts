@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   healthLines,
+  pendingUpdatesText,
   healthSegments,
   ageText,
   countByState,
@@ -123,4 +124,14 @@ test("a health bar splits the sources by state, best first, skipping empty state
   assert.equal(Math.round(segs.reduce((n, s) => n + s.percent, 0)), 100);
   assert.deepEqual(healthLines(counts), ["Fresh: 263 (81%)", "Stale: 1 (<1%)", "Update available: 21 (6%)", "Error: 38 (11%)"]);
   assert.deepEqual(healthSegments({ fresh: 0, aging: 0, stale: 0, update_available: 0, error: 0 }), []);
+});
+
+test("pending updates say what a check found to apply", () => {
+  assert.equal(pendingUpdatesText(0, 0), null);
+  assert.equal(pendingUpdatesText(1, 0), "1 source changed upstream. Nothing changes here until you apply them.");
+  assert.equal(
+    pendingUpdatesText(3, 2),
+    "3 sources changed upstream and 2 new files are waiting. Nothing changes here until you apply them."
+  );
+  assert.equal(pendingUpdatesText(0, 1), "1 new file is waiting. Nothing changes here until you apply them.");
 });

@@ -24,8 +24,13 @@ type refreshBackend interface {
 // repoIngestRow is one repository ingest as `knowledge list --groups` prints it.
 type repoIngestRow struct {
 	ID, Repository, Branch, PathFilter string
-	// Token is the token label, "" for none.
-	Token         string
+	// Token is the chosen token label: a label, "none", or "" for the
+	// forge's default.
+	Token string
+	// TokenInUse is the label its checks send ("" for none) and
+	// TokenDefault whether that is the forge's default.
+	TokenInUse    string
+	TokenDefault  bool
 	Extensions    []string
 	Files         int
 	CheckedAt     string
@@ -76,11 +81,13 @@ func (d directRefresh) ingests(ctx context.Context, base string) ([]repoIngestRo
 	}
 	rows := make([]repoIngestRow, 0, len(groups))
 	for _, g := range groups {
-		rows = append(rows, repoIngestRow{
+		row := repoIngestRow{
 			ID: g.GroupID, Repository: g.Origin.Location, Branch: g.Branch, PathFilter: g.PathFilter, Token: g.TokenLabel,
 			Extensions: g.Extensions, Files: files[g.GroupID], CheckedAt: g.CheckAt,
 			AddedUpstream: g.AddedUpstream, CheckError: g.CheckError,
-		})
+		}
+		row.TokenInUse, row.TokenDefault = d.auth.TokenInUse(knowledge.SpecForGroup(g))
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
@@ -116,7 +123,7 @@ func (d daemonRefresh) ingests(ctx context.Context, base string) ([]repoIngestRo
 	rows := make([]repoIngestRow, 0, len(list))
 	for _, g := range list {
 		row := repoIngestRow{ID: g.GroupID, Repository: g.Origin.Location, Branch: g.Branch, PathFilter: g.PathFilter,
-			Token: g.TokenLabel, Extensions: g.Extensions, Files: g.Files}
+			Token: g.TokenLabel, TokenInUse: g.TokenInUse, TokenDefault: g.TokenDefault, Extensions: g.Extensions, Files: g.Files}
 		if g.Check != nil {
 			row.CheckedAt, row.AddedUpstream, row.CheckError = g.Check.CheckedAt, g.Check.AddedUpstream, g.Check.Error
 		}

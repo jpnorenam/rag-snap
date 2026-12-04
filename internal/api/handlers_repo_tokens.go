@@ -21,8 +21,15 @@ type repoTokenRequest struct {
 
 // groupPatchRequest is the body of PATCH /1.0/knowledge/{name}/groups/{id}.
 type groupPatchRequest struct {
-	// TokenLabel is a stored token's label, or "" for no token.
+	// TokenLabel is a stored token's label, "none" for no token, or "" for
+	// the forge's default.
 	TokenLabel *string `json:"token_label"`
+}
+
+// repoTokenDefaultRequest is the body of PUT /1.0/repo-token-defaults/{forge}.
+type repoTokenDefaultRequest struct {
+	// Label is the stored token to make the forge's default.
+	Label string `json:"label"`
 }
 
 // repoTokenStatus maps token store errors to HTTP statuses.
@@ -52,8 +59,8 @@ func fromSocket(w http.ResponseWriter, r *http.Request) bool {
 // List repository tokens.
 //
 // The daemon's labeled repository tokens: label, forge, host, owner, the last
-// four characters ("last4") and when each was added. Tokens themselves are
-// never returned.
+// four characters ("last4"), when each was added, and "default" for each
+// forge's default token. Tokens themselves are never returned.
 //
 //	Responses:
 //	  200: syncResponse
@@ -126,11 +133,71 @@ func (s *Server) handleRepoTokenDelete(w http.ResponseWriter, r *http.Request) {
 	respondSync(w, map[string]string{})
 }
 
+// swagger:route PUT /1.0/repo-token-defaults/{forge} knowledge repoTokenDefaultPut
+//
+// Set a forge's default repository token.
+//
+// Makes the stored token "label" the default of its forge ("github" or
+// "gitea"): repository ingests with no token chosen are read with it, where
+// its host and owner binding fits. The token never leaves the daemon. 400
+// when the token is for another forge; 404 for an unknown label.
+//
+//	Responses:
+//	  200: syncResponse
+//	  400: errorResponse
+//	  403: errorResponse
+//	  404: errorResponse
+//	  500: errorResponse
+func (s *Server) handleRepoTokenDefaultPut(w http.ResponseWriter, r *http.Request) {
+	var req repoTokenDefaultRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || req.Label == "" {
+		respondError(w, http.StatusBadRequest, `the body must set "label"`)
+		return
+	}
+	forge := r.PathValue("forge")
+	t, err := s.repoTokens.Get(req.Label)
+	if err != nil {
+		respondError(w, repoTokenStatus(err), err.Error())
+		return
+	}
+	if t.Forge != forge {
+		respondError(w, http.StatusBadRequest, "token "+req.Label+" is for "+t.Forge+", not "+forge)
+		return
+	}
+	info, err := s.repoTokens.SetDefault(req.Label)
+	if err != nil {
+		respondError(w, repoTokenStatus(err), err.Error())
+		return
+	}
+	respondSync(w, info)
+}
+
+// swagger:route DELETE /1.0/repo-token-defaults/{forge} knowledge repoTokenDefaultDelete
+//
+// Clear a forge's default repository token.
+//
+// Repository ingests on the forge with no token chosen are then read without
+// one. 400 for an unknown forge.
+//
+//	Responses:
+//	  200: syncResponse
+//	  400: errorResponse
+//	  403: errorResponse
+//	  500: errorResponse
+func (s *Server) handleRepoTokenDefaultDelete(w http.ResponseWriter, r *http.Request) {
+	if err := s.repoTokens.ClearDefault(r.PathValue("forge")); err != nil {
+		respondError(w, repoTokenStatus(err), err.Error())
+		return
+	}
+	respondSync(w, map[string]string{})
+}
+
 // swagger:route PATCH /1.0/knowledge/{name}/groups/{id} knowledge knowledgeGroupPatch
 //
 // Set a repository ingest's token.
 //
-// Sets "token_label" (a stored token's label, or "" for no token);
+// Sets "token_label" (a stored token's label, "none" for no token, or ""
+// for the forge's default token);
 // the ingest's next check and refresh use it, and nothing is re-ingested. 400
 // for a label the daemon does not hold or that is not bound to the ingest's
 // repository; 404 for an unknown base or ingest; 409 for a read-only or

@@ -75,3 +75,45 @@ func TestRepoTokenEndpoints(t *testing.T) {
 		t.Errorf("delete again: %d", status)
 	}
 }
+
+// A forge's default token can be set and cleared from the browser too: it
+// only chooses among stored tokens, and never returns one.
+func TestRepoTokenDefaultEndpoints(t *testing.T) {
+	base, srv := startTestServerWithLoopback(t, testBackends())
+	sock := dialSocket(srv.socket.Path)
+	if status, body := tokenCall(t, sock, "http://ragd", http.MethodPut, "/1.0/repo-tokens/canonical",
+		`{"forge":"github","token":"ghp_supersecretWXYZ"}`, ""); status != http.StatusOK {
+		t.Fatalf("put: %d %s", status, body)
+	}
+	call := func(method, path, body string) (int, string) {
+		return tokenCall(t, http.DefaultClient, base, method, path, body, srv.token)
+	}
+	for _, tc := range []struct {
+		path, body string
+		want       int
+	}{
+		{"/1.0/repo-token-defaults/gitea", `{"label":"canonical"}`, http.StatusBadRequest},
+		{"/1.0/repo-token-defaults/github", `{"label":"missing"}`, http.StatusNotFound},
+		{"/1.0/repo-token-defaults/github", `{}`, http.StatusBadRequest},
+	} {
+		if status, body := call(http.MethodPut, tc.path, tc.body); status != tc.want {
+			t.Errorf("PUT %s %s: %d %s, want %d", tc.path, tc.body, status, body, tc.want)
+		}
+	}
+	if status, body := call(http.MethodPut, "/1.0/repo-token-defaults/github", `{"label":"canonical"}`); status != http.StatusOK ||
+		strings.Contains(body, "supersecret") || !strings.Contains(body, `"default":true`) {
+		t.Fatalf("set default: %d %s", status, body)
+	}
+	if _, body := call(http.MethodGet, "/1.0/repo-tokens", ""); !strings.Contains(body, `"default":true`) {
+		t.Errorf("listing lacks the default: %s", body)
+	}
+	if status, body := call(http.MethodDelete, "/1.0/repo-token-defaults/github", ""); status != http.StatusOK {
+		t.Fatalf("clear default: %d %s", status, body)
+	}
+	if _, body := call(http.MethodGet, "/1.0/repo-tokens", ""); strings.Contains(body, `"default":true`) {
+		t.Errorf("default still listed: %s", body)
+	}
+	if status, _ := call(http.MethodDelete, "/1.0/repo-token-defaults/bitbucket", ""); status != http.StatusBadRequest {
+		t.Errorf("unknown forge: %d", status)
+	}
+}

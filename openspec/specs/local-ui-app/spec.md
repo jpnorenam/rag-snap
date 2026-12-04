@@ -491,7 +491,8 @@ The UI SHALL provide a `/knowledge/?kb=<name>` detail view (query-param routing,
 detail view SHALL list the base's ingested sources as items of two lines: the source's name
 (title or filename, or its path for a repository file) on the first, and on the second its type,
 label, ingested time (relative, with the absolute time as its title) and its ID when the name does
-not show it; with per-source actions to view metadata and to forget the source. Files from a
+not show it; with an icon-only metadata action at the start of the item, before its name (named
+by its accessible label and a tooltip), and an action to forget the source. Files from a
 repository ingest SHALL be listed under their repository (see "Repository ingests in the base
 detail"). Forgetting SHALL use a plain confirm modal naming the source and base. The
 metadata view SHALL render the stored metadata and expose the raw JSON in a copyable block.
@@ -1453,10 +1454,11 @@ An empty result SHALL say so in muted text.
 - **WHEN** the user also chooses Aging
 - **THEN** stale and aging sources are both listed
 
-### Requirement: "Looks good" in the base detail
+### Requirement: "Confirm current" in the base detail
 
-Every completed uploaded source in a writable custom base SHALL have a "Looks good" action that
-verifies it. A source from a web page or a repository SHALL NOT have "Looks good": it SHALL have a
+Every completed uploaded source in a writable custom base SHALL have a "Confirm current" action,
+with a clock icon and a tooltip saying it restarts the review clock without changing the content,
+that verifies it. A source from a web page or a repository SHALL NOT have "Confirm current": it SHALL have a
 "Check" action instead, which checks that source against its origin as an operation (an unchanged
 source restarts its clock). While the request runs the button SHALL be disabled with a spinner; on success the row's
 state updates without reloading the page; on failure a negative notification SHALL say what
@@ -1464,18 +1466,18 @@ happened and the row SHALL keep its state.
 
 #### Scenario: Verifying from the table
 
-- **WHEN** the user clicks "Looks good" on a stale source
+- **WHEN** the user clicks "Confirm current" on a stale source
 - **THEN** the source shows "Fresh" and its age restarts at 0 days
 
 #### Scenario: Read-only base
 
 - **WHEN** the user opens a subscribed base's detail
-- **THEN** no "Looks good" action is shown
+- **THEN** no "Confirm current" action is shown
 
 #### Scenario: Web page source
 
 - **WHEN** the user opens a base with a stale source ingested from a URL
-- **THEN** that source offers "Check", not "Looks good"
+- **THEN** that source offers "Check", not "Confirm current"
 
 ### Requirement: Review interval setting in the base detail
 
@@ -1508,44 +1510,66 @@ is unreachable.
   (one with a failed sync)
 - **THEN** the card shows 1 stale base, the source counts per state, and 1 failed subscription
 
-### Requirement: Check and refresh a base from its page
+### Requirement: Check and update a base from its page
 
-The detail of a writable custom base with refreshable sources SHALL offer "Check for updates" and
-"Refresh", each running as a tracked operation with the buttons disabled while it runs. A base
-with only uploaded files, and a read-only base, SHALL NOT offer them.
+Keeping a base up to date SHALL be two steps. The detail of a writable custom base with
+refreshable sources SHALL offer "Check for changes" at the right of the base's title, which runs a
+check as a tracked operation and changes no content. When its sources include changed ones or its
+repository ingests have files waiting upstream, a line under the header SHALL say how many, with
+"Apply updates", which runs a refresh as a tracked operation; with nothing waiting, no update
+action SHALL be shown for the base. Both SHALL carry a tooltip, on hover and focus, saying what
+they do, and SHALL be disabled while a check or refresh of the base runs. A base with only
+uploaded files, and a read-only base, SHALL NOT offer them.
 
 #### Scenario: Checking a base
 
-- **WHEN** the user clicks "Check for updates" on a base with URL sources
+- **WHEN** the user clicks "Check for changes" on a base with URL sources
 - **THEN** a check runs as an operation and, when it ends, the sources' health is reloaded
+
+#### Scenario: Changes found
+
+- **WHEN** a check found 3 changed sources and 2 new files upstream
+- **THEN** a line says "3 sources changed upstream and 2 new files are waiting" with "Apply updates"
+
+#### Scenario: Nothing to apply
+
+- **WHEN** no source has an update available and no files are waiting upstream
+- **THEN** no update action is shown for the base
 
 #### Scenario: Uploads only
 
 - **WHEN** the user opens a base whose sources are all uploaded files
-- **THEN** neither "Check for updates" nor "Refresh" is shown
+- **THEN** neither "Check for changes" nor "Apply updates" is shown
 
 ### Requirement: Update available in the base detail
 
 A source whose origin changed SHALL show "Update available" in its Health cell, with an icon
-whose shape differs from the other states, and a "Refresh" action in place of "Check". The
+whose shape differs from the other states, and an "Update" action in place of "Check". The
 Health filter SHALL include "Update available". A source removed upstream SHALL say so in the
 cell's title.
 
-#### Scenario: Refreshing one source
+#### Scenario: Updating one source
 
-- **WHEN** the user clicks "Refresh" on a source that is "Update available"
+- **WHEN** the user clicks "Update" on a source that is "Update available"
 - **THEN** that source is refreshed as an operation and its row shows its new state when it ends
 
 ### Requirement: Repository ingests in the base detail
 
 The base detail SHALL list the base's repository ingests (repository, branch, path filter,
-extensions, file count, last check and files added upstream), each with "Check for updates" and
-"Refresh" for a writable base.
+extensions, file count, last check and files added upstream), each with "Check" and, for a
+writable base, "Update" once a check found changed, removed or new files. Each SHALL have a
+"Token" action, highlighted when a token is sent for the repository, whose tooltip names the token
+in use ("Token: canonical (GitHub default)") or says why none is sent.
 
 #### Scenario: New files upstream
 
 - **WHEN** a check found 3 files added to a repository ingest's selection
-- **THEN** its row says "3 new files upstream" and offers "Refresh"
+- **THEN** its row says "3 new files upstream" and offers "Update"
+
+#### Scenario: Token in use
+
+- **WHEN** a repository ingest has no token chosen and the GitHub default `canonical` applies to it
+- **THEN** its Token action is highlighted and its tooltip says "Token: canonical (GitHub default)"
 
 ### Requirement: Refresh summary
 

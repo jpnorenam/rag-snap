@@ -48,8 +48,15 @@ case-insensitively. File fetches use URLs built from the same listing (GitHub ra
 or the same Gitea host), and Go's HTTP client drops `Authorization` on a redirect to another host,
 so the check on the spec covers every request.
 
-**No default token.** An ingest without a label is read without a token; `GITHUB_TOKEN` and
-`GITEA_TOKEN` are not read at all. Not every repository needs a token, and an environment default
+**Default tokens, chosen by the user.** Each store can hold one default per forge (`defaults` in
+the store file, set with `knowledge token default <label>`). An ingest without a label is read
+with its forge's default where the default's binding fits, and without a token otherwise; `none`
+records an ingest that is always read without one. Every ingest starts on the default, so one
+change to the default changes the token many repositories use, with nothing to re-ingest. A
+default is chosen among stored tokens, so setting it is allowed from the browser too; it never
+widens where a token can be sent. Removing the default token clears the default.
+
+**No environment tokens.** `GITHUB_TOKEN` and `GITEA_TOKEN` are not read at all. Not every repository needs a token, and an environment default
 was a second, hidden way to choose one (an earlier draft bound `GITEA_TOKEN` to a
 `repo.gitea.host` setting; dropping the variables removes the need). This is the breaking change:
 a private repository that relied on an environment token fails until a stored token is chosen

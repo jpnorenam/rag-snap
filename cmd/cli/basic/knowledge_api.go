@@ -278,10 +278,7 @@ func printRepoIngests(base string, rows []repoIngestRow) {
 		if path == "" {
 			path = "-"
 		}
-		token := r.Token
-		if token == "" {
-			token = "none"
-		}
+		token := repoTokenText(r)
 		fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6d %-12s %s\n", r.ID, r.Repository, r.Branch, path, strings.Join(r.Extensions, ","), r.Files, token, check)
 	}
 }
@@ -311,4 +308,18 @@ func confirmDeletion(knowledgeBaseName, indexName string) error {
 		return fmt.Errorf("confirmation does not match — deletion aborted")
 	}
 	return nil
+}
+
+// repoTokenText is a repository ingest's token as listings show it: its
+// label, "none", "<label> (default)" when the forge's default reads it, or
+// "default: none" when no token is chosen and no default applies.
+func repoTokenText(r repoIngestRow) string {
+	switch {
+	case r.Token != "":
+		return r.Token
+	case r.TokenDefault && r.TokenInUse != "":
+		return r.TokenInUse + " (default)"
+	default:
+		return "default: none"
+	}
 }

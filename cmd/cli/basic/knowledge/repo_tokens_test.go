@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,6 +164,7 @@ func TestRepoAuthLabeled(t *testing.T) {
 // Without a label a repository is read without a token, whatever tokens are
 // stored or set in the environment.
 func TestRepoAuthNoLabelIsAnonymous(t *testing.T) {
+	// Environment tokens are never read.
 	t.Setenv("GITHUB_TOKEN", "gh-env")
 	t.Setenv("GITEA_TOKEN", "gt-env")
 	s := NewTokenStore(filepath.Join(t.TempDir(), RepoTokenFile))
@@ -181,6 +183,83 @@ func TestRepoAuthNoLabelIsAnonymous(t *testing.T) {
 	}
 	if cred, _ := auth.resolve(RepoSpec{Kind: OriginGitea, Source: "https://git.example.com/a/b"}); !strings.Contains(cred.hint, "--gitea git.example.com") {
 		t.Errorf("gitea hint: %q", cred.hint)
+	}
+}
+
+// A repository with no token chosen uses its forge's default where the
+// default's binding fits, and none otherwise; "none" never sends one.
+func TestRepoAuthDefaults(t *testing.T) {
+	s := NewTokenStore(filepath.Join(t.TempDir(), RepoTokenFile))
+	for _, tok := range []RepoToken{
+		{Label: "canonical", Forge: OriginGitHub, Owner: "canonical", Token: "gh-canonical"},
+		{Label: "ops", Forge: OriginGitea, Host: "git.example.com", Token: "gt-ops"},
+	} {
+		if _, err := s.Put(tok, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auth := RepoAuth{Store: s}
+	inUse := func(spec RepoSpec) string {
+		label, def := auth.TokenInUse(spec)
+		return fmt.Sprintf("%s/%v", label, def)
+	}
+	canonical := RepoSpec{Kind: OriginGitHub, Source: "canonical/maas"}
+	if got := inUse(canonical); got != "/false" {
+		t.Fatalf("no default set: %s", got)
+	}
+
+	if _, err := s.SetDefault("canonical"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetDefault("ops"); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := auth.resolve(canonical)
+	if err != nil || cred.token != "gh-canonical" || !cred.isDefault || !strings.Contains(cred.hint, "default GitHub token") {
+		t.Fatalf("default: %+v, %v", cred, err)
+	}
+	// Outside the default's owner binding: read without it.
+	cred, err = auth.resolve(RepoSpec{Kind: OriginGitHub, Source: "openstack/nova"})
+	if err != nil || cred.token != "" || !strings.Contains(cred.hint, "not for this repository") {
+		t.Fatalf("other owner: %+v, %v", cred, err)
+	}
+	// The Gitea default is only sent to its host.
+	if got := inUse(RepoSpec{Kind: OriginGitea, Source: "https://git.example.com/a/b"}); got != "ops/true" {
+		t.Errorf("gitea default: %s", got)
+	}
+	if got := inUse(RepoSpec{Kind: OriginGitea, Source: "https://other.example.com/a/b"}); got != "/false" {
+		t.Errorf("gitea other host: %s", got)
+	}
+	// "none" is read without a token even with a default.
+	none := canonical
+	none.TokenLabel = TokenLabelNone
+	if cred, err := auth.resolve(none); err != nil || cred.token != "" {
+		t.Errorf("none: %+v, %v", cred, err)
+	}
+
+	list, err := s.List()
+	if err != nil || len(list) != 2 || !list[0].Default || !list[1].Default {
+		t.Fatalf("list: %+v, %v", list, err)
+	}
+	// Removing the default token clears the default; clearing a forge's
+	// default leaves the other.
+	if err := s.Delete("canonical"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Default(OriginGitHub); ok {
+		t.Error("removed token is still the GitHub default")
+	}
+	if err := s.ClearDefault(OriginGitea); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Default(OriginGitea); ok {
+		t.Error("cleared Gitea default remains")
+	}
+	if _, err := s.Put(RepoToken{Label: TokenLabelNone, Forge: OriginGitHub, Token: "x"}, time.Now()); !errors.Is(err, ErrInvalidTokenLabel) {
+		t.Errorf("reserved label stored: %v", err)
+	}
+	if _, err := s.SetDefault("missing"); !errors.Is(err, ErrTokenNotFound) {
+		t.Errorf("unknown default: %v", err)
 	}
 }
 

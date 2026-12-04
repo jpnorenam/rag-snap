@@ -1126,6 +1126,18 @@ $sidebar-accent: #e95420; // Ubuntu orange
 // are the same `button-negative` tokens Vanilla's own p-button--negative uses
 // (NOT `background-negative-default`, which is a ~10%-alpha notification tint).
 // Hover/active deepen the red to confirm the press target.
+// A row action whose setting is in effect (a repository's Token when a token
+// is sent): a positive border and tint, with the setting in its tooltip.
+.kb-action--set {
+  border-color: var(--vf-color-border-positive);
+  background-color: var(--vf-color-background-positive-default);
+}
+
+// An icon-only row action (Metadata), square.
+.kb-action--icon {
+  padding: 0.25rem;
+}
+
 .kb-action--danger {
   color: var(--vf-color-button-negative-text);
   background-color: var(--vf-color-button-negative-default);
@@ -1145,6 +1157,21 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 .kb-detail__breadcrumb {
   margin-bottom: 0.5rem;
+}
+
+// The base's name, with the base-wide Check for changes at the right.
+.kb-detail__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.35rem;
+}
+
+// What the last checks found to apply, with the action that applies it.
+.kb-updates {
+  margin-bottom: 1rem;
 }
 
 // Detail header block: title, source count, the default-label control, and the
@@ -1531,16 +1558,17 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 // --- source health ---
 // A source's or a base's health state: icon and word, with a semantic border
-// as a third cue (same shape as .sub-state).
+// as a third cue. A tag, not a button: fully rounded and in small text, where
+// buttons are square-cornered at body size.
 .source-health {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0 0.375rem;
+  padding: 0 0.5rem;
   border: 1px solid var(--vf-color-border-default);
-  border-radius: 0.125rem;
-  font-size: 0.875rem;
-  line-height: 1.5rem;
+  border-radius: 1rem;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
   white-space: nowrap;
 }
 
@@ -1763,7 +1791,7 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 .source-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 10rem auto;
+  grid-template-columns: 2rem minmax(0, 1fr) 10rem auto;
   gap: 0.25rem 1rem;
   align-items: start;
   padding: 0.625rem 0.5rem;
@@ -1773,10 +1801,21 @@ $sidebar-accent: #e95420; // Ubuntu orange
     font-size: 0.875rem;
     line-height: 1.5rem;
   }
+
+  .kb-action--icon {
+    padding: 0.25rem;
+    line-height: 1;
+  }
 }
 
 .source-item__main {
   min-width: 0;
+}
+
+// The item's first cell: a file's Metadata button.
+.source-item__lead {
+  display: flex;
+  justify-content: center;
 }
 
 .source-item__name {
@@ -1831,7 +1870,13 @@ $sidebar-accent: #e95420; // Ubuntu orange
   gap: 0.5rem;
 }
 
-// A repository: its name opens and closes its files.
+// A repository: its name opens and closes its files. It has no Metadata
+// button, so its name starts in the first column, its chevron above its
+// files' Metadata buttons.
+.source-item--repo .source-item__main {
+  grid-column: 1 / span 2;
+}
+
 .source-item--repo .source-item__name {
   font-weight: 600;
 }
@@ -1909,7 +1954,17 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 @media (max-width: 620px) {
   .source-item {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 2rem minmax(0, 1fr);
+  }
+
+  .source-item__health,
+  .source-item__actions {
+    grid-column: 2;
+  }
+
+  .source-item--repo .source-item__health,
+  .source-item--repo .source-item__actions {
+    grid-column: 1 / span 2;
   }
 
   .source-item__health {

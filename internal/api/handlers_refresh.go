@@ -146,17 +146,23 @@ func reportMetadata(rep *knowledge.RefreshReport) map[string]any {
 
 // groupView is a repository ingest with its file count and last check.
 type groupView struct {
-	GroupID       string           `json:"group_id"`
-	Origin        knowledge.Origin `json:"origin"`
-	Source        string           `json:"source,omitempty"`
-	TokenLabel    string           `json:"token_label,omitempty"`
-	Branch        string           `json:"branch"`
-	PathFilter    string           `json:"path_filter"`
-	Extensions    []string         `json:"extensions"`
-	Files         int              `json:"files"`
-	IngestedAt    string           `json:"ingested_at"`
-	LastCheckedAt string           `json:"last_checked_at"`
-	Check         *groupCheck      `json:"check,omitempty"`
+	GroupID string           `json:"group_id"`
+	Origin  knowledge.Origin `json:"origin"`
+	Source  string           `json:"source,omitempty"`
+	// TokenLabel is the chosen token: a label, "none", or "" for the
+	// forge's default.
+	TokenLabel string `json:"token_label,omitempty"`
+	// TokenInUse is the label of the token its checks and refreshes send,
+	// "" when none is sent; TokenDefault says it is the forge's default.
+	TokenInUse    string      `json:"token_in_use,omitempty"`
+	TokenDefault  bool        `json:"token_default,omitempty"`
+	Branch        string      `json:"branch"`
+	PathFilter    string      `json:"path_filter"`
+	Extensions    []string    `json:"extensions"`
+	Files         int         `json:"files"`
+	IngestedAt    string      `json:"ingested_at"`
+	LastCheckedAt string      `json:"last_checked_at"`
+	Check         *groupCheck `json:"check,omitempty"`
 }
 
 // groupCheck is a repository ingest's last check.
@@ -172,7 +178,9 @@ type groupCheck struct {
 //
 // Each repository ingest of the base: its repository ("origin"), branch,
 // path filter and extensions, how many of the base's sources came from it
-// ("files"), and its last check ("check": checked_at, added_upstream, the
+// ("files"), its token ("token_label": a label, "none", or empty for the
+// forge's default; "token_in_use", the label actually sent, empty for none,
+// and "token_default"), and its last check ("check": checked_at, added_upstream, the
 // number of matching files not yet ingested, and error when the check
 // failed). Use "group_id" to check or refresh one ingest.
 //
@@ -215,6 +223,7 @@ func (s *Server) handleKnowledgeGroups(w http.ResponseWriter, r *http.Request) {
 	for _, src := range sources {
 		files[src.Origin.GroupID]++
 	}
+	auth := s.repoAuth()
 	views := make([]groupView, 0, len(groups))
 	for _, g := range groups {
 		v := groupView{
@@ -222,6 +231,7 @@ func (s *Server) handleKnowledgeGroups(w http.ResponseWriter, r *http.Request) {
 			PathFilter: g.PathFilter, Extensions: g.Extensions, Files: files[g.GroupID],
 			IngestedAt: g.IngestedAt, LastCheckedAt: g.LastCheckedAt,
 		}
+		v.TokenInUse, v.TokenDefault = auth.TokenInUse(knowledge.SpecForGroup(g))
 		if g.CheckAt != "" {
 			v.Check = &groupCheck{CheckedAt: g.CheckAt, AddedUpstream: g.AddedUpstream, Error: g.CheckError}
 		}

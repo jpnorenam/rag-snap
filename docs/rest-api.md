@@ -353,6 +353,7 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `PATCH /1.0/knowledge/{name}/groups/{id}` | sync | Set a repository ingest's `token_label` without re-ingesting |
 | `GET /1.0/repo-tokens` | sync | List the daemon's labeled repository tokens (never their values) |
 | `PUT`/`DELETE /1.0/repo-tokens/{label}` | sync | Add or replace / remove a repository token (unix socket only) |
+| `PUT`/`DELETE /1.0/repo-token-defaults/{forge}` | sync | Set / clear the forge's default repository token |
 | `POST /1.0/knowledge/{name}/sources` | async | Ingest (file/URL/batch) |
 | `POST /1.0/knowledge/{name}/export` | async | Export a base |
 | `POST /1.0/knowledge/import` | async | Import a base |
@@ -531,16 +532,23 @@ an unknown base or ingest, `409` for a read-only or legacy base.
 **Repository tokens** — labeled tokens, each bound to a forge, host and optional owner, that
 repository ingests name with `token_label` (in a batch entry, the repo preview and the PATCH
 above). A labeled token is only ever sent within its binding, over https; outside it the entry
-fails before any request. Without a label, a repository is read without a token.
+fails before any request. Without a label, a repository is read with its forge's default token
+where the default's binding fits, and without a token otherwise; `token_label: "none"` always
+reads it without one. Repository ingest views carry `token_label`, `token_in_use` (the label
+sent, empty for none) and `token_default`.
 
-- `GET /1.0/repo-tokens` lists `label`, `forge`, `host`, `owner`, `last4` and `added_at`. No
-  response ever contains a token.
+- `GET /1.0/repo-tokens` lists `label`, `forge`, `host`, `owner`, `last4`, `added_at` and, for
+  each forge's default, `default: true`. No response ever contains a token.
 - `PUT /1.0/repo-tokens/{label}` with `{"forge": "github", "owner": "canonical", "token": "…"}`
   (or `"forge": "gitea", "host": "git.example.com"`) adds or replaces one and returns its listing;
   `400` for an invalid label, forge, host or token.
 - `DELETE /1.0/repo-tokens/{label}` removes one; `404` if unknown.
 - `PUT` and `DELETE` are refused with `403` on the loopback listener: tokens are entered from the
   CLI over the unix socket, never through the browser.
+- `PUT /1.0/repo-token-defaults/{forge}` with `{"label": "canonical"}` makes a stored token of that
+  forge (`github` or `gitea`) the default; `400` for a token of another forge, `404` for an
+  unknown label. `DELETE /1.0/repo-token-defaults/{forge}` clears it. Both are allowed on the
+  loopback listener: they only choose among stored tokens.
 
 ### Source records
 

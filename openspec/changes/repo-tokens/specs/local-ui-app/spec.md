@@ -28,19 +28,27 @@ label, or that it was read without a token, and what to do.
 ### Requirement: Repository ingests in the base detail
 
 The base detail SHALL list each repository ingest as an item among the base's sources, before the
-uploads and web pages, showing its repository, branch, path filter, extensions, file count, token,
-last check, files added upstream, and the most urgent state among its files with how many are in
-it, each with "Check for updates" and "Refresh" for a writable base. The item SHALL open to list
+uploads and web pages, showing its repository, branch, path filter, extensions, file count, last
+check, files added upstream, and the most urgent state among its files with how many are in it,
+each with "Check" and, for a writable base, "Update" once a check found changed, removed or new
+files. The item SHALL open to list
 the ingest's files, each named by its path in the repository; items start closed, and while the
 health filter has a state chosen the repositories with matching files start open and the others
-are not listed. A failed check's message SHALL be shown in full under its repository. The token
-SHALL show the ingest's label, or "none" when it has none, and a writable base SHALL offer an
-action to change it to another stored label or back to no token.
+are not listed. A failed check's message SHALL be shown in full under its repository. Each item
+SHALL have a "Token" action, highlighted when a token is sent for the repository, whose tooltip
+names the token in use ("Token: canonical (GitHub default)", "Token: ops") or says why none is
+sent; for a writable base it SHALL change the ingest's choice (the forge's default, a stored
+label, or no token) and can make the chosen label its forge's default.
 
 #### Scenario: New files upstream
 
 - **WHEN** a check found 3 files added to a repository ingest's selection
-- **THEN** its item says "3 new files upstream" and offers "Refresh"
+- **THEN** its item says "3 new files upstream" and offers "Update"
+
+#### Scenario: Token in use
+
+- **WHEN** a repository ingest has no token chosen and the GitHub default `canonical` applies to it
+- **THEN** its Token action is highlighted and its tooltip says "Token: canonical (GitHub default)"
 
 #### Scenario: Files under their repository
 
@@ -57,13 +65,14 @@ action to change it to another stored label or back to no token.
 #### Scenario: Changing an ingest's token
 
 - **WHEN** the user picks the label `canonical` for a repository ingest
-- **THEN** the item shows `canonical` and the next check uses that token
+- **THEN** its Token tooltip says "Token: canonical" and the next check uses that token
 
 ## ADDED Requirements
 
 ### Requirement: Choosing a token when ingesting a repository
 
-The repository ingest form SHALL offer a token choice listing "No token" (the default) and each label the daemon
+The repository ingest form SHALL offer a token choice listing the forge's default token (the
+starting choice, naming the default or saying none is set), "No token", and each label the daemon
 holds, with its forge, host and owner, and only labels whose forge matches the selected source
 type. The form SHALL NOT accept a token value. When the daemon holds no tokens, the choice SHALL
 say how to add one from the CLI (`rag-cli.rag k token add`).
@@ -76,4 +85,5 @@ say how to add one from the CLI (`rag-cli.rag k token add`).
 #### Scenario: No tokens stored
 
 - **WHEN** the daemon holds no tokens
-- **THEN** the choice offers only "No token" and names the CLI command that adds one
+- **THEN** the choice offers only the default (none set) and "No token", and names the CLI command
+  that adds one

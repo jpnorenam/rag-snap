@@ -87,6 +87,15 @@ type repoTokenLabelParam struct {
 	Label string `json:"label"`
 }
 
+// swagger:parameters repoTokenDefaultPut repoTokenDefaultDelete
+type repoTokenForgeParam struct {
+	// The forge: "github" or "gitea".
+	//
+	// in: path
+	// required: true
+	Forge string `json:"forge"`
+}
+
 // swagger:parameters knowledgeExportDownload
 type exportOperationParam struct {
 	// The UUID of the completed export operation.

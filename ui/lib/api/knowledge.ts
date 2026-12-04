@@ -7,6 +7,7 @@ import {
   postAsync,
   postAsyncForm,
   postSync,
+  putSync,
 } from "./envelope";
 import type { OperationView } from "./operations";
 import type { SubscriptionSummary } from "./subscriptions";
@@ -422,8 +423,13 @@ export interface RepoIngest {
   group_id: string;
   origin: { kind: string; location: string };
   source?: string;
-  // token_label is the stored token its checks use; unset is the default.
+  // token_label is the chosen token: a stored label, "none" for no token,
+  // or unset for the forge's default.
   token_label?: string;
+  // token_in_use is the label its checks actually send (unset: none), and
+  // token_default whether that is the forge's default token.
+  token_in_use?: string;
+  token_default?: boolean;
   branch: string;
   path_filter: string;
   extensions: string[] | null;
@@ -447,6 +453,9 @@ export interface RepoToken {
   owner?: string;
   last4: string;
   added_at: string;
+  // default marks the token used by repositories on its forge that have no
+  // token chosen.
+  default?: boolean;
 }
 
 // listRepoTokens lists the daemon's repository tokens ([] when none). Tokens
@@ -455,8 +464,13 @@ export async function listRepoTokens(): Promise<RepoToken[]> {
   return (await getSync<RepoToken[] | null>("/1.0/repo-tokens")) ?? [];
 }
 
-// setRepoIngestToken sets a repository ingest's token label ("" for no
-// token) without re-ingesting it.
+// setRepoTokenDefault makes a stored token the default of its forge.
+export async function setRepoTokenDefault(forge: string, label: string): Promise<void> {
+  await putSync(`/1.0/repo-token-defaults/${encodeURIComponent(forge)}`, { label });
+}
+
+// setRepoIngestToken sets a repository ingest's token label (a stored label,
+// "none" for no token, or "" for the forge's default) without re-ingesting it.
 export async function setRepoIngestToken(name: string, groupId: string, label: string): Promise<void> {
   await patchSync(
     `/1.0/knowledge/${encodeURIComponent(name)}/groups/${encodeURIComponent(groupId)}`,

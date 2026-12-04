@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import ActionIcon from "@/components/common/ActionIcon";
 import SourceHealthLabel from "@/components/common/SourceHealthLabel";
 import type { RefreshScope, RepoIngest, SourceMetadata } from "@/lib/api/knowledge";
 import { absoluteTime, relativeTime } from "@/lib/relativeTime";
 import { ageText, dueText, refreshable } from "@/lib/sourceHealth";
 import { groupSources, pathInRepo, type RepoGroup } from "@/lib/sourceGroups";
+import { tokenInUseText } from "@/lib/repoTokens";
 
 interface Props {
   name: string;
@@ -38,6 +39,21 @@ function sourceKind(src: SourceMetadata): string {
 // on the first, the smaller facts about it on the second, so a name keeps the
 // width of the row. Files from a repository ingest are nested under their
 // repository, which carries the repository's own check, refresh and token.
+// Tip puts a tooltip on a row button: the message, shown on hover and focus,
+// that the button names with aria-describedby.
+function Tip({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <span className="p-tooltip__message" role="tooltip" id={id}>
+      {children}
+    </span>
+  );
+}
+
+const TIP_BUTTON = "p-button--base kb-action action-button u-no-margin--bottom p-tooltip--btm-right app-tooltip";
+
+const CHECK_TIP = "Compares it with its origin. Nothing is re-ingested: if it changed, it is marked Update available.";
+const UPDATE_TIP = "Re-ingests what changed upstream. Unchanged content is not re-embedded.";
+
 export default function SourceList(props: Props) {
   const { shown, ingests, filtering, name } = props;
   const { groups, others } = groupSources(shown, ingests, filtering);
@@ -83,9 +99,16 @@ function RepoItem({
   ...rest
 }: Props & { group: RepoGroup<SourceMetadata>; open: boolean; onToggle: () => void }) {
   const filesId = useId();
+  const checkTip = useId();
+  const updateTip = useId();
+  const tokenTip = useId();
   const g = group.ingest;
   const repo = g.origin.location;
   const worstCount = group.worst ? group.counts[group.worst] : 0;
+  // Update is offered once a check found something to apply: changed or
+  // removed files, or new files upstream.
+  const pending = !g.check?.error && (group.counts.update_available > 0 || (g.check?.added_upstream ?? 0) > 0);
+  const tokenText = tokenInUseText(g);
   return (
     <li className="source-list__group">
       <div className="source-item source-item--repo">
@@ -125,7 +148,6 @@ function RepoItem({
                 ? `${g.files} file${g.files === 1 ? "" : "s"}`
                 : `${group.sources.length} of ${g.files} files`}
             </span>
-            <span>Token: {g.token_label || "none"}</span>
             <span title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
               {g.check ? `Checked ${relativeTime(g.check.checked_at)}` : "Never checked"}
             </span>
@@ -151,34 +173,48 @@ function RepoItem({
         </div>
         {canChange && (
           <div className="source-item__actions">
+            {pending && (
+              <button
+                type="button"
+                className={TIP_BUTTON}
+                aria-label={`Update ${repo}`}
+                aria-describedby={updateTip}
+                disabled={runningRefresh}
+                onClick={() => onRefresh("refresh", { group: g.group_id })}
+              >
+                <ActionIcon name="refresh" />
+                Update
+                <Tip id={updateTip}>
+                  Re-ingests the files that changed, adds new files and removes files deleted
+                  upstream. Unchanged files are not re-embedded.
+                </Tip>
+              </button>
+            )}
             <button
               type="button"
-              className="p-button--base kb-action action-button u-no-margin--bottom"
-              aria-label={`Check ${repo} for updates`}
+              className={TIP_BUTTON}
+              aria-label={`Check ${repo} for changes`}
+              aria-describedby={checkTip}
               disabled={runningRefresh}
               onClick={() => onRefresh("check", { group: g.group_id })}
             >
               <ActionIcon name="check" />
               Check
+              <Tip id={checkTip}>
+                Compares the repository with its files here. Nothing is re-ingested: changed files are
+                marked Update available.
+              </Tip>
             </button>
             <button
               type="button"
-              className="p-button--base kb-action action-button u-no-margin--bottom"
-              aria-label={`Refresh ${repo}`}
-              disabled={runningRefresh}
-              onClick={() => onRefresh("refresh", { group: g.group_id })}
-            >
-              <ActionIcon name="refresh" />
-              Refresh
-            </button>
-            <button
-              type="button"
-              className="p-button--base kb-action action-button u-no-margin--bottom"
+              className={[TIP_BUTTON, g.token_in_use && "kb-action--set"].filter(Boolean).join(" ")}
               aria-label={`Change the token for ${repo}`}
+              aria-describedby={tokenTip}
               onClick={() => onToken(g)}
             >
               <ActionIcon name="token" />
               Token
+              <Tip id={tokenTip}>{tokenText}</Tip>
             </button>
           </div>
         )}
@@ -219,6 +255,10 @@ function SourceItem({
   onMetadata,
   onForget,
 }: Props & { src: SourceMetadata; repository?: string }) {
+  const checkTip = useId();
+  const updateTip = useId();
+  const confirmTip = useId();
+  const metaTip = useId();
   const h = src.health;
   const title = repository ? pathInRepo(src, repository) : src.title || src.file_name || src.source_id;
   // The ID is worth showing when the name does not already say it.
@@ -231,6 +271,20 @@ function SourceItem({
         : undefined;
   return (
     <li className="source-item">
+      <div className="source-item__lead">
+        <button
+          type="button"
+          className="p-button--base kb-action kb-action--icon u-no-margin--bottom p-tooltip"
+          aria-label={`Metadata of ${src.source_id}`}
+          aria-describedby={metaTip}
+          onClick={() => onMetadata(src)}
+        >
+          <span className="p-tooltip__message" role="tooltip" id={metaTip}>
+            Metadata
+          </span>
+          <ActionIcon name="metadata" />
+        </button>
+      </div>
       <div className="source-item__main">
         <div className="source-item__name">{title}</div>
         <div className="source-item__meta">
@@ -267,32 +321,41 @@ function SourceItem({
         {canChange && h?.state === "update_available" && (
           <button
             type="button"
-            className="p-button--base kb-action action-button u-no-margin--bottom"
-            aria-label={`Refresh ${src.source_id} from its origin`}
+            className={TIP_BUTTON}
+            aria-label={`Update ${src.source_id} from its origin`}
+            aria-describedby={updateTip}
             disabled={runningRefresh}
             onClick={() => onRefresh("refresh", { source: src.source_id })}
           >
             <ActionIcon name="refresh" />
-            Refresh
+            Update
+            <Tip id={updateTip}>
+              {src.check?.result === "removed_upstream"
+                ? "Removes it from this base: it was deleted upstream."
+                : UPDATE_TIP}
+            </Tip>
           </button>
         )}
         {canChange && h && refreshable(src) && h.state !== "update_available" && (h.state !== "error" || !!src.check?.error) && (
           <button
             type="button"
-            className="p-button--base kb-action action-button u-no-margin--bottom"
+            className={TIP_BUTTON}
             aria-label={`Check ${src.source_id} against its origin`}
+            aria-describedby={checkTip}
             disabled={runningRefresh}
             onClick={() => onRefresh("check", { source: src.source_id })}
           >
             <ActionIcon name="check" />
             Check
+            <Tip id={checkTip}>{CHECK_TIP}</Tip>
           </button>
         )}
         {canChange && h && !refreshable(src) && h.state !== "error" && h.state !== "update_available" && (
           <button
             type="button"
-            className="p-button--base kb-action u-no-margin--bottom"
-            aria-label={`Looks good: mark ${src.source_id} as still right`}
+            className={TIP_BUTTON}
+            aria-label={`Confirm ${src.source_id} is current`}
+            aria-describedby={confirmTip}
             disabled={verifying.has(src.source_id)}
             onClick={() => onVerify(src)}
           >
@@ -301,19 +364,17 @@ function SourceItem({
                 <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Saving…
               </>
             ) : (
-              "Looks good"
+              <>
+                <ActionIcon name="confirm" />
+                Confirm current
+              </>
             )}
+            <Tip id={confirmTip}>
+              You checked it and it is still accurate: restarts its review clock. The content is not
+              changed.
+            </Tip>
           </button>
         )}
-        <button
-          type="button"
-          className="p-button--base kb-action action-button u-no-margin--bottom"
-          aria-label={`Metadata of ${src.source_id}`}
-          onClick={() => onMetadata(src)}
-        >
-          <ActionIcon name="metadata" />
-          Metadata
-        </button>
         {canChange && (
           <button
             type="button"

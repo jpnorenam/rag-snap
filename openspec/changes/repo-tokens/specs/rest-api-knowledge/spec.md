@@ -87,9 +87,19 @@ The operation's metadata SHALL convey ingestion progress, and the operation SHAL
 ### Requirement: Repository token endpoints
 
 The API SHALL provide `GET /1.0/repo-tokens` listing the daemon's tokens (label, forge, host,
-owner, last four characters, added time), `PUT /1.0/repo-tokens/<label>` adding or replacing a
+owner, last four characters, added time, and `default` for each forge's default), `PUT /1.0/repo-tokens/<label>` adding or replacing a
 token from a JSON body (`forge`, `host`, `owner`, `token`), and `DELETE /1.0/repo-tokens/<label>`
-removing one. No response SHALL contain a token.
+removing one. It SHALL provide `PUT /1.0/repo-token-defaults/<forge>` (body `label`) making a
+stored token of that forge the default, and `DELETE /1.0/repo-token-defaults/<forge>` clearing
+it; both SHALL be allowed on the loopback listener, since they only choose among stored tokens.
+No response SHALL contain a token.
+
+#### Scenario: Setting a default from the browser
+
+- **WHEN** a client on the loopback listener puts `{"label": "canonical"}` to
+  `/1.0/repo-token-defaults/github`
+- **THEN** `canonical` is listed with `default: true`, and a token of another forge or an unknown
+  label is refused with 400 or 404
 
 #### Scenario: Writes from the loopback listener
 
@@ -114,9 +124,10 @@ removing one. No response SHALL contain a token.
 
 ### Requirement: A repository ingest's token label
 
-Repository ingest views SHALL carry the ingest's `token_label` (empty when it is read without a token). The
-API SHALL provide `PATCH /1.0/knowledge/<name>/groups/<id>` accepting `token_label` (a label, or
-empty to clear) that sets the label without re-ingesting. A label that is not in the daemon's
+Repository ingest views SHALL carry the ingest's `token_label` (a label, `none`, or empty for the
+forge's default), `token_in_use` (the label sent, empty when none is) and `token_default` (whether
+that is the default). The API SHALL provide `PATCH /1.0/knowledge/<name>/groups/<id>` accepting
+`token_label` (a label, `none`, or empty for the default) that sets it without re-ingesting. A label that is not in the daemon's
 store SHALL be refused with 400; a read-only or legacy base with 409; an unknown group with 404.
 
 #### Scenario: Assigning a label

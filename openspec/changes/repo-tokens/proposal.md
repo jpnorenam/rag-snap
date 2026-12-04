@@ -27,14 +27,15 @@ ingest can receive it on a server they control.
 - **Choosing a token per repository ingest.** Batch YAML jobs (`token: <label>`), REST ingest
   entries (`token_label`) and the UI's repository ingest form accept a label. The label (never the
   token) is saved on the repository ingest, and its checks and refreshes use it.
-  `knowledge token assign <base> <group-id> [<label> | --clear]` sets or clears it on an existing
-  ingest without re-ingesting.
+  `knowledge token assign <base> <group-id> (<label> | none | --default)` changes it on an
+  existing ingest without re-ingesting.
 - **Host binding.** A labeled token is only sent to its forge's hosts and, when it has an owner,
   only for that owner's repositories. A mismatch is refused before any request.
-- **No default token.** With no label, a repository is read without a token, which is all a
-  public repository needs. **BREAKING:** `GITHUB_TOKEN` and `GITEA_TOKEN` are no longer read; a
-  private repository needs a stored token chosen for its ingest, and its access error says how to
-  add and choose one.
+- **Default tokens.** One stored GitHub and one Gitea token can be the default
+  (`knowledge token default`); ingests without a label use it where its binding fits, and are read
+  without a token otherwise, which is all a public repository needs. `none` always reads without
+  one. **BREAKING:** `GITHUB_TOKEN` and `GITEA_TOKEN` are no longer read; a private repository
+  needs a stored token, as the default or chosen for its ingest, and its access error says how.
 - **Exports.** Token labels are removed from archived repository ingest records.
 
 ## Capabilities
