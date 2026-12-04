@@ -280,7 +280,7 @@ func printRepoIngests(base string, rows []repoIngestRow) {
 		}
 		token := r.Token
 		if token == "" {
-			token = "default"
+			token = "none"
 		}
 		fmt.Printf("%-16s %-40s %-14s %-16s %-14s %-6d %-12s %s\n", r.ID, r.Repository, r.Branch, path, strings.Join(r.Extensions, ","), r.Files, token, check)
 	}

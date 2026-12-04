@@ -70,7 +70,6 @@ func decodePreview(t *testing.T, body []byte) (files []string, total int, trunca
 // applies the same path-prefix and extension filters as ingestion.
 func TestRepoPreviewGitea(t *testing.T) {
 	forge := stubGitea(t, []string{"docs/a.md", "docs/b.txt", "src/c.md", "README.md"}, false)
-	t.Setenv("GITEA_TOKEN", "tok")
 
 	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: "http://127.0.0.1:1"})
 	client := dialSocket(sock)
@@ -96,7 +95,6 @@ func TestRepoPreviewGitea(t *testing.T) {
 // TestRepoPreviewTruncated propagates the upstream truncation flag.
 func TestRepoPreviewTruncated(t *testing.T) {
 	forge := stubGitea(t, []string{"a.md"}, true)
-	t.Setenv("GITEA_TOKEN", "tok")
 
 	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: "http://127.0.0.1:1"})
 	client := dialSocket(sock)
@@ -121,7 +119,6 @@ func TestRepoPreviewSampleCap(t *testing.T) {
 		paths[i] = fmt.Sprintf("docs/file-%03d.md", i)
 	}
 	forge := stubGitea(t, paths, false)
-	t.Setenv("GITEA_TOKEN", "tok")
 
 	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: "http://127.0.0.1:1"})
 	client := dialSocket(sock)
@@ -146,8 +143,6 @@ func TestRepoPreviewSampleCap(t *testing.T) {
 // TestRepoPreviewValidation covers unknown token labels, bad sources, and bad
 // types — all rejected with 400 before any forge call.
 func TestRepoPreviewValidation(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "")
-	t.Setenv("GITEA_TOKEN", "")
 	t.Setenv("SNAP_COMMON", t.TempDir()) // an empty token store
 
 	sock, _ := startTestServer(t, map[string]string{backendOpenSearch: "http://127.0.0.1:1"})

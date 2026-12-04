@@ -9,8 +9,7 @@ request SHALL accept a file upload or a URL to crawl, and a batch mode covering 
 sources. The batch mode SHALL accept `url`, `github`, and `gitea` source entries; `github` and
 `gitea` entries SHALL be fetched server-side, and each MAY name a `token_label`. An entry with a
 label SHALL be read with that token from the daemon's token store, within the token's binding; an
-entry without one SHALL be read with the daemon's default token for its forge (see
-`repository-tokens`), or without a token when no default applies. Ingestion SHALL run as an
+entry without one SHALL be read without a token (see `repository-tokens`). Ingestion SHALL run as an
 asynchronous operation that downloads, extracts text via Tika, chunks, embeds, and indexes the
 content, updating the source's status as it progresses.
 
@@ -54,9 +53,8 @@ The operation's metadata SHALL convey ingestion progress, and the operation SHAL
 #### Scenario: Private repository without a token
 
 - **WHEN** a `github` or `gitea` entry without a label is refused by the forge (401, 403 or 404)
-  and no default token applied
-- **THEN** that entry fails with an error naming the default variable or setting and suggesting a
-  labeled token
+- **THEN** that entry fails with an error saying it was read without a token and how to add and
+  choose a stored token
 
 #### Scenario: Re-ingesting an existing source without force
 
@@ -116,7 +114,7 @@ removing one. No response SHALL contain a token.
 
 ### Requirement: A repository ingest's token label
 
-Repository ingest views SHALL carry the ingest's `token_label` (empty for the default token). The
+Repository ingest views SHALL carry the ingest's `token_label` (empty when it is read without a token). The
 API SHALL provide `PATCH /1.0/knowledge/<name>/groups/<id>` accepting `token_label` (a label, or
 empty to clear) that sets the label without re-ingesting. A label that is not in the daemon's
 store SHALL be refused with 400; a read-only or legacy base with 409; an unknown group with 404.

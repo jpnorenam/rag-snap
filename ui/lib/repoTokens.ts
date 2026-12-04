@@ -12,8 +12,6 @@ export function tokenOptionText(t: RepoToken): string {
   return t.owner ? `${t.label} — ${t.host} (owner ${t.owner})` : `${t.label} — ${t.host}`;
 }
 
-// defaultTokenText names the token a repository on forge uses without a
-// label.
-export function defaultTokenText(forge: string): string {
-  return forge === "gitea" ? "Default (GITEA_TOKEN, for repo.gitea.host)" : "Default (GITHUB_TOKEN)";
-}
+// NO_TOKEN_TEXT is the choice of reading a repository without a token: the
+// default, and all a public repository needs.
+export const NO_TOKEN_TEXT = "No token (public repository)";

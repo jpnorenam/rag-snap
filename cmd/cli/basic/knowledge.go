@@ -454,7 +454,7 @@ func (cmd *knowledgeCommand) ingestCommand() *cobra.Command {
 				}
 				// Batch ingests run here, never on ragd, so job token labels
 				// come from this user's store.
-				auth, err := knowledge.LocalRepoAuth(cmd.Config)
+				auth, err := knowledge.LocalRepoAuth()
 				if err != nil {
 					return err
 				}

@@ -21,7 +21,7 @@ type repoTokenRequest struct {
 
 // groupPatchRequest is the body of PATCH /1.0/knowledge/{name}/groups/{id}.
 type groupPatchRequest struct {
-	// TokenLabel is a stored token's label, or "" for the default token.
+	// TokenLabel is a stored token's label, or "" for no token.
 	TokenLabel *string `json:"token_label"`
 }
 
@@ -130,7 +130,7 @@ func (s *Server) handleRepoTokenDelete(w http.ResponseWriter, r *http.Request) {
 //
 // Set a repository ingest's token.
 //
-// Sets "token_label" (a stored token's label, or "" for the default token);
+// Sets "token_label" (a stored token's label, or "" for no token);
 // the ingest's next check and refresh use it, and nothing is re-ingested. 400
 // for a label the daemon does not hold or that is not bound to the ingest's
 // repository; 404 for an unknown base or ingest; 409 for a read-only or

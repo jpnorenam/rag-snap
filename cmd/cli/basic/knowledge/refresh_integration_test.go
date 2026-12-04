@@ -261,7 +261,7 @@ func TestIntegrationRefreshTokenLabel(t *testing.T) {
 	if _, err := store.Put(RepoToken{Label: "acme", Forge: OriginGitHub, Owner: "acme", Token: "tok-acme"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	auth := RepoAuth{Store: store, Getenv: func(string) string { return "" }}
+	auth := RepoAuth{Store: store}
 
 	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}, TokenLabel: "acme"}, auth)
 	if err != nil {

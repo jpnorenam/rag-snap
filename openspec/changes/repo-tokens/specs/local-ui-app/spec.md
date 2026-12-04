@@ -8,7 +8,7 @@ The UI SHALL let the user batch-ingest by uploading the YAML manifest the CLI ac
 client-side, and preview the entries (with a type indicator per entry, and the token label of a
 repository entry that names one) before starting. Each entry SHALL join a tracked operation. A
 repository entry whose token cannot be used SHALL fail with the daemon's error, which names the
-label or default token and what to do.
+label, or that it was read without a token, and what to do.
 
 #### Scenario: Previewing a manifest
 
@@ -34,8 +34,8 @@ it, each with "Check for updates" and "Refresh" for a writable base. The item SH
 the ingest's files, each named by its path in the repository; items start closed, and while the
 health filter has a state chosen the repositories with matching files start open and the others
 are not listed. A failed check's message SHALL be shown in full under its repository. The token
-SHALL show the ingest's label, or "default" when it has none, and a writable base SHALL offer an
-action to change it to another stored label or back to the default.
+SHALL show the ingest's label, or "none" when it has none, and a writable base SHALL offer an
+action to change it to another stored label or back to no token.
 
 #### Scenario: New files upstream
 
@@ -63,7 +63,7 @@ action to change it to another stored label or back to the default.
 
 ### Requirement: Choosing a token when ingesting a repository
 
-The repository ingest form SHALL offer a token choice listing "Default" and each label the daemon
+The repository ingest form SHALL offer a token choice listing "No token" (the default) and each label the daemon
 holds, with its forge, host and owner, and only labels whose forge matches the selected source
 type. The form SHALL NOT accept a token value. When the daemon holds no tokens, the choice SHALL
 say how to add one from the CLI (`rag-cli.rag k token add`).
@@ -76,4 +76,4 @@ say how to add one from the CLI (`rag-cli.rag k token add`).
 #### Scenario: No tokens stored
 
 - **WHEN** the daemon holds no tokens
-- **THEN** the choice offers only "Default" and names the CLI command that adds one
+- **THEN** the choice offers only "No token" and names the CLI command that adds one

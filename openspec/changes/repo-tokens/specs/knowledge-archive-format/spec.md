@@ -5,7 +5,7 @@
 ### Requirement: Archives carry no token labels
 
 An exported archive SHALL NOT carry a repository ingest's token label. A base imported from an
-archive SHALL have its repository ingests use the default tokens until a label is assigned.
+archive SHALL have its repository ingests read without a token until a label is assigned.
 
 #### Scenario: Exporting a base with a labeled ingest
 

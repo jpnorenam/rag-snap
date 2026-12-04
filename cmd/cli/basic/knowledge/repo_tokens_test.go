@@ -125,7 +125,7 @@ func TestRepoAuthLabeled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	auth := RepoAuth{Store: s, Getenv: func(string) string { return "env-token" }}
+	auth := RepoAuth{Store: s}
 	ok := map[string]struct {
 		spec RepoSpec
 		want string
@@ -160,29 +160,27 @@ func TestRepoAuthLabeled(t *testing.T) {
 	}
 }
 
-func TestRepoAuthDefaults(t *testing.T) {
-	env := map[string]string{"GITHUB_TOKEN": "gh-default", "GITEA_TOKEN": "gt-default"}
-	auth := RepoAuth{Getenv: func(k string) string { return env[k] }, GiteaHost: "git.example.com"}
-
-	if cred, _ := auth.resolve(RepoSpec{Kind: OriginGitHub, Source: "a/b"}); cred.token != "gh-default" {
-		t.Errorf("github default: %q", cred.token)
+// Without a label a repository is read without a token, whatever tokens are
+// stored or set in the environment.
+func TestRepoAuthNoLabelIsAnonymous(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "gh-env")
+	t.Setenv("GITEA_TOKEN", "gt-env")
+	s := NewTokenStore(filepath.Join(t.TempDir(), RepoTokenFile))
+	if _, err := s.Put(RepoToken{Label: "any-gh", Forge: OriginGitHub, Token: "gh-any"}, time.Now()); err != nil {
+		t.Fatal(err)
 	}
-	if cred, _ := auth.resolve(RepoSpec{Kind: OriginGitea, Source: "https://git.example.com/a/b"}); cred.token != "gt-default" {
-		t.Errorf("gitea default on its host: %q", cred.token)
+	auth := RepoAuth{Store: s}
+	for _, spec := range []RepoSpec{
+		{Kind: OriginGitHub, Source: "a/b"},
+		{Kind: OriginGitea, Source: "https://git.example.com/a/b"},
+	} {
+		cred, err := auth.resolve(spec)
+		if err != nil || cred.token != "" || !strings.Contains(cred.hint, "read without a token") || !strings.Contains(cred.hint, "knowledge token add") {
+			t.Errorf("%s: %+v, %v", spec.Source, cred, err)
+		}
 	}
-	cred, err := auth.resolve(RepoSpec{Kind: OriginGitea, Source: "https://opendev.org/a/b"})
-	if err != nil || cred.token != "" || !strings.Contains(cred.hint, "repo.gitea.host=opendev.org") {
-		t.Errorf("gitea default on another host: %q, %q, %v", cred.token, cred.hint, err)
-	}
-	if cred, _ := auth.resolve(RepoSpec{Kind: OriginGitea, Source: "http://git.example.com/a/b"}); cred.token != "" {
-		t.Error("the default Gitea token was sent over plain http")
-	}
-	if cred, _ := (RepoAuth{Getenv: func(k string) string { return env[k] }}).resolve(RepoSpec{Kind: OriginGitea, Source: "https://git.example.com/a/b"}); cred.token != "" {
-		t.Error("the default Gitea token was sent with no host configured")
-	}
-	none := RepoAuth{Getenv: func(string) string { return "" }}
-	if cred, _ := none.resolve(RepoSpec{Kind: OriginGitHub, Source: "a/b"}); cred.token != "" || !strings.Contains(cred.hint, "GITHUB_TOKEN is not set") {
-		t.Errorf("no default: %+v", cred)
+	if cred, _ := auth.resolve(RepoSpec{Kind: OriginGitea, Source: "https://git.example.com/a/b"}); !strings.Contains(cred.hint, "--gitea git.example.com") {
+		t.Errorf("gitea hint: %q", cred.hint)
 	}
 }
 

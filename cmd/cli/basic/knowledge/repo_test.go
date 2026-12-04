@@ -65,7 +65,7 @@ func TestSpecForGroup(t *testing.T) {
 }
 
 // A private repository listed without a token looks missing (404); the error
-// names the variable to set and where.
+// says how to give it one.
 func TestListRepoAccessHint(t *testing.T) {
 	origGH := listGitHubRepo
 	t.Cleanup(func() { listGitHubRepo = origGH })
@@ -74,16 +74,11 @@ func TestListRepoAccessHint(t *testing.T) {
 	}
 	spec := RepoSpec{Kind: OriginGitHub, Source: "canonical/private"}
 
-	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "tok") // never used
 	_, _, _, err := ListRepo(spec, RepoAuth{})
-	if err == nil || !strings.Contains(err.Error(), "HTTP 404 Not Found") || !strings.Contains(err.Error(), "GITHUB_TOKEN is not set") ||
-		!strings.Contains(err.Error(), "ragd service environment") || strings.Contains(err.Error(), "404 404") {
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404 Not Found") || !strings.Contains(err.Error(), "read without a token") ||
+		!strings.Contains(err.Error(), "knowledge token add <label> --github") || strings.Contains(err.Error(), "404 404") {
 		t.Errorf("without a token: %v", err)
-	}
-
-	t.Setenv("GITHUB_TOKEN", "tok")
-	if _, _, _, err := ListRepo(spec, RepoAuth{}); err == nil || !strings.Contains(err.Error(), "check that GITHUB_TOKEN can read it") {
-		t.Errorf("with a token: %v", err)
 	}
 
 	listGitHubRepo = func(_, _, _, _ string, _ []string, _ string) (processing.RepoListing, error) {

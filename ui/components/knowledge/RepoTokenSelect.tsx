@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "@/lib/api/envelope";
 import { listRepoTokens, type RepoToken } from "@/lib/api/knowledge";
-import { defaultTokenText, tokenOptionText, tokensForForge } from "@/lib/repoTokens";
+import { NO_TOKEN_TEXT, tokenOptionText, tokensForForge } from "@/lib/repoTokens";
 
 interface Props {
   id: string;
   // forge is the repository's forge: "github" or "gitea".
   forge: string;
-  // value is the chosen token label; "" is the default token.
+  // value is the chosen token label; "" reads the repository without one.
   value: string;
   onChange: (label: string) => void;
   disabled?: boolean;
@@ -44,7 +44,7 @@ export default function RepoTokenSelect({ id, forge, value, onChange, disabled }
   return (
     <>
       <select id={id} value={value} disabled={disabled || tokens === null} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{defaultTokenText(forge)}</option>
+        <option value="">{NO_TOKEN_TEXT}</option>
         {options.map((t) => (
           <option key={t.label} value={t.label}>
             {tokenOptionText(t)}

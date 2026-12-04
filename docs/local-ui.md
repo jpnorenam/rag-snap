@@ -103,9 +103,8 @@ uploads and web pages follow. **Ingest document** ingests a single source, with 
   re-resolved at ingest time. Each matched file becomes its own source, named by its path within
   the repository.
 
-**Token** chooses how the repository is read: **Default** (the daemon's `GITHUB_TOKEN`, or
-`GITEA_TOKEN` for the host in `repo.gitea.host`), or one of the labeled tokens stored in the
-daemon for that forge, shown with the host and owner it is limited to. The UI never asks for, shows
+**Token** chooses how the repository is read: **No token** (the default, all a public repository
+needs), or one of the labeled tokens stored in the daemon for that forge, shown with the host and owner it is limited to. The UI never asks for, shows
 or stores a token: add tokens from the CLI with `rag-cli.rag k token add <label> --github` (see
 [usage](usage.md#knowledge-token)). A token outside its binding, or a private repository read
 without a usable token, fails the preview and the ingest with a message saying which token or
@@ -212,7 +211,7 @@ from it. Uploaded files cannot: they have no origin to read again.
 - An **Update available** source offers **Refresh**, in place of **Check**,
   to refresh just that source.
 - **A repository** item shows its branch, path and extensions, how many files it holds, its token
-  (**default** or a label), and its last check, including how many new files are waiting
+  (**none** or a label), and its last check, including how many new files are waiting
   upstream; click its name to show or hide its files. A failed check shows **Error** on the item
   and its full message under it: for a private repository, choose a token with **Token**, then
   **Check** again. **Check** and **Refresh** on a repository act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is on its second

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultTokenText, tokenOptionText, tokensForForge } from "./repoTokens";
+import { NO_TOKEN_TEXT, tokenOptionText, tokensForForge } from "./repoTokens";
 import type { RepoToken } from "./api/knowledge";
 
 const tok = (label: string, forge: "github" | "gitea", host: string, owner?: string): RepoToken => ({
@@ -25,6 +25,5 @@ test("only tokens for the selected forge are offered, by label", () => {
 test("a token's choice names where it may be sent", () => {
   assert.equal(tokenOptionText(tok("canonical", "github", "github.com", "canonical")), "canonical — github.com (owner canonical)");
   assert.equal(tokenOptionText(tok("work", "gitea", "git.example.com:3000")), "work — git.example.com:3000");
-  assert.match(defaultTokenText("gitea"), /GITEA_TOKEN/);
-  assert.match(defaultTokenText("github"), /GITHUB_TOKEN/);
+  assert.doesNotMatch(NO_TOKEN_TEXT, /_TOKEN/);
 });

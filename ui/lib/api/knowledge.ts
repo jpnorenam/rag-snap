@@ -154,8 +154,8 @@ export interface BatchItem {
   path?: string;
   extensions?: string[];
   label?: string;
-  // token_label names a stored repository token (github/gitea); unset uses
-  // the default token.
+  // token_label names a stored repository token (github/gitea); unset reads
+  // the repository without a token.
   token_label?: string;
 }
 
@@ -455,8 +455,8 @@ export async function listRepoTokens(): Promise<RepoToken[]> {
   return (await getSync<RepoToken[] | null>("/1.0/repo-tokens")) ?? [];
 }
 
-// setRepoIngestToken sets a repository ingest's token label ("" for the
-// default token) without re-ingesting it.
+// setRepoIngestToken sets a repository ingest's token label ("" for no
+// token) without re-ingesting it.
 export async function setRepoIngestToken(name: string, groupId: string, label: string): Promise<void> {
   await patchSync(
     `/1.0/knowledge/${encodeURIComponent(name)}/groups/${encodeURIComponent(groupId)}`,

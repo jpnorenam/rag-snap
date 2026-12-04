@@ -521,19 +521,17 @@ check or refresh of it failed (the previous `result` is kept). A refresh that re
 clears `check`.
 
 **Repository ingests** — `GET /1.0/knowledge/{name}/groups` lists each repository ingest with its
-`group_id`, `origin` (repository), `token_label` (absent for the default token), `branch`,
+`group_id`, `origin` (repository), `token_label` (absent when it is read without a token), `branch`,
 `path_filter`, `extensions`, `files` (sources it holds) and, once checked, `check` (`checked_at`,
 `added_upstream` — matching files not yet ingested — and `error`). `PATCH .../groups/{id}` with
-`{"token_label": "canonical"}` (or `""` for the default) sets the token its next check and refresh
+`{"token_label": "canonical"}` (or `""` for no token) sets the token its next check and refresh
 use; `400` for a label the daemon does not hold or that is not bound to the repository, `404` for
 an unknown base or ingest, `409` for a read-only or legacy base.
 
 **Repository tokens** — labeled tokens, each bound to a forge, host and optional owner, that
 repository ingests name with `token_label` (in a batch entry, the repo preview and the PATCH
 above). A labeled token is only ever sent within its binding, over https; outside it the entry
-fails before any request. Without a label, GitHub entries use the daemon's `GITHUB_TOKEN`, and
-Gitea entries use `GITEA_TOKEN` only on the host in `repo.gitea.host` (other Gitea hosts are read
-without a token).
+fails before any request. Without a label, a repository is read without a token.
 
 - `GET /1.0/repo-tokens` lists `label`, `forge`, `host`, `owner`, `last4` and `added_at`. No
   response ever contains a token.

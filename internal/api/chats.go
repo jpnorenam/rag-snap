@@ -72,12 +72,7 @@ func newRepoTokenStore() *knowledge.TokenStore {
 	return knowledge.NewTokenStore(filepath.Join(base, repoTokensRelPath))
 }
 
-// repoAuth is how the daemon chooses repository tokens: its own store, and
-// the repo.gitea.host setting read now so a change applies without a restart.
+// repoAuth is how the daemon chooses repository tokens: from its own store.
 func (s *Server) repoAuth() knowledge.RepoAuth {
-	auth := knowledge.RepoAuth{Store: s.repoTokens}
-	if s.ctx != nil {
-		auth.GiteaHost = knowledge.GiteaHostSetting(s.ctx.Config)
-	}
-	return auth
+	return knowledge.RepoAuth{Store: s.repoTokens}
 }

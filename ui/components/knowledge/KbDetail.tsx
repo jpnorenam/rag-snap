@@ -642,7 +642,7 @@ export default function KbDetail({ name, notify }: Props) {
             setIngests((list) => list?.map((g) => (g.group_id === id ? { ...g, token_label: label || undefined } : g)) ?? list);
             notify({
               kind: "positive",
-              message: `${tokenTarget.origin.location} now uses ${label ? `the “${label}” token` : "the default token"}. Check it to confirm access.`,
+              message: `${tokenTarget.origin.location} now uses ${label ? `the “${label}” token` : "no token"}. Check it to confirm access.`,
             });
           }}
           onClose={() => setTokenTarget(null)}

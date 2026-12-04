@@ -31,10 +31,10 @@ ingest can receive it on a server they control.
   ingest without re-ingesting.
 - **Host binding.** A labeled token is only sent to its forge's hosts and, when it has an owner,
   only for that owner's repositories. A mismatch is refused before any request.
-- **Defaults.** With no label, `GITHUB_TOKEN` is used as today. **BREAKING (Gitea only):** the
-  default `GITEA_TOKEN` is sent only to the host named by the new `repo.gitea.host` setting; for
-  any other host the repository is read without a token, and the access hint says how to set the
-  host or add a labeled token.
+- **No default token.** With no label, a repository is read without a token, which is all a
+  public repository needs. **BREAKING:** `GITHUB_TOKEN` and `GITEA_TOKEN` are no longer read; a
+  private repository needs a stored token chosen for its ingest, and its access error says how to
+  add and choose one.
 - **Exports.** Token labels are removed from archived repository ingest records.
 
 ## Capabilities
@@ -60,5 +60,4 @@ ingest can receive it on a server they control.
   `internal/apiclient/` client methods; `rest-api.yaml`.
 - `ui/`: repository ingest form (token picker), base detail repository ingests (token column),
   API client.
-- Snap config: new package key `repo.gitea.host` seeded empty by the install hook.
 - Docs: `docs/usage.md`, `docs/local-ui.md`, `docs/rest-api.md`.

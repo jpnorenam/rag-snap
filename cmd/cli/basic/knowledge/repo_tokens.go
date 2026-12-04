@@ -17,8 +17,6 @@ import (
 	"time"
 
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
-	"github.com/jpnorenam/rag-snap/cmd/cli/config"
-	"github.com/jpnorenam/rag-snap/pkg/storage"
 )
 
 // Labeled repository tokens: credentials kept under a label and bound to the
@@ -31,10 +29,6 @@ const RepoTokenFile = "repo-tokens.json"
 
 // GitHubHost is the host every GitHub token is bound to.
 const GitHubHost = "github.com"
-
-// ConfGiteaHost names the setting that binds the default GITEA_TOKEN to one
-// Gitea server.
-const ConfGiteaHost = "repo.gitea.host"
 
 var (
 	// ErrInvalidTokenLabel is returned for a label outside [a-z0-9-]{1,40}.
@@ -293,15 +287,11 @@ func (s *TokenStore) Delete(label string) error {
 }
 
 // RepoAuth chooses the token for a repository: the labeled one, within its
-// binding, or the forge's default.
+// binding, or none. There is no default token: a repository without a label
+// is read anonymously, which is all a public repository needs.
 type RepoAuth struct {
 	// Store holds the labeled tokens; nil means none can be used.
 	Store *TokenStore
-	// GiteaHost is the repo.gitea.host setting: the one Gitea host the
-	// default GITEA_TOKEN is sent to ("" sends it nowhere).
-	GiteaHost string
-	// Getenv reads the default tokens; nil is os.Getenv.
-	Getenv func(string) string
 }
 
 // repoTarget is where a repository lives, for checking a token's binding.
@@ -337,8 +327,9 @@ type repoCredential struct {
 	hint string
 }
 
-// resolve returns the token to read spec's repository with. A labeled token
-// outside its binding is refused before any request is made.
+// resolve returns the token to read spec's repository with: the labeled
+// token when spec names one (failing before any request outside its
+// binding), else none.
 func (a RepoAuth) resolve(spec RepoSpec) (repoCredential, error) {
 	target, err := targetOf(spec)
 	if err != nil {
@@ -347,27 +338,12 @@ func (a RepoAuth) resolve(spec RepoSpec) (repoCredential, error) {
 	if spec.TokenLabel != "" {
 		return a.resolveLabel(spec.TokenLabel, target)
 	}
-	getenv := a.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	env := RepoTokenEnv(spec.Kind)
-	token := getenv(env)
+	flag := "--github"
 	if target.forge == OriginGitea {
-		bound, _ := NormalizeTokenHost(OriginGitea, a.GiteaHost)
-		if a.GiteaHost == "" || bound != target.host || !target.https {
-			// The default token is only for its configured host, over https.
-			return repoCredential{hint: fmt.Sprintf(" (the repository may be private: it was read without a token, because %s is only "+
-				"sent to the host set in %s over https; set %s=%s, or add a labeled token with 'knowledge token add')",
-				env, ConfGiteaHost, ConfGiteaHost, target.host)}, nil
-		}
+		flag = "--gitea " + target.host
 	}
-	if token == "" {
-		return repoCredential{hint: fmt.Sprintf(" (the repository may be private: %s is not set where this ran; set it "+
-			"(for the UI and daemon mode, in the ragd service environment), or add a labeled token with 'knowledge token add')", env)}, nil
-	}
-	return repoCredential{token: token, hint: fmt.Sprintf(" (the repository may be private or gone: check that %s can read it, "+
-		"or use a labeled token with 'knowledge token add')", env)}, nil
+	return repoCredential{hint: fmt.Sprintf(" (the repository may be private: it was read without a token; add one with "+
+		"'knowledge token add <label> %s' and choose it for this repository)", flag)}, nil
 }
 
 func (a RepoAuth) resolveLabel(label string, target repoTarget) (repoCredential, error) {
@@ -411,24 +387,13 @@ func UserTokenStorePath() (string, error) {
 	return filepath.Join(home, ".config", "rag-cli", RepoTokenFile), nil
 }
 
-// GiteaHostSetting is the repo.gitea.host setting, read on every call so a
-// change applies without restarting ragd.
-func GiteaHostSetting(cfg storage.Config) string {
-	if cfg == nil {
-		return ""
-	}
-	host, _ := config.GetString(cfg, ConfGiteaHost)
-	return strings.TrimSpace(host)
-}
-
-// LocalRepoAuth is the CLI's (direct mode) token choice: the per-user store
-// and the configured Gitea host.
-func LocalRepoAuth(cfg storage.Config) (RepoAuth, error) {
+// LocalRepoAuth is the CLI's (direct mode) token choice: the per-user store.
+func LocalRepoAuth() (RepoAuth, error) {
 	path, err := UserTokenStorePath()
 	if err != nil {
 		return RepoAuth{}, err
 	}
-	return RepoAuth{Store: NewTokenStore(path), GiteaHost: GiteaHostSetting(cfg)}, nil
+	return RepoAuth{Store: NewTokenStore(path)}, nil
 }
 
 // SetGroupTokenLabel sets (or, with label "", clears) the token label of the

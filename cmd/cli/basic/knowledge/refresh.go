@@ -85,7 +85,7 @@ type Refresher struct {
 	// Now returns the current time; time.Now when nil.
 	Now func() time.Time
 	// Auth chooses each repository ingest's token from its label (see
-	// RepoAuth); the zero value uses the default tokens only.
+	// RepoAuth); the zero value reads every repository without a token.
 	Auth RepoAuth
 
 	refresh   bool

@@ -24,7 +24,7 @@ type refreshBackend interface {
 // repoIngestRow is one repository ingest as `knowledge list --groups` prints it.
 type repoIngestRow struct {
 	ID, Repository, Branch, PathFilter string
-	// Token is the token label, "" for the default token.
+	// Token is the token label, "" for none.
 	Token         string
 	Extensions    []string
 	Files         int
@@ -138,7 +138,7 @@ func (cmd *knowledgeCommand) refreshBackendFor() (refreshBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth, err := knowledge.LocalRepoAuth(cmd.Config)
+	auth, err := knowledge.LocalRepoAuth()
 	if err != nil {
 		return nil, err
 	}

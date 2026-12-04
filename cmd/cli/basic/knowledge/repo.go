@@ -30,14 +30,6 @@ var (
 	fetchRepoFile  = processing.FetchRepoFile
 )
 
-// RepoTokenEnv names the environment variable holding the token for a forge.
-func RepoTokenEnv(kind string) string {
-	if kind == OriginGitea {
-		return "GITEA_TOKEN"
-	}
-	return "GITHUB_TOKEN"
-}
-
 // accessHint is hint when err is the forge refusing the repository (404
 // included: a private repository looks missing without access), else "".
 func accessHint(err error, hint string) string {

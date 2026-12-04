@@ -64,7 +64,7 @@ func TestPrintRepoIngestsAndCheckText(t *testing.T) {
 			{ID: "aa", Repository: "acme/docs", Branch: "main", Files: 2, Token: "acme"},
 		})
 	})
-	for _, want := range []string{"5d41402abc4b2a76", "canonical/lxd", ".md,.rst", "2026-11-24 09:12:03 (3 new files upstream)", "never", "default", "acme"} {
+	for _, want := range []string{"5d41402abc4b2a76", "canonical/lxd", ".md,.rst", "2026-11-24 09:12:03 (3 new files upstream)", "never", "none", "acme"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

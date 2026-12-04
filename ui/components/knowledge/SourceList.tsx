@@ -125,7 +125,7 @@ function RepoItem({
                 ? `${g.files} file${g.files === 1 ? "" : "s"}`
                 : `${group.sources.length} of ${g.files} files`}
             </span>
-            <span>Token: {g.token_label || "default"}</span>
+            <span>Token: {g.token_label || "none"}</span>
             <span title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
               {g.check ? `Checked ${relativeTime(g.check.checked_at)}` : "Never checked"}
             </span>

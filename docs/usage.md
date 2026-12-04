@@ -654,8 +654,8 @@ Found 118 files in openstack/nova
 > **Note on authentication:** A job with `token: <label>` is read with that stored token (see
 > [`knowledge token`](#knowledge-token)). A batch always runs in the CLI, so the label must be in
 > your own store (`knowledge token add --local …`), not only in `ragd`'s. A job without `token`
-> uses `GITHUB_TOKEN` for GitHub, and `GITEA_TOKEN` only for the host set in `repo.gitea.host`.
-> Public repositories need no token, though one raises GitHub's API rate limit.
+> is read without a token, which is all a public repository needs (a token does raise GitHub's
+> API rate limit).
 
 > **Note on URLs:** The same restriction as `knowledge ingest --url` applies — pages that require
 > JavaScript to render will fail. Save the rendered HTML locally and use `type: file` instead.
@@ -1432,10 +1432,12 @@ Error: 1 source(s) or repository ingest(s) could not be refreshed
 Every source is attempted; the command fails when any could not be checked or refreshed. Only one
 check or refresh of a base runs at a time. A read-only (subscribed) base cannot be refreshed: its
 content comes from Google Drive. A repository ingest is read with the token it names (see
-[`knowledge token`](#knowledge-token)), or the default token, from wherever the check runs: your
-own store and shell in direct mode, `ragd`'s store and service environment in daemon mode and the
-UI. A private repository checked without a usable token answers 404, and the error says which
-token or setting applies.
+[`knowledge token`](#knowledge-token)), from the store of wherever the check runs: your own store
+in direct mode, `ragd`'s in daemon mode and the UI; without one it is read without a token. A
+private repository checked without a usable token answers 404, and the error says which token to
+add or choose. Without a token, GitHub allows 60 API calls an hour from your address and each
+repository check makes one or two, so checking many public repositories at once can run into the
+limit; choosing a token for them raises it.
 
 A page whose main text changes on every load (a date or a counter) always reads as
 changed; refreshing it is still correct, it just re-embeds the page each time.
@@ -1482,18 +1484,17 @@ mine       github  github.com  -          …9fA2  2026-12-03 10:13:05
 **Choosing a token.** A repository ingest records the label it was ingested with: `token:` in a
 [batch job](#knowledge-ingest---batch), or the **Token** choice in the UI. Its checks and refreshes use it. A
 re-ingest without a label keeps the one recorded. `assign` changes it on an existing ingest without
-re-ingesting (the ID is in `knowledge list <base> --groups`); `--clear` returns it to the default:
+re-ingesting (the ID is in `knowledge list <base> --groups`); `--clear` reads it without a token again:
 
 ```bash
 $ rag-cli.rag knowledge token assign maas 31f4365cb2284775 canonical
 Repository ingest 31f4365cb2284775 of 'maas' now uses token 'canonical'.
 ```
 
-**Default tokens.** An ingest without a label uses `GITHUB_TOKEN` for GitHub. `GITEA_TOKEN` is sent
-only to the Gitea host in the `repo.gitea.host` setting
-(`sudo rag-cli.rag set repo.gitea.host=git.example.com`); a repository on any other Gitea host is
-read without a token. Before this setting existed, `GITEA_TOKEN` was sent to any Gitea server an
-ingest named: if you use it, set the host, or add the token with `knowledge token add --gitea`.
+**No default token.** An ingest without a label is read without a token, which is all a public
+repository needs. The `GITHUB_TOKEN` and `GITEA_TOKEN` environment variables are not used: if you
+relied on one for private repositories, add the token with `knowledge token add` and choose it for
+those ingests (`knowledge token assign`).
 
 **Where tokens are kept.** Each process that reads repositories has its own store, a file only its
 owner can read (mode 600; a store others can read is refused):

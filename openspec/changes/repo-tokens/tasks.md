@@ -1,9 +1,9 @@
 ## 1. Token store and resolver
 
 - [x] 1.1 Add `repo_tokens.go` in `cmd/cli/basic/knowledge`: entry type, label/host validation, `TokenStore` (load with owner-only checks, atomic 0600 put/delete), unit tests for permissions, replace, delete and corrupt files
-- [x] 1.2 Add `RepoAuth` resolution: labeled tokens with forge/host/owner binding, default `GITHUB_TOKEN`, `GITEA_TOKEN` only for `repo.gitea.host`, anonymous otherwise; access hints per case; unit tests including wrong host, wrong owner, unknown label, Gitea default on and off its host
+- [x] 1.2 Add `RepoAuth` resolution: labeled tokens with forge/host/owner binding, no label reads without a token (environment tokens are not read); access hints per case; unit tests including wrong host, wrong owner, unknown label, no label
 - [x] 1.3 Change `ListRepo` to take the resolved token and the label; record `RepoGroup.TokenLabel`; keep an existing label on re-ingest without one; strip `token_label` on export (test)
-- [x] 1.4 Seed `repo.gitea.host` (empty) in `apps/package-config.sh`
+- [x] 1.4 ~~Seed `repo.gitea.host`~~ dropped with the environment tokens
 
 ## 2. Ingest, preview, check and refresh
 
@@ -24,6 +24,6 @@
 
 ## 5. Docs and checks
 
-- [x] 5.1 `docs/usage.md` (token commands, batch `token`, `repo.gitea.host`, Gitea breaking change), `docs/local-ui.md`, `docs/rest-api.md`, ui-conventions if a new pattern is used
+- [x] 5.1 `docs/usage.md` (token commands, batch `token`, no default token as a breaking change), `docs/local-ui.md`, `docs/rest-api.md`, ui-conventions if a new pattern is used
 - [ ] 5.2 `make all`, integration suites, UI tests and build
 - [ ] 5.3 On the installed snap: add a token to `ragd`, assign it to the maas private repository ingests, check `maas` from the UI; confirm a loopback PUT is refused and `token list` shows no values

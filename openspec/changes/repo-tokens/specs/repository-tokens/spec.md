@@ -117,22 +117,20 @@ refused before any request is sent.
 - **WHEN** an ingest uses it for `jessi/notes`
 - **THEN** the repository fails with an error naming the token's owner
 
-### Requirement: Default tokens
+### Requirement: No default token
 
-A repository ingest without a label SHALL use the default token for its forge: `GITHUB_TOKEN` for
-GitHub, and `GITEA_TOKEN` for Gitea only when the repository is on the host named by the
-`repo.gitea.host` setting. For a Gitea repository on any other host, the repository SHALL be read
-without a token. An access error (401, 403 or 404) on a repository read without a token SHALL say
-which default variable or setting applies and that a labeled token can be added.
+A repository ingest without a label SHALL be read without a token. The `GITHUB_TOKEN` and
+`GITEA_TOKEN` environment variables SHALL NOT be read. An access error (401, 403 or 404) on a
+repository read without a token SHALL say that it was read without one and how to add a stored
+token and choose it for the repository.
 
-#### Scenario: Gitea default on its host
+#### Scenario: Public repository without a label
 
-- **GIVEN** `repo.gitea.host` is `git.example.com` and `GITEA_TOKEN` is set
-- **WHEN** a repository on `git.example.com` is ingested without a label
-- **THEN** it is read with `GITEA_TOKEN`
+- **WHEN** a public repository is ingested without a label
+- **THEN** it is read without a token, even when `GITHUB_TOKEN` is set in the environment
 
-#### Scenario: Gitea default on another host
+#### Scenario: Private repository without a label
 
-- **GIVEN** `repo.gitea.host` is `git.example.com` and `GITEA_TOKEN` is set
-- **WHEN** a repository on `opendev.org` is ingested without a label
-- **THEN** it is read without a token, and `GITEA_TOKEN` is not sent to `opendev.org`
+- **WHEN** a private GitHub repository is ingested without a label
+- **THEN** it fails with an error saying it was read without a token, and naming
+  `knowledge token add <label> --github` and choosing the token for the repository

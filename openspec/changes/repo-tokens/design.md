@@ -17,8 +17,7 @@ group) and by a localhost token on the loopback listener used by the browser.
 ## Goals / Non-Goals
 
 **Goals:**
-- Several repository tokens at once, chosen per repository ingest, with `GITHUB_TOKEN` still the
-  zero-setup default.
+- Several repository tokens at once, chosen per repository ingest; no token unless one is chosen.
 - A token only ever reaches the host (and owner) it was added for.
 - Tokens enter only through the CLI and never leave the store through the API or an archive.
 
@@ -49,12 +48,16 @@ case-insensitively. File fetches use URLs built from the same listing (GitHub ra
 or the same Gitea host), and Go's HTTP client drops `Authorization` on a redirect to another host,
 so the check on the spec covers every request.
 
-**Default Gitea token bound by setting.** New package key `repo.gitea.host` (seeded empty in
-`apps/package-config.sh`). `GITEA_TOKEN` is used only when the repository's host equals it;
-otherwise the read is anonymous. This is the one breaking change: a user with `GITEA_TOKEN` and
-no host set gets anonymous reads until they set the host, and the access hint says so. The
-daemon's hard requirement that the default token be set before a repository ingest is removed;
-public repositories work anonymously and private ones fail with the hint.
+**No default token.** An ingest without a label is read without a token; `GITHUB_TOKEN` and
+`GITEA_TOKEN` are not read at all. Not every repository needs a token, and an environment default
+was a second, hidden way to choose one (an earlier draft bound `GITEA_TOKEN` to a
+`repo.gitea.host` setting; dropping the variables removes the need). This is the breaking change:
+a private repository that relied on an environment token fails until a stored token is chosen
+for its ingest, and the access hint says how. The daemon's hard requirement that the default
+token be set before a repository ingest is removed; public repositories work anonymously.
+Anonymous GitHub API calls are limited to 60 an hour per address; each repository check lists
+the repository with one or two API calls (files themselves come from raw.githubusercontent.com,
+which the limit does not cover).
 
 **Adding tokens: unix socket only.** `PUT`/`DELETE /1.0/repo-tokens/{label}` check
 `transportFromRequest(r) == transportUnix` and return 403 otherwise. The CLI reads the token with
@@ -79,11 +82,13 @@ ever accepts a token; the empty state names `rag-cli.rag k token add`.
 
 ## Risks / Trade-offs
 
-- [The daemon store is shared] → everyone in the access group can ingest with any stored token,
-  as they can use `GITHUB_TOKEN` today; binding limits where it can be sent. Documented.
+- [The daemon store is shared] → everyone in the access group can ingest with any stored token;
+  binding limits where it can be sent. Documented.
 - [Two stores can disagree] → a label added to `ragd` is not visible to `--batch`. Errors name the
   store that was searched, and `token list --local` shows the per-user one.
-- [Gitea default change breaks private Gitea reads until `repo.gitea.host` is set] → the access
-  hint names the setting; called out in the usage docs.
+- [Dropping the environment tokens breaks private repositories that used them] → the access hint
+  says how to add and choose a stored token; called out in the usage docs.
+- [Anonymous GitHub API limit (60 an hour)] → checking many public repositories at once can hit
+  it; choosing a token for them raises the limit. Called out in the usage docs.
 - [A token removed while an ingest still names it] → its next check fails with "label not found",
   keeping content (refresh failures already keep content); `assign` fixes it.

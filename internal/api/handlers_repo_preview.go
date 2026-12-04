@@ -38,7 +38,7 @@ type repoPreviewResponse struct {
 //
 // Lists the files of a GitHub or Gitea repository that match the given branch,
 // path prefix, and extensions, without ingesting anything. Uses the same source
-// parsing, filtering and token choice (token_label, or the default token) as
+// parsing, filtering and token choice (token_label, or no token) as
 // ingestion. An unknown or unbound token label fails with 400. Returns a bounded sample of paths plus the full match count.
 //
 //	Responses:

@@ -1406,7 +1406,7 @@ paths:
     /1.0/knowledge/{name}/groups/{id}:
         patch:
             description: |-
-                Sets "token_label" (a stored token's label, or "" for the default token);
+                Sets "token_label" (a stored token's label, or "" for no token);
                 the ingest's next check and refresh use it, and nothing is re-ingested. 400
                 for a label the daemon does not hold or that is not bound to the ingest's
                 repository; 404 for an unknown base or ingest; 409 for a read-only or
@@ -1889,7 +1889,7 @@ paths:
             description: |-
                 Lists the files of a GitHub or Gitea repository that match the given branch,
                 path prefix, and extensions, without ingesting anything. Uses the same source
-                parsing, filtering and token choice (token_label, or the default token) as
+                parsing, filtering and token choice (token_label, or no token) as
                 ingestion. An unknown or unbound token label fails with 400. Returns a bounded sample of paths plus the full match count.
             operationId: repoPreview
             responses:

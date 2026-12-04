@@ -36,7 +36,7 @@ func (cmd *knowledgeCommand) tokenBackendFor(local bool) (tokenBackend, error) {
 			return daemonTokens{dc}, nil
 		}
 	}
-	auth, err := knowledge.LocalRepoAuth(cmd.Config)
+	auth, err := knowledge.LocalRepoAuth()
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +164,8 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 		Short: "Manage labeled repository tokens and which one each repository ingest uses",
 		Long: "Repository tokens are kept under labels, each bound to a forge, host and optional owner:\n" +
 			"a token is only ever sent there. A repository ingest names a label (batch YAML 'token:',\n" +
-			"the UI, or 'knowledge token assign'); without one, GITHUB_TOKEN is used for GitHub, and\n" +
-			"GITEA_TOKEN only for the host set in repo.gitea.host.\n\n" +
+			"the UI, or 'knowledge token assign'); without one, the repository is read without a token,\n" +
+			"which is all a public repository needs.\n\n" +
 			"Tokens are stored in ragd when it is running (for the UI, the API and daemon-mode checks\n" +
 			"and refreshes), and in your own store otherwise or with --local (for direct mode and\n" +
 			"'knowledge ingest --batch', which always runs in the CLI).",
@@ -251,7 +251,7 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 		Use:   "assign <knowledge_base> <group-id> (<label> | --clear)",
 		Short: "Set the token a repository ingest is checked and refreshed with",
 		Long: "Set which stored token a repository ingest uses (its ID from 'knowledge list <base> --groups'),\n" +
-			"without re-ingesting it; --clear returns it to the default token. The label must be in the\n" +
+			"without re-ingesting it; --clear reads it without a token again. The label must be in the\n" +
 			"store that will read the repository: ragd's for the UI and daemon mode, yours with --local.",
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -260,7 +260,7 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 			case clearLabel && len(args) == 3:
 				return errors.New("give a label or --clear, not both")
 			case !clearLabel && len(args) != 3:
-				return errors.New("give a token label, or --clear for the default token")
+				return errors.New("give a token label, or --clear to read it without a token")
 			case len(args) == 3:
 				label = args[2]
 			}
@@ -272,14 +272,14 @@ func (cmd *knowledgeCommand) tokenCommand() *cobra.Command {
 				return err
 			}
 			if label == "" {
-				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' now uses the default token.\n", args[1], args[0])
+				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' is now read without a token.\n", args[1], args[0])
 			} else {
 				_, _ = fmt.Fprintf(c.OutOrStdout(), "Repository ingest %s of '%s' now uses token '%s'.\n", args[1], args[0], label)
 			}
 			return nil
 		},
 	}
-	assign.Flags().BoolVar(&clearLabel, "clear", false, "use the default token again")
+	assign.Flags().BoolVar(&clearLabel, "clear", false, "read it without a token again")
 
 	c.AddCommand(add, list, remove, assign)
 	return c
