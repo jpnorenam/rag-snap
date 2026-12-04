@@ -36,8 +36,19 @@ test("sources are grouped under their repository, sorted by repository", () => {
   assert.equal(groups[0].worst, "error");
   assert.equal(groups[0].counts.fresh, 1);
   assert.equal(groups[1].worst, null);
-  // Uploads, and files whose ingest is not listed, stay outside any group.
-  assert.deepEqual(others.map((s) => s.source_id), ["report.pdf", "owner/gone/z.md"]);
+  // Uploads, and files whose ingest is not listed, stay outside any group:
+  // the repository file first, the upload last.
+  assert.deepEqual(others.map((s) => s.source_id), ["owner/gone/z.md", "report.pdf"]);
+});
+
+test("outside repositories, web pages come before uploads, each by name", () => {
+  const page = (id: string, title: string): SourceMetadata => ({ source_id: id, title, origin: { kind: "url", location: `https://x/${id}` } });
+  const file = (id: string, file_name: string): SourceMetadata => ({ source_id: id, file_name, origin: { kind: "upload", location: file_name } });
+  const mixed = [file("u2", "zeta.pdf"), page("p2", "Pricing"), file("u1", "Alpha.md"), page("p1", "about"), src("owner/zeta/b.md", "b"), src("owner/zeta/a.md", "b")];
+  const { groups, others } = groupSources(mixed, ingests, false);
+  assert.deepEqual(others.map((s) => s.source_id), ["p1", "p2", "u1", "u2"]);
+  // A repository's files are sorted by path.
+  assert.deepEqual(groups.find((g) => g.ingest.group_id === "b")?.sources.map((s) => s.source_id), ["owner/zeta/a.md", "owner/zeta/b.md"]);
 });
 
 test("while filtering, a repository with no shown file is left out", () => {

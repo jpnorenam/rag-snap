@@ -450,7 +450,7 @@ export default function KbDetail({ name, notify }: Props) {
                 onClick={() => setShowIngest(true)}
               >
                 <ActionIcon name="ingest" />
-                Ingest document
+                Add source
               </button>
               <button type="button" className="p-button u-no-margin--bottom action-button" onClick={() => setShowBatch(true)}>
                 <ActionIcon name="batch" />
@@ -604,7 +604,7 @@ export default function KbDetail({ name, notify }: Props) {
               className="p-button--positive u-no-margin--bottom"
               onClick={() => setShowIngest(true)}
             >
-              Ingest document
+              Add source
             </button>
           }
         />

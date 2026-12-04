@@ -93,8 +93,10 @@ Drive tab instead. Each base's name opens it, and its row offers **Export** and 
 Opening a base shows its sources, one item each: the name on the first line,
 and its type, label, when it was ingested and its ID on the second. Each repository the base was
 ingested from is one item, listed first, that opens to show its files by their path in the
-repository (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources));
-uploads and web pages follow. **Ingest document** ingests a single source, with four modes:
+repository (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources)); web
+pages follow, then uploaded files at the bottom. Within each kind, sources are in name order
+(a repository's files by path), whatever order they were ingested in. **Add source** ingests a
+single source, with four modes:
 
 - **Upload file** / **From URL** — a document upload or a static page crawl, with a source
   identifier (prefilled from the filename) and an optional knowledge label.
@@ -255,7 +257,7 @@ badge carries the state in words and by its icon, not by colour alone:
   Chat and Answer RFPs do not offer legacy bases.
 - **Read-only** (padlock icon) — the base is maintained elsewhere and replaced as a whole. It can be
   opened, searched, used in chat and exported, and its sources' metadata can be viewed, but
-  **Delete**, **Ingest document**, **Batch ingest**, **Forget** and editing its label are not
+  **Delete**, **Add source**, **Batch ingest**, **Forget** and editing its label are not
   offered. Its page says why.
 
 ### Knowledge bases: Drive subscriptions

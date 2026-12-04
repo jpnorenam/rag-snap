@@ -6,7 +6,7 @@ import SourceHealthLabel from "@/components/common/SourceHealthLabel";
 import type { RefreshScope, RepoIngest, SourceMetadata } from "@/lib/api/knowledge";
 import { absoluteTime, relativeTime } from "@/lib/relativeTime";
 import { ageText, dueText, refreshable } from "@/lib/sourceHealth";
-import { groupSources, pathInRepo, type RepoGroup } from "@/lib/sourceGroups";
+import { groupSources, pathInRepo, sourceName, type RepoGroup } from "@/lib/sourceGroups";
 import { tokenInUseText } from "@/lib/repoTokens";
 
 interface Props {
@@ -261,7 +261,7 @@ function SourceItem({
   const confirmTip = useId();
   const metaTip = useId();
   const h = src.health;
-  const title = repository ? pathInRepo(src, repository) : src.title || src.file_name || src.source_id;
+  const title = repository ? pathInRepo(src, repository) : sourceName(src);
   // The ID is worth showing when the name does not already say it.
   const showId = !repository && title !== src.source_id;
   const healthTitle =

@@ -18,12 +18,30 @@ export function worstState(c: HealthCounts): HealthState | null {
   return URGENCY.find((s) => c[s] > 0) ?? null;
 }
 
+// sourceName is how a source is named in the list, and sorted by.
+export function sourceName(src: Pick<SourceMetadata, "source_id" | "title" | "file_name">): string {
+  return src.title || src.file_name || src.source_id;
+}
+
+// kindRank orders the sources outside a listed repository: repository files
+// whose ingest is not listed, then web pages, then uploaded files.
+function kindRank(src: Pick<SourceMetadata, "origin">): number {
+  const kind = src.origin?.kind ?? "";
+  if (kind === "github" || kind === "gitea") return 0;
+  if (kind === "url") return 1;
+  return 2;
+}
+
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+
 // groupSources splits a base's shown sources into its repository ingests
-// (each holding the files it produced, by origin.group_id) and the other
-// sources (uploads, web pages, and repository files whose ingest is not
-// listed). While filtering, a repository with no shown file is left out;
-// otherwise every repository is listed, even one with no files.
-export function groupSources<S extends Pick<SourceMetadata, "origin" | "health">>(
+// (each holding the files it produced, by origin.group_id, sorted by path)
+// and the other sources: web pages, then uploaded files, each sorted by
+// name, so the list keeps one order however the sources were ingested
+// (repository files whose ingest is not listed come first). While filtering,
+// a repository with no shown file is left out; otherwise every repository is
+// listed, even one with no files.
+export function groupSources<S extends Pick<SourceMetadata, "origin" | "health" | "source_id" | "title" | "file_name">>(
   shown: S[],
   ingests: RepoIngest[],
   filtering: boolean
@@ -37,11 +55,12 @@ export function groupSources<S extends Pick<SourceMetadata, "origin" | "health">
   }
   const groups: RepoGroup<S>[] = [];
   for (const ingest of [...ingests].sort((a, b) => a.origin.location.localeCompare(b.origin.location))) {
-    const sources = byId.get(ingest.group_id) ?? [];
+    const sources = (byId.get(ingest.group_id) ?? []).sort((a, b) => byName(a.source_id, b.source_id));
     if (filtering && sources.length === 0) continue;
     const counts = countByState(sources);
     groups.push({ ingest, sources, counts, worst: worstState(counts) });
   }
+  others.sort((a, b) => kindRank(a) - kindRank(b) || byName(sourceName(a), sourceName(b)));
   return { groups, others };
 }
 

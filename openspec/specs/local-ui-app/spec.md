@@ -494,7 +494,10 @@ label, ingested time (relative, with the absolute time as its title) and its ID 
 not show it; with an icon-only metadata action at the start of the item, before its name (named
 by its accessible label and a tooltip), and an action to forget the source. Files from a
 repository ingest SHALL be listed under their repository (see "Repository ingests in the base
-detail"). Forgetting SHALL use a plain confirm modal naming the source and base. The
+detail"). The list SHALL keep one order whatever order sources were ingested in: repositories
+first (by repository, their files by path), then web pages, then uploaded files, each kind in name
+order. The action that ingests a single source SHALL be named "Add source", since it ingests
+files, web pages and repositories. Forgetting SHALL use a plain confirm modal naming the source and base. The
 metadata view SHALL render the stored metadata and expose the raw JSON in a copyable block.
 
 #### Scenario: Viewing sources

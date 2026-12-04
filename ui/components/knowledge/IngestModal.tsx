@@ -226,7 +226,7 @@ export default function IngestModal({ name, defaultLabel, onStarted, onClose }: 
       >
         <header className="p-modal__header">
           <h2 className="p-modal__title" id={titleId}>
-            Ingest document
+            Add source
           </h2>
         </header>
 

@@ -113,7 +113,7 @@ Destructive actions never use `window.confirm`. Deleting a knowledge base = type
 
 ## Microcopy
 
-Sentence case everywhere. Buttons are verb-first and specific ("Ingest document", not "OK"). Errors: what happened + what to do next, one or two sentences, with the CLI fallback command when one exists. Timestamps relative in lists, absolute in `title`.
+Sentence case everywhere. Buttons are verb-first and specific ("Add source", not "OK"). Errors: what happened + what to do next, one or two sentences, with the CLI fallback command when one exists. Timestamps relative in lists, absolute in `title`.
 
 ## Done means
 

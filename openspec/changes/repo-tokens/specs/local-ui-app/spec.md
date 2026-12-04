@@ -28,7 +28,7 @@ label, or that it was read without a token, and what to do.
 ### Requirement: Repository ingests in the base detail
 
 The base detail SHALL list each repository ingest as an item among the base's sources, before the
-uploads and web pages, showing its repository, branch, path filter, extensions, file count, last
+web pages and uploaded files, showing its repository, branch, path filter, extensions, file count, last
 check, files added upstream, and the most urgent state among its files with how many are in it,
 each with "Check" and, for a writable base, "Update" (tooltips "Check for updates" and "Check and
 apply updates") and "Forget", which after a confirmation removes the repository ingest and every
