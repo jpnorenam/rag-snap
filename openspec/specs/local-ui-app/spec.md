@@ -480,9 +480,12 @@ on create SHALL keep the modal open with a field-level message and preserve the 
 
 The UI SHALL provide a `/knowledge/?kb=<name>` detail view (query-param routing, read via
 `useSearchParams()`) rendered by the same page as the list, with a back link to the list. The
-detail view SHALL list the base's ingested sources in a table (source id, title/filename, type,
-ingested time as relative-with-absolute-title), with per-source actions to view metadata and to
-forget the source. Forgetting SHALL use a plain confirm modal naming the source and base. The
+detail view SHALL list the base's ingested sources as items of two lines: the source's name
+(title or filename, or its path for a repository file) on the first, and on the second its type,
+label, ingested time (relative, with the absolute time as its title) and its ID when the name does
+not show it; with per-source actions to view metadata and to forget the source. Files from a
+repository ingest SHALL be listed under their repository (see "Repository ingests in the base
+detail"). Forgetting SHALL use a plain confirm modal naming the source and base. The
 metadata view SHALL render the stored metadata and expose the raw JSON in a copyable block.
 
 #### Scenario: Viewing sources
@@ -1460,20 +1463,28 @@ summary.
 
 ### Requirement: Source health in the base detail
 
-The base detail sources table SHALL show a Health column with each source's state in words and
-icon, its age, and its due date in the cell's title. Above the table, a strip of chips SHALL
-filter the sources by state, each chip naming the state and its count; an empty filter result
-SHALL say so in muted text.
+Each source in the base detail SHALL show its state in words and icon, its age, and its due date
+as the title. Above the list, a strip of chips SHALL choose the states to show, each chip naming
+the state and its count: with none chosen every source is shown, choosing a state shows only its
+sources, and each further state adds its sources. A "Show all" action SHALL clear the choice, a
+state with no sources SHALL NOT be choosable, and the strip SHALL say how many sources are shown.
+An empty result SHALL say so in muted text.
 
-#### Scenario: Health column
+#### Scenario: Source health
 
 - **WHEN** the user opens a base with a source 25 days old and a 30-day interval
-- **THEN** that source's Health cell shows "Aging" and "25 days", with its due date as the title
+- **THEN** that source shows "Aging" and "25 days old", with its due date as the title
 
 #### Scenario: Filtering to stale sources
 
-- **WHEN** the user hides every state but Stale
-- **THEN** only stale sources are listed, and the other chips show as hidden
+- **WHEN** the user chooses Stale
+- **THEN** only stale sources are listed and the strip says how many of the base's sources are shown
+
+#### Scenario: Adding a state to the filter
+
+- **GIVEN** Stale is chosen
+- **WHEN** the user also chooses Aging
+- **THEN** stale and aging sources are both listed
 
 ### Requirement: "Looks good" in the base detail
 

@@ -10,9 +10,10 @@ import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
 import RepoIngestTokenModal from "@/components/knowledge/RepoIngestTokenModal";
 import ActionIcon from "@/components/common/ActionIcon";
+import SourceList from "@/components/knowledge/SourceList";
 import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
 import PublishModal from "@/components/knowledge/PublishModal";
-import SourceHealthLabel, { HealthIcon } from "@/components/common/SourceHealthLabel";
+import { HealthIcon } from "@/components/common/SourceHealthLabel";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import EmptyState from "@/components/common/EmptyState";
@@ -42,7 +43,6 @@ import {
   HEALTH_STATES,
   ageText,
   countByState,
-  dueText,
   filterByState,
   healthText,
   intervalText,
@@ -61,14 +61,6 @@ import { useCompletedOps } from "@/lib/useCompletedOps";
 interface Props {
   name: string;
   notify: (n: Notice) => void;
-}
-
-// sourceType names where a source came from: its recorded origin kind, with
-// uploads shown as "file".
-function sourceType(src: SourceMetadata): string {
-  const kind = src.origin?.kind ?? "";
-  if (kind === "" || kind === "upload") return "file";
-  return kind;
 }
 
 // NO_ACTIONS is offered until the base's detail (and so its state) is known.
@@ -590,7 +582,7 @@ export default function KbDetail({ name, notify }: Props) {
           </div>
           <p className="source-filter__summary p-text--small u-text--muted u-no-margin--bottom" aria-live="polite">
             {shownStates.size === 0
-              ? `Showing all ${sources.length} sources`
+              ? `Showing all ${sources.length} source${sources.length === 1 ? "" : "s"}`
               : `Showing ${shownSources?.length ?? 0} of ${sources.length} sources`}
           </p>
           {shownStates.size > 0 && (
@@ -610,232 +602,20 @@ export default function KbDetail({ name, notify }: Props) {
       )}
 
       {shownSources && shownSources.length > 0 && state !== "legacy" && (
-        <div className="kb__table-wrap">
-          <table className="kb-detail__sources" aria-label={`Sources in ${name}`}>
-            <thead>
-              <tr>
-                <th>Source ID</th>
-                <th>Title / filename</th>
-                <th className="kb-detail__col--type">Type</th>
-                <th className="kb-detail__col--label">Label</th>
-                <th className="kb-detail__col--ingested">Ingested</th>
-                {hasHealth && <th className="kb-detail__col--health">Health</th>}
-                <th className="u-align--right kb__actions-col kb-detail__col--actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shownSources.map((src) => (
-                <tr key={src.source_id}>
-                  <td>{src.source_id}</td>
-                  <td>{src.title || src.file_name || "—"}</td>
-                  <td>{sourceType(src)}</td>
-                  <td>
-                    {src.label ? (
-                      <span className="p-chip u-no-margin--bottom">
-                        <span className="p-chip__value">{src.label}</span>
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td title={src.ingested_at ? absoluteTime(src.ingested_at) : undefined}>
-                    {src.ingested_at ? relativeTime(src.ingested_at) : "—"}
-                  </td>
-                  {hasHealth && (
-                    <td
-                      title={
-                        src.check?.result === "removed_upstream"
-                          ? "Removed upstream: refreshing removes it from this base"
-                          : src.health
-                            ? dueText(src.health, absoluteTime(src.health.due_at))
-                            : undefined
-                      }
-                    >
-                      {src.health ? (
-                        <div className="source-health-cell">
-                          <span className="kb-list__health">
-                            <SourceHealthLabel state={src.health.state} />
-                            {src.health.state !== "error" && (
-                              <span className="p-text--small u-text--muted u-no-margin--bottom">{ageText(src.health.age_days)}</span>
-                            )}
-                          </span>
-                          {src.check?.error && (
-                            <span className="p-text--small u-text--muted u-no-margin--bottom" title={src.check.error}>
-                              Last check failed
-                            </span>
-                          )}
-                          {actions.forget && src.health.state === "update_available" && (
-                            <button
-                              type="button"
-                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
-                              aria-label={`Refresh ${src.source_id} from its origin`}
-                              disabled={runningRefresh}
-                              onClick={() => void startRefresh("refresh", { source: src.source_id })}
-                            >
-                              Refresh
-                            </button>
-                          )}
-                          {actions.forget && refreshable(src) && src.health.state !== "update_available" && (src.health.state !== "error" || !!src.check?.error) && (
-                            <button
-                              type="button"
-                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
-                              aria-label={`Check ${src.source_id} against its origin`}
-                              disabled={runningRefresh}
-                              onClick={() => void startRefresh("check", { source: src.source_id })}
-                            >
-                              Check
-                            </button>
-                          )}
-                          {actions.forget && !refreshable(src) && src.health.state !== "error" && src.health.state !== "update_available" && (
-                            <button
-                              type="button"
-                              className="p-button--base u-no-margin--bottom source-health-cell__verify"
-                              aria-label={`Looks good: mark ${src.source_id} as still right`}
-                              disabled={verifying.has(src.source_id)}
-                              onClick={() => void onVerify(src)}
-                            >
-                              {verifying.has(src.source_id) ? (
-                                <>
-                                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Saving…
-                                </>
-                              ) : (
-                                "Looks good"
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  )}
-                  <td className="u-align--right kb__actions-col">
-                    <div className="kb-actions-cell">
-                      <button
-                        type="button"
-                        className="p-button--base kb-action u-no-margin--bottom"
-                        onClick={() => setMetaTarget(src)}
-                      >
-                        Metadata
-                      </button>
-                      {actions.forget && (
-                        <button
-                          type="button"
-                          className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
-                          onClick={() => setForgetTarget(src)}
-                        >
-                          Forget
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {ingests && ingests.length > 0 && state !== "legacy" && (
-        <section className="kb-ingests" aria-labelledby="kb-ingests-title">
-          <h3 id="kb-ingests-title" className="p-heading--5">
-            Repository ingests
-          </h3>
-          <div className="kb__table-wrap">
-            <table className="kb-ingests__table" aria-label={`Repository ingests of ${name}`}>
-              <thead>
-                <tr>
-                  <th>Repository</th>
-                  <th className="kb-ingests__col--branch">Branch</th>
-                  <th className="kb-ingests__col--files u-align--right">Files</th>
-                  <th className="kb-ingests__col--token">Token</th>
-                  <th className="kb-ingests__col--check">Last check</th>
-                  {canRefresh && <th className="u-align--right kb__actions-col kb-ingests__col--actions">Actions</th>}
-                </tr>
-              </thead>
-              {ingests.map((g) => (
-                <tbody key={g.group_id} className="kb-ingests__group">
-                  <tr>
-                    <td>
-                      <span className="kb-ingests__repo">{g.origin.location}</span>
-                      <span className="p-text--small u-text--muted u-no-margin--bottom kb-ingests__scope">
-                        {g.path_filter || "Whole repository"}
-                        {g.extensions && g.extensions.length > 0 && <> · {g.extensions.join(", ")}</>}
-                      </span>
-                      <span className="p-text--small u-text--muted u-no-margin--bottom kb-ingests__id">ID {g.group_id}</span>
-                    </td>
-                    <td>{g.branch}</td>
-                    <td className="u-align--right">{g.files}</td>
-                    <td>{g.token_label || <span className="u-text--muted">Default</span>}</td>
-                    <td title={g.check ? absoluteTime(g.check.checked_at) : undefined}>
-                      {!g.check ? (
-                        <span className="u-text--muted">Never checked</span>
-                      ) : g.check.error ? (
-                        <span className="kb-ingests__check">
-                          <SourceHealthLabel state="error" />
-                          <span className="p-text--small u-text--muted u-no-margin--bottom">{relativeTime(g.check.checked_at)}</span>
-                        </span>
-                      ) : (
-                        <span className="kb-ingests__check">
-                          {relativeTime(g.check.checked_at)}
-                          {g.check.added_upstream > 0 && (
-                            <strong className="kb-ingests__new">
-                              {g.check.added_upstream} new file{g.check.added_upstream === 1 ? "" : "s"} upstream
-                            </strong>
-                          )}
-                        </span>
-                      )}
-                    </td>
-                    {canRefresh && (
-                      <td className="u-align--right kb__actions-col">
-                        <div className="kb-actions-cell">
-                          <button
-                            type="button"
-                            className="p-button--base kb-action action-button u-no-margin--bottom"
-                            aria-label={`Check ${g.origin.location} for updates`}
-                            disabled={runningRefresh}
-                            onClick={() => void startRefresh("check", { group: g.group_id })}
-                          >
-                            <ActionIcon name="check" />
-                            Check
-                          </button>
-                          <button
-                            type="button"
-                            className="p-button--base kb-action action-button u-no-margin--bottom"
-                            aria-label={`Refresh ${g.origin.location}`}
-                            disabled={runningRefresh}
-                            onClick={() => void startRefresh("refresh", { group: g.group_id })}
-                          >
-                            <ActionIcon name="refresh" />
-                            Refresh
-                          </button>
-                          <button
-                            type="button"
-                            className="p-button--base kb-action action-button u-no-margin--bottom"
-                            aria-label={`Change the token for ${g.origin.location}`}
-                            onClick={() => setTokenTarget(g)}
-                          >
-                            <ActionIcon name="token" />
-                            Token
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                  {g.check?.error && (
-                    <tr className="kb-ingests__error-row">
-                      <td colSpan={canRefresh ? 6 : 5}>
-                        <p className="kb-ingests__error u-no-margin--bottom" role="note">
-                          <strong>Check failed:</strong> {g.check.error}
-                        </p>
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              ))}
-            </table>
-          </div>
-        </section>
+        <SourceList
+          name={name}
+          shown={shownSources}
+          ingests={ingests ?? []}
+          filtering={shownStates.size > 0}
+          canChange={actions.forget}
+          runningRefresh={runningRefresh}
+          verifying={verifying}
+          onRefresh={(action, scope) => void startRefresh(action, scope)}
+          onVerify={(src) => void onVerify(src)}
+          onMetadata={setMetaTarget}
+          onForget={setForgetTarget}
+          onToken={setTokenTarget}
+        />
       )}
 
       {showPublish && (

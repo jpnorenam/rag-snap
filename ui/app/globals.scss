@@ -1637,18 +1637,29 @@ $sidebar-accent: #e95420; // Ubuntu orange
   font-variant-numeric: tabular-nums;
 }
 
-// Sources table: rows top-aligned with room between them, and long source IDs
-// and titles (repository paths) wrapped instead of cut off with an ellipsis.
-.kb-detail__sources td {
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
-  vertical-align: top;
+// A base's sources (SourceList): one item per source of two lines, the name
+// on the first and the smaller facts on the second, so a long name keeps the
+// row's width; state and actions sit to the right. A repository is an item
+// that opens to its files, nested under it.
+.source-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--vf-color-border-default);
+
+  > li {
+    margin: 0;
+    border-bottom: 1px solid var(--vf-color-border-default);
+  }
 }
 
-// Row actions in a base's tables are compact, so the columns holding the
-// content keep the width.
-.kb-detail__sources,
-.kb-ingests__table {
+.source-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10rem auto;
+  gap: 0.25rem 1rem;
+  align-items: start;
+  padding: 0.625rem 0.5rem;
+
   .kb-action {
     padding: 0.125rem 0.625rem;
     font-size: 0.875rem;
@@ -1656,144 +1667,163 @@ $sidebar-accent: #e95420; // Ubuntu orange
   }
 }
 
-.kb-detail__sources td:nth-child(-n + 2) {
-  white-space: normal;
+.source-item__main {
+  min-width: 0;
+}
+
+.source-item__name {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  line-height: 1.5rem;
   overflow-wrap: anywhere;
 }
 
-// Column widths of the sources table. Vanilla tables use a fixed layout that
-// splits width evenly, which squeezed the Health cell under the row actions:
-// the short columns get their width, and Source ID and Title share the rest.
-.kb-detail__col--type {
-  width: 4.5rem;
-}
+.source-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  margin: 0.125rem 0 0;
+  padding: 0;
+  max-width: none;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--vf-color-text-muted);
 
-.kb-detail__col--label {
-  width: 8.5rem;
-}
-
-.kb-detail__col--ingested {
-  width: 7.5rem;
-}
-
-.kb-detail__col--health {
-  width: 12rem;
-}
-
-// Room for Metadata and Forget side by side (with the cell padding), so they
-// never spill left over the Health column.
-.kb-detail__col--actions {
-  width: 11rem;
-}
-
-// Repository ingests of a base, under its sources: each with its last check
-// and per-row check, refresh and token. Each ingest is its own <tbody>, so a
-// failed check's message gets a full-width row under it instead of being
-// squeezed into the Last check column.
-.kb-ingests {
-  margin-top: 2.5rem;
-
-  // Wide enough for its columns; narrower screens scroll it in its wrapper.
-  table {
-    min-width: 54rem;
-  }
-
-  td {
-    padding-top: 0.75rem;
-    padding-bottom: 0.75rem;
-    vertical-align: top;
+  // Separators end a fact rather than start one, so a wrapped line never
+  // begins with a stray dot.
+  > *:not(:last-child)::after {
+    content: "·";
+    margin-left: 0.5rem;
   }
 }
 
-.kb-ingests__group + .kb-ingests__group {
-  border-top: 1px solid var(--vf-color-border-default);
-}
-
-.kb-ingests__repo {
-  display: block;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.kb-ingests__scope,
-.kb-ingests__id {
-  display: block;
-  margin-top: 0.125rem;
-}
-
-.kb-ingests__id {
+.source-item__id {
   font-family: unquote(vanilla-framework.$font-monospace);
 }
 
-.kb-ingests__col--branch {
-  width: 7rem;
+.source-item__location {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.kb-ingests__col--files {
-  width: 4.5rem;
-}
-
-.kb-ingests__col--token {
-  width: 8rem;
-}
-
-.kb-ingests__col--check {
-  width: 10rem;
-}
-
-// Check, Refresh and Token side by side.
-.kb-ingests__col--actions {
-  width: 17rem;
-}
-
-.kb-ingests__check {
+.source-item__health {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.25rem;
+  gap: 0.125rem;
 }
 
-.kb-ingests__new {
+.source-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+// A repository: its name opens and closes its files.
+.source-item--repo .source-item__name {
   font-weight: 600;
 }
 
-// The failed check's message, under its ingest and across the whole row,
-// marked by the negative rule; the state is also named in the row above.
-.kb-ingests__error-row td {
-  padding-top: 0;
-  overflow: visible;
+.source-item--repo .source-item__meta {
+  padding-left: 1.5rem;
 }
 
-.kb-ingests__error {
-  max-width: none;
+.source-item__toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+
+  &:hover,
+  &:active {
+    background: none;
+  }
+
+  &:hover:not([disabled]) .source-item__name {
+    text-decoration: underline;
+  }
+
+  // A repository with no file shown has nothing to open.
+  &[disabled] {
+    opacity: 1;
+    cursor: default;
+
+    .source-item__chevron {
+      visibility: hidden;
+    }
+  }
+}
+
+.source-item__chevron {
+  flex: none;
+  margin-top: 0.25rem;
+  transition: transform 0.15s;
+
+  [aria-expanded="true"] > & {
+    transform: rotate(90deg);
+  }
+}
+
+// A failed check's message, under its repository across the item's width.
+.source-item__error {
+  margin: 0 0.5rem 0.625rem 2rem;
   padding: 0.5rem 0.75rem;
+  max-width: none;
   border-left: 3px solid var(--vf-color-border-negative);
   background-color: var(--vf-color-background-alt);
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
+.source-list--nested {
+  margin: 0 0 0.625rem 2rem;
+  border-top: 0;
+  border-left: 2px solid var(--vf-color-border-default);
+
+  > li:last-child {
+    border-bottom: 0;
+  }
+
+  .source-item {
+    padding-left: 0.75rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .source-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .source-item__health {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .source-item__actions {
+    justify-content: flex-start;
+  }
+
+  .source-item__error,
+  .source-list--nested {
+    margin-left: 0.75rem;
+  }
+}
+
 // The failed sources listed under a check or refresh notice.
 .notice__details {
   margin-top: 0.25rem;
   padding-left: 1.25rem;
-}
-
-// A source's health cell: its state and age, with "Looks good" beneath when
-// the base is writable (the action belongs to the state it changes).
-.source-health-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.25rem;
-}
-
-.source-health-cell__verify {
-  padding: 0 0.25rem;
-  font-size: 0.875rem;
-  line-height: 1.5rem;
-  border: 1px solid var(--vf-color-border-default);
-  border-radius: 0.125rem;
 }
 
 // A base's worst state with its "N/M fresh" beside it.

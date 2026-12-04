@@ -86,7 +86,11 @@ The **Knowledge bases** section has two tabs: **Custom sources**, the bases you 
 here, and **Google Drive**, the bases kept in step with archives in a shared Google Drive folder
 (see [Drive subscriptions](#knowledge-bases-drive-subscriptions)). Custom sources is the default; the selected tab
 is in the address (`?tab=drive`), so it can be linked to and survives a reload. The arrow keys move
-between the tabs. Opening a base shows its sources; **Ingest document** ingests a single source, with four modes:
+between the tabs. Opening a base shows its sources, one item each: the name on the first line,
+and its type, label, when it was ingested and its ID on the second. Each repository the base was
+ingested from is one item, listed first, that opens to show its files by their path in the
+repository (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources));
+uploads and web pages follow. **Ingest document** ingests a single source, with four modes:
 
 - **Upload file** / **From URL** — a document upload or a static page crawl, with a source
   identifier (prefilled from the filename) and an optional knowledge label.
@@ -123,7 +127,7 @@ the same **Token** choice per repository job.
 Re-running a batch is safe by default: sources already ingested are skipped unless **Force
 re-ingest** is set, which replaces them (the same semantics as the CLI).
 
-**Source metadata.** **Metadata** on a source row opens its stored record in three parts, followed
+**Source metadata.** **Metadata** on a source opens its stored record in three parts, followed
 by the raw JSON (the same record `rag-cli.rag k metadata <kb> <id>` prints):
 
 - **Source** — what extraction found: source ID, title, file name, content type, language,
@@ -157,10 +161,12 @@ as still right. With the default 30 days, a source is fresh up to 22 days old, a
 - **On the Custom sources tab**, the **Health** column shows each base's worst state and how many
   of its sources are fresh ("85% fresh", rounded down); hover it for the count in each state
   ("12 fresh, 1 aging, 1 stale").
-- **On a base's page**, the **Health** column shows each source's state and age; hover it for when
-  the source is (or was) due for review. The **Show only** chips above the table filter the sources
-  by state, each with its count. With none chosen every source is shown; choosing a state shows
-  only its sources, and choosing more adds theirs (**Fresh** then **Aging** shows both). **Show
+- **On a base's page**, each source shows its state and age; hover them for when the source is
+  (or was) due for review. A repository shows the most urgent state among its files and how many
+  are in it ("Error, 5 of 5 files"). The **Show only** chips above the list filter the sources by
+  state, each with its count. With none chosen every source is shown and repositories are closed;
+  choosing a state shows only its sources, opening the repositories that have some and leaving
+  out the others, and choosing more adds theirs (**Fresh** then **Aging** shows both). **Show
   all** clears the choice, and a state with no sources cannot be chosen.
 - **Looks good** under an uploaded file's state records that you checked it and it is still right.
   Its clock restarts and it shows **Fresh**; only the time is recorded, not who checked
@@ -196,22 +202,21 @@ from it. Uploaded files cannot: they have no origin to read again.
 
 - **Check for updates** (on a base's page) compares every web page and repository ingest of the
   base with its origin, without re-embedding anything. A changed source shows **Update available**
-  until it is refreshed; a file deleted upstream says so when you hover its Health cell; an
+  until it is refreshed; a file deleted upstream says so when you hover its state; an
   unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
 - **Refresh** updates what changed: changed pages and files are re-ingested, files new to a
   repository ingest are added, and files gone upstream are removed. Unchanged sources are not
   re-embedded. A source that cannot be fetched keeps its content, but is counted as **Error**
-  until a check or refresh reads it again; its Health cell says **Last check failed** with the
-  error, and offers **Check** to try again. CLI: `rag-cli.rag k refresh <kb>`.
-- An **Update available** source offers **Refresh** in its Health cell, in place of **Check**,
+  until a check or refresh reads it again; it says **Last check failed** (hover it for the
+  error) and offers **Check** to try again. CLI: `rag-cli.rag k refresh <kb>`.
+- An **Update available** source offers **Refresh**, in place of **Check**,
   to refresh just that source.
-- **Repository ingests**, below the sources, lists each repository the base was ingested from:
-  branch, path and extensions, how many files it holds, its token (**Default** or a label), and its
-  last check, including how many new files are waiting upstream. A failed check shows **Error**
-  in the row and its full message on a line under it: for a private repository, choose a token
-  with **Token**, then **Check** again. **Check** and **Refresh** on a row
-  act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is under the
-  repository name). **Token** changes which stored token its checks and refreshes use, without
+- **A repository** item shows its branch, path and extensions, how many files it holds, its token
+  (**default** or a label), and its last check, including how many new files are waiting
+  upstream; click its name to show or hide its files. A failed check shows **Error** on the item
+  and its full message under it: for a private repository, choose a token with **Token**, then
+  **Check** again. **Check** and **Refresh** on a repository act on that repository only (`rag-cli.rag k refresh <kb> --group <id>`; the ID is on its second
+  line). **Token** changes which stored token its checks and refreshes use, without
   re-ingesting it (`rag-cli.rag k token assign <kb> <id> <label>`).
 
 Checks and refreshes run as background operations, one at a time per base; the buttons are

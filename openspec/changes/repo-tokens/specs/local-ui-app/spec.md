@@ -27,21 +27,37 @@ label or default token and what to do.
 
 ### Requirement: Repository ingests in the base detail
 
-The base detail SHALL list the base's repository ingests (repository, branch, path filter,
-extensions, file count, token, last check and files added upstream), each with "Check for updates"
-and "Refresh" for a writable base. The token column SHALL show the ingest's label, or "Default"
-when it has none, and a writable base SHALL offer an action to change it to another stored label
-or back to the default.
+The base detail SHALL list each repository ingest as an item among the base's sources, before the
+uploads and web pages, showing its repository, branch, path filter, extensions, file count, token,
+last check, files added upstream, and the most urgent state among its files with how many are in
+it, each with "Check for updates" and "Refresh" for a writable base. The item SHALL open to list
+the ingest's files, each named by its path in the repository; items start closed, and while the
+health filter has a state chosen the repositories with matching files start open and the others
+are not listed. A failed check's message SHALL be shown in full under its repository. The token
+SHALL show the ingest's label, or "default" when it has none, and a writable base SHALL offer an
+action to change it to another stored label or back to the default.
 
 #### Scenario: New files upstream
 
 - **WHEN** a check found 3 files added to a repository ingest's selection
-- **THEN** its row says "3 new files upstream" and offers "Refresh"
+- **THEN** its item says "3 new files upstream" and offers "Refresh"
+
+#### Scenario: Files under their repository
+
+- **GIVEN** a base with the repository `canonical/maas-bot` holding `docs/RUNBOOK.md`
+- **WHEN** the user opens the repository's item
+- **THEN** `docs/RUNBOOK.md` is listed under it, not among the base's other sources
+
+#### Scenario: Filtering opens matching repositories
+
+- **GIVEN** a base where one repository has a file in error
+- **WHEN** the user chooses Error in the health filter
+- **THEN** only that repository is listed, open, showing only its file in error
 
 #### Scenario: Changing an ingest's token
 
 - **WHEN** the user picks the label `canonical` for a repository ingest
-- **THEN** the row shows `canonical` and the next check uses that token
+- **THEN** the item shows `canonical` and the next check uses that token
 
 ## ADDED Requirements
 
