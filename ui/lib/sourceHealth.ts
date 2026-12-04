@@ -174,6 +174,23 @@ export function reportText(r: RefreshReport): string {
   return `${verb} ${r.base}: ${parts.length ? parts.join(", ") : "nothing to do"}.`;
 }
 
+// checkAllText summarises a check of every base: "Checked 4 bases: updates
+// are waiting in docs and maas." Each base's updates are its changed and
+// removed sources and its new repository files.
+export function checkAllText(reports: RefreshReport[]): string {
+  const n = reports.length;
+  const checked = `Checked ${n} base${n === 1 ? "" : "s"}`;
+  if (n === 0) return "No base could be checked.";
+  const waiting = reports
+    .filter((r) => (r.update_available ?? 0) + (r.removed_upstream ?? 0) + (r.added_upstream ?? 0) > 0)
+    .map((r) => r.base)
+    .sort();
+  if (waiting.length === 0) return `${checked}: everything is up to date.`;
+  const names =
+    waiting.length === 1 ? waiting[0] : `${waiting.slice(0, -1).join(", ")} and ${waiting[waiting.length - 1]}`;
+  return `${checked}: updates are waiting in ${names}. Open a base to update it.`;
+}
+
 // failureText names one failure of a report: the source, or the repository
 // ingest, and the error.
 export function failureText(f: { source?: string; group?: string; error: string }): string {
@@ -187,5 +204,5 @@ export function pendingUpdatesText(changed: number, newFiles: number): string | 
   if (changed > 0) parts.push(`${changed} source${changed === 1 ? "" : "s"} changed upstream`);
   if (newFiles > 0) parts.push(`${newFiles} new file${newFiles === 1 ? " is" : "s are"} waiting`);
   if (parts.length === 0) return null;
-  return `${parts.join(" and ")}. Nothing changes here until you apply them.`;
+  return `${parts.join(" and ")}. Nothing changes here until you choose Update all.`;
 }

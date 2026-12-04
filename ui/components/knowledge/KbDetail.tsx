@@ -89,7 +89,9 @@ export default function KbDetail({ name, notify }: Props) {
   // tokenTarget is the repository ingest whose token is being changed.
   const [tokenTarget, setTokenTarget] = useState<RepoIngest | null>(null);
   const checkTipId = useId();
-  const applyTipId = useId();
+  const updateAllTipId = useId();
+  const shownCheckTipId = useId();
+  const shownUpdateTipId = useId();
   const [forgetTarget, setForgetTarget] = useState<SourceMetadata | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [forgetRepo, setForgetRepo] = useState<RepoIngest | null>(null);
@@ -352,6 +354,13 @@ export default function KbDetail({ name, notify }: Props) {
   const changed = counts.update_available;
   const newFiles = (ingests ?? []).reduce((n, g) => n + (g.check && !g.check.error ? g.check.added_upstream : 0), 0);
   const pendingText = pendingUpdatesText(changed, newFiles);
+  // The filter bar's Check and Update cover the sources listed under it: the
+  // whole base (new repository files included) when no state is chosen, or
+  // the web pages and repository files shown. Uploaded files are skipped.
+  const shownRefreshable = (shownSources ?? []).filter(refreshable);
+  const shownScope: RefreshScope =
+    shownStates.size === 0 ? {} : { sources: shownRefreshable.map((s) => s.source_id) };
+  const shownText = `${shownRefreshable.length} web page${shownRefreshable.length === 1 ? "" : "s"} and repository file${shownRefreshable.length === 1 ? "" : "s"}`;
 
   return (
     <>
@@ -367,29 +376,46 @@ export default function KbDetail({ name, notify }: Props) {
           <BaseStateBadge state={state} />
         </h2>
         {canRefresh && (
-          <button
-            type="button"
-            className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
-            aria-describedby={checkTipId}
-            disabled={runningRefresh}
-            onClick={() => void startRefresh("check")}
-          >
-            {runningRefresh ? (
-              <>
-                <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
-              </>
-            ) : (
-              <>
-                <ActionIcon name="check" />
-                Check for updates
-              </>
-            )}
-            <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
-              Compares every web page and repository in this base with its origin. Nothing is
-              re-ingested: changed sources are marked Update available, and you choose when to update
-              them.
-            </span>
-          </button>
+          <div className="kb-detail__title-actions" role="group" aria-label="Updates">
+            <button
+              type="button"
+              className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+              aria-describedby={checkTipId}
+              disabled={runningRefresh}
+              onClick={() => void startRefresh("check")}
+            >
+              {runningRefresh ? (
+                <>
+                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Working…
+                </>
+              ) : (
+                <>
+                  <ActionIcon name="check" />
+                  Check for updates
+                </>
+              )}
+              <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
+                Compares every web page and repository in this base with its origin. Nothing is
+                re-ingested: changed sources are marked Update available, and you choose when to
+                update them.
+              </span>
+            </button>
+            <button
+              type="button"
+              className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+              aria-describedby={updateAllTipId}
+              disabled={runningRefresh}
+              onClick={() => void startRefresh("refresh")}
+            >
+              <ActionIcon name="refresh" />
+              Update all
+              <span className="p-tooltip__message" role="tooltip" id={updateAllTipId}>
+                Checks every web page and repository in this base and applies what changed: changed
+                sources are re-ingested, new repository files added and deleted ones removed.
+                Unchanged sources are not re-embedded, and uploaded files are left as they are.
+              </span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -494,24 +520,6 @@ export default function KbDetail({ name, notify }: Props) {
         <div className="p-notification--information kb-updates" role="status">
           <div className="p-notification__content">
             <p className="p-notification__message">{pendingText}</p>
-            <div className="p-notification__meta">
-              <div className="p-notification__actions">
-                <button
-                  type="button"
-                  className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
-                  aria-describedby={applyTipId}
-                  disabled={runningRefresh}
-                  onClick={() => void startRefresh("refresh")}
-                >
-                  <ActionIcon name="refresh" />
-                  Apply updates
-                  <span className="p-tooltip__message" role="tooltip" id={applyTipId}>
-                    Re-ingests the changed sources, adds the new repository files and removes the ones
-                    deleted upstream. Unchanged sources are not re-embedded.
-                  </span>
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}
@@ -652,6 +660,40 @@ export default function KbDetail({ name, notify }: Props) {
             >
               Show all
             </button>
+          )}
+          {canRefresh && shownRefreshable.length > 0 && (
+            <div className="source-filter__actions" role="group" aria-label="Sources shown">
+              <button
+                type="button"
+                className="p-button--base kb-action action-button u-no-margin--bottom p-tooltip--btm-right"
+                aria-label={shownStates.size === 0 ? "Check every source for updates" : "Check the sources shown for updates"}
+                aria-describedby={shownCheckTipId}
+                disabled={runningRefresh}
+                onClick={() => void startRefresh("check", shownScope)}
+              >
+                <ActionIcon name="check" />
+                Check
+                <span className="p-tooltip__message" role="tooltip" id={shownCheckTipId}>
+                  {shownStates.size === 0 ? "Check every source below for updates" : `Check the ${shownText} below for updates`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="p-button--base kb-action action-button u-no-margin--bottom p-tooltip--btm-right"
+                aria-label={shownStates.size === 0 ? "Check every source and apply its updates" : "Check the sources shown and apply their updates"}
+                aria-describedby={shownUpdateTipId}
+                disabled={runningRefresh}
+                onClick={() => void startRefresh("refresh", shownScope)}
+              >
+                <ActionIcon name="refresh" />
+                Update
+                <span className="p-tooltip__message" role="tooltip" id={shownUpdateTipId}>
+                  {shownStates.size === 0
+                    ? "Check every source below and apply updates"
+                    : `Check the ${shownText} below and apply updates`}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       )}

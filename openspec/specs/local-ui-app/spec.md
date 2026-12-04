@@ -1515,14 +1515,16 @@ is unreachable.
 
 ### Requirement: Check and update a base from its page
 
-Keeping a base up to date SHALL be two steps. The detail of a writable custom base with
-refreshable sources SHALL offer "Check for updates" at the right of the base's title, which runs a
-check as a tracked operation and changes no content. When its sources include changed ones or its
-repository ingests have files waiting upstream, a line under the header SHALL say how many, with
-"Apply updates", which runs a refresh as a tracked operation; with nothing waiting, no update
-action SHALL be shown for the base. Both SHALL carry a tooltip, on hover and focus, saying what
-they do, and SHALL be disabled while a check or refresh of the base runs. A base with only
-uploaded files, and a read-only base, SHALL NOT offer them.
+The detail of a writable custom base with refreshable sources SHALL offer, at the right of the
+base's title, "Check for updates", which runs a check of the base as a tracked operation and
+changes no content, and "Update all", which runs a refresh of the base as a tracked operation.
+When its sources include changed ones or its repository ingests have files waiting upstream, a
+line under the header SHALL say how many. The "Show only" health filter bar SHALL offer "Check"
+and "Update" for the sources listed under it: the whole base when no state is chosen, otherwise
+the web pages and repository files shown (uploaded files skipped), and SHALL NOT offer them when
+a filter shows none of those. Every one of these SHALL carry a tooltip, on hover and focus,
+saying what it does, and SHALL be disabled while a check or refresh of the base runs. A base
+with only uploaded files, and a read-only base, SHALL NOT offer them.
 
 #### Scenario: Checking a base
 
@@ -1532,17 +1534,35 @@ uploaded files, and a read-only base, SHALL NOT offer them.
 #### Scenario: Changes found
 
 - **WHEN** a check found 3 changed sources and 2 new files upstream
-- **THEN** a line says "3 sources changed upstream and 2 new files are waiting" with "Apply updates"
+- **THEN** a line says "3 sources changed upstream and 2 new files are waiting"
 
-#### Scenario: Nothing to apply
+#### Scenario: Updating the whole base
 
-- **WHEN** no source has an update available and no files are waiting upstream
-- **THEN** no update action is shown for the base
+- **WHEN** the user clicks "Update all"
+- **THEN** a refresh of the base runs as an operation and, when it ends, the sources are reloaded
+
+#### Scenario: Updating the sources shown
+
+- **WHEN** the filter shows only "Stale" sources and the user clicks the bar's "Update"
+- **THEN** a refresh of just the stale web pages and repository files runs as one operation
 
 #### Scenario: Uploads only
 
 - **WHEN** the user opens a base whose sources are all uploaded files
-- **THEN** neither "Check for updates" nor "Apply updates" is shown
+- **THEN** neither "Check for updates" nor "Update all" is shown
+
+### Requirement: Check every base from the list
+
+The Custom sources list SHALL offer "Check for updates" when at least one base can be checked
+(not legacy, not read-only, with sources). It SHALL start one check operation per such base,
+SHALL be disabled while they run, and when the last ends SHALL show one notification naming the
+bases with updates waiting (or saying everything is up to date) with any failures as details,
+and reload the list. It SHALL NOT apply updates: the list offers no "Update all".
+
+#### Scenario: Checking every base
+
+- **WHEN** the user clicks "Check for updates" on the list and the checks find changes in `maas`
+- **THEN** a notification says updates are waiting in `maas`, and the list's health shows them
 
 ### Requirement: Update available in the base detail
 

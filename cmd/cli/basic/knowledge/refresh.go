@@ -16,8 +16,9 @@ var (
 	ErrNotRefreshable = errors.New("uploaded files cannot be refreshed: re-ingest the file, or mark it as still right with 'knowledge verify'")
 	// ErrGroupNotFound: no repository ingest with that ID in the base.
 	ErrGroupNotFound = errors.New("repository ingest not found")
-	// ErrScopeAmbiguous: a scope named both a source and an ingest.
-	ErrScopeAmbiguous = errors.New("give a source or a repository ingest, not both")
+	// ErrScopeAmbiguous: a scope named more than one of a source, a list of
+	// sources and an ingest.
+	ErrScopeAmbiguous = errors.New("give a source, a list of sources or a repository ingest, not more than one")
 )
 
 // crawlPage fetches and extracts a page as URL ingest does; replaceable in
@@ -28,12 +29,14 @@ var crawlPage = processing.CrawlURL
 // base lock; a variable so tests can shorten it.
 var lockRenewEvery = 5 * time.Minute
 
-// RefreshScope selects what a check or refresh covers: one source, one
-// repository ingest (GroupID), or, when both are empty, every refreshable
-// source of the base.
+// RefreshScope selects what a check or refresh covers: one source, a list of
+// sources (SourceIDs: the refreshable ones among them; uploaded files are
+// skipped), one repository ingest (GroupID), or, when all are empty, every
+// refreshable source of the base.
 type RefreshScope struct {
-	SourceID string `json:"source,omitempty"`
-	GroupID  string `json:"group,omitempty"`
+	SourceID  string   `json:"source,omitempty"`
+	SourceIDs []string `json:"sources,omitempty"`
+	GroupID   string   `json:"group,omitempty"`
 }
 
 // RefreshFailure is one source or repository ingest that could not be
@@ -141,7 +144,13 @@ func (r *Refresher) Begin(ctx context.Context, base string, scope RefreshScope, 
 	if action != LockCheck && action != LockRefresh {
 		return nil, fmt.Errorf("unknown action %q", action)
 	}
-	if scope.SourceID != "" && scope.GroupID != "" {
+	set := 0
+	for _, given := range []bool{scope.SourceID != "", len(scope.SourceIDs) > 0, scope.GroupID != ""} {
+		if given {
+			set++
+		}
+	}
+	if set > 1 {
 		return nil, ErrScopeAmbiguous
 	}
 	index := FullIndexName(base)
@@ -233,9 +242,10 @@ type plan struct {
 type groupPlan struct {
 	group   RepoGroup
 	sources []SourceMetadata
-	// only is set for a single-source scope: just that file is compared, and
-	// the group's own check fields are left alone.
-	only string
+	// partial is set when the scope names some of the group's files: just
+	// those files are compared (nothing counts as added), and the group's
+	// own check fields are left alone.
+	partial bool
 }
 
 // plan resolves the scope into the sources to compare.
@@ -279,9 +289,46 @@ func (r *Refresher) plan(ctx context.Context, index string, scope RefreshScope) 
 			if !ok {
 				return nil, fmt.Errorf("%w: the repository ingest of '%s' (%s) is not recorded", ErrGroupNotFound, src.SourceID, src.Origin.GroupID)
 			}
-			p.groups = append(p.groups, groupPlan{group: g, sources: []SourceMetadata{*src}, only: src.SourceID})
+			p.groups = append(p.groups, groupPlan{group: g, sources: []SourceMetadata{*src}, partial: true})
 		default:
 			return nil, ErrNotRefreshable
+		}
+
+	case len(scope.SourceIDs) > 0:
+		byID := map[string]SourceMetadata{}
+		for _, s := range sources {
+			byID[s.SourceID] = s
+		}
+		// The named files of each repository ingest, in the order first named.
+		partOf := map[string]int{}
+		seen := map[string]bool{}
+		for _, id := range scope.SourceIDs {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			src, ok := byID[id]
+			if !ok {
+				return nil, fmt.Errorf("%w: '%s'", ErrSourceNotFound, id)
+			}
+			switch src.Origin.Kind {
+			case OriginURL:
+				p.urls = append(p.urls, src)
+			case OriginGitHub, OriginGitea:
+				g, ok := groupByID[src.Origin.GroupID]
+				if !ok {
+					p.skipped++ // its ingest's selection is not recorded
+					continue
+				}
+				if i, ok := partOf[g.GroupID]; ok {
+					p.groups[i].sources = append(p.groups[i].sources, src)
+				} else {
+					partOf[g.GroupID] = len(p.groups)
+					p.groups = append(p.groups, groupPlan{group: g, sources: []SourceMetadata{src}, partial: true})
+				}
+			default:
+				p.skipped++
+			}
 		}
 
 	case scope.GroupID != "":
@@ -445,9 +492,9 @@ type changedFile struct {
 
 // compareRepo compares a listing with an ingest's sources by blob hash. A
 // source whose file is not listed is removed upstream; a listed file without
-// a source is added upstream. With only set, just that source's file is
-// compared (nothing counts as added).
-func compareRepo(sources []SourceMetadata, entries []processing.RepoEntry, only string) repoComparison {
+// a source is added upstream. With partial set, just the given sources' files
+// are compared (nothing counts as added).
+func compareRepo(sources []SourceMetadata, entries []processing.RepoEntry, partial bool) repoComparison {
 	bySource := map[string]processing.RepoEntry{}
 	for _, e := range entries {
 		bySource[e.SourceID] = e
@@ -466,7 +513,7 @@ func compareRepo(sources []SourceMetadata, entries []processing.RepoEntry, only 
 			out.changed = append(out.changed, changedFile{source: src, entry: e})
 		}
 	}
-	if only == "" {
+	if !partial {
 		for _, e := range entries {
 			if !have[e.SourceID] {
 				out.added = append(out.added, e)
@@ -485,7 +532,7 @@ func groupLabel(sources []SourceMetadata) string {
 	return ""
 }
 
-// repoGroup checks or refreshes one repository ingest (or one of its files).
+// repoGroup checks or refreshes one repository ingest (or some of its files).
 // It returns an error only when the run must stop.
 func (r *Refresher) repoGroup(ctx context.Context, index string, gp groupPlan, report *RefreshReport) error {
 	c := r.Client
@@ -493,7 +540,7 @@ func (r *Refresher) repoGroup(ctx context.Context, index string, gp groupPlan, r
 	spec := SpecForGroup(g)
 	_, listing, token, err := ListRepo(spec, r.Auth)
 	if err != nil {
-		if gp.only == "" {
+		if !gp.partial {
 			_ = c.updateGroupFields(ctx, g, map[string]any{"check_error": err.Error(), "check_at": r.stamp()})
 		}
 		for _, src := range gp.sources {
@@ -504,7 +551,7 @@ func (r *Refresher) repoGroup(ctx context.Context, index string, gp groupPlan, r
 		return nil
 	}
 
-	cmp := compareRepo(gp.sources, listing.Entries, gp.only)
+	cmp := compareRepo(gp.sources, listing.Entries, gp.partial)
 	// A truncated listing may just not show a file: never remove on it.
 	if listing.Truncated && len(cmp.removed) > 0 {
 		for _, src := range cmp.removed {
@@ -588,7 +635,7 @@ func (r *Refresher) repoGroup(ctx context.Context, index string, gp groupPlan, r
 		}
 	}
 
-	if gp.only != "" {
+	if gp.partial {
 		return nil
 	}
 	fields := map[string]any{"last_checked_at": r.stamp(), "check_at": r.stamp(), "check_error": nil, "added_upstream": pending}

@@ -16,7 +16,7 @@ func TestCompareRepo(t *testing.T) {
 		{SourceID: "r/c.md", SHA: "1"}, // unchanged
 		{SourceID: "r/d.md", SHA: "1"}, // added; b.md is gone
 	}
-	cmp := compareRepo(sources, entries, "")
+	cmp := compareRepo(sources, entries, false)
 	if len(cmp.changed) != 1 || cmp.changed[0].source.SourceID != "r/a.md" || cmp.changed[0].entry.SHA != "2" {
 		t.Errorf("changed: %+v", cmp.changed)
 	}
@@ -31,7 +31,7 @@ func TestCompareRepo(t *testing.T) {
 	}
 
 	// One file only: nothing counts as added.
-	one := compareRepo([]SourceMetadata{src("r/b.md", "1")}, entries, "r/b.md")
+	one := compareRepo([]SourceMetadata{src("r/b.md", "1")}, entries, true)
 	if len(one.removed) != 1 || len(one.added) != 0 {
 		t.Errorf("single file: %+v", one)
 	}

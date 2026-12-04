@@ -387,14 +387,25 @@ omits the field SHALL leave the override unchanged.
 ### Requirement: Check and refresh as operations
 
 The API SHALL provide `POST /1.0/knowledge/<name>/check` and `POST /1.0/knowledge/<name>/refresh`,
-each taking an optional `source` or `group` (not both) and returning an operation. They SHALL
-return 404 for an unknown base, source or group, 400 for an uploaded source or for both fields,
+each taking an optional `source`, `sources` (a list of source IDs) or `group` (at most one of
+them) and returning an operation. With `sources`, they SHALL cover the URL sources and repository
+files listed, comparing each repository file on its own (no files count as added and the
+ingest's own check is left unchanged), and SHALL count uploaded files among them as skipped.
+They SHALL return 404 for an unknown base, source or group, 400 for an uploaded source given as
+`source` or for more than one field,
 and 409 for a read-only or legacy base or while a check or refresh of the base runs.
 
 #### Scenario: Refreshing a base
 
 - **WHEN** a client posts `{}` to `/1.0/knowledge/docs/refresh`
 - **THEN** the response is 202 with an operation that refreshes every refreshable source of `docs`
+
+#### Scenario: Checking a list of sources
+
+- **WHEN** a client posts `{"sources": ["pricing", "acme/docs/a.md", "notes"]}` to
+  `/1.0/knowledge/docs/check`, where `notes` is an uploaded file
+- **THEN** the operation checks `pricing` and `acme/docs/a.md`, reports `notes` as skipped, and
+  leaves the `acme/docs` ingest's own check unchanged
 
 #### Scenario: Refreshing an uploaded file
 

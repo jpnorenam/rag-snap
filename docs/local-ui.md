@@ -216,14 +216,21 @@ it. Every button below explains what it does in a tooltip (hover or focus it).
   repository ingest of the base with its origin. Nothing is re-ingested: a changed source shows
   **Update available**, a file deleted upstream says so when you hover its state, and an
   unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
-- When the last checks found something, a line under the base's header says what ("3 sources
-  changed upstream and 2 new files are waiting") with **Apply updates**, which re-ingests the
-  changed pages and files, adds the new files and removes the ones gone upstream. Unchanged
-  sources are not re-embedded. CLI: `rag-cli.rag k refresh <kb>`. A source that cannot be fetched
+- **Update all**, beside it, checks the whole base and applies what changed in one step: it
+  re-ingests the changed pages and files, adds the new files and removes the ones gone upstream.
+  Unchanged sources are not re-embedded, and uploaded files are left as they are. CLI:
+  `rag-cli.rag k refresh <kb>`. When the last checks found something, a line under the base's
+  header says what ("3 sources changed upstream and 2 new files are waiting"). A source that cannot be fetched
   keeps its content, but is counted as **Error** until a check or update reads it again; it says
   **Last check failed** (hover it for the error) and offers **Check** to try again.
+- The **Show only** bar above the sources has its own **Check** and **Update** for the sources
+  listed under it: the whole base when no state is chosen, or just the web pages and repository
+  files shown when one is (say, only **Stale**). Uploaded files among them are skipped.
 - Each web page and repository file offers **Check** (tooltip: "Check for updates") and **Update**
   ("Check and apply updates") for that source alone.
+- **Check for updates** on the **Custom sources** list checks every base at once (one check per
+  base) and then says which bases have updates waiting; nothing is re-ingested there. Open a
+  base to update it.
 - **A repository** item shows its branch, path and extensions, how many files it holds and its
   last check, including how many new files are waiting upstream; click its name to show or hide
   its files. **Check** and **Update** do the same for that repository alone (`rag-cli.rag k

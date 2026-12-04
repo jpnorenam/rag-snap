@@ -490,9 +490,10 @@ its previous content and records the error; files new to a repository ingest's s
 ingested and files gone from it are forgotten (never on a truncated listing). Unchanged sources
 are not re-embedded.
 
-Both take an optional body: `{"source": "<id>"}` for one source, `{"group": "<group_id>"}` for
-one repository ingest, or nothing for every refreshable source of the base (uploads are counted as
-`skipped`). Both run as operations, one at a time per base, with `sources_done` / `sources_total`
+Both take an optional body: `{"source": "<id>"}` for one source, `{"sources": ["<id>", …]}` for
+a list of sources (each repository file is compared on its own, so no new files are found, and
+uploads among them are counted as `skipped`), `{"group": "<group_id>"}` for one repository
+ingest, or nothing for every refreshable source of the base (uploads are counted as `skipped`). Both run as operations, one at a time per base, with `sources_done` / `sources_total`
 progress; the finished operation's metadata is the report:
 
 ```json
@@ -503,7 +504,7 @@ progress; the finished operation's metadata is the report:
 
 A check reports `up_to_date`, `update_available`, `removed_upstream`, `added_upstream`, `skipped`,
 `failed` and `failures` instead. Errors before the operation starts: `404` for an unknown base,
-source or group; `400` for an uploaded source or for both fields; `409` for a read-only or legacy
+source or group; `400` for an uploaded source given as `source` or for more than one field; `409` for a read-only or legacy
 base, or while a check or refresh of the base runs.
 
 ```bash

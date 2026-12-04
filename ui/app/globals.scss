@@ -1169,6 +1169,12 @@ $sidebar-accent: #e95420; // Ubuntu orange
   margin-bottom: 0.35rem;
 }
 
+.kb-detail__title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 // What the last checks found to apply, with the action that applies it.
 .kb-updates {
   margin-bottom: 1rem;
@@ -1725,6 +1731,13 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 .source-filter__summary {
   margin-left: 0.25rem;
+}
+
+// Check and Update for the sources listed under the bar, at its right end.
+.source-filter__actions {
+  display: flex;
+  gap: 0.25rem;
+  margin-left: auto;
 }
 
 .source-filter__reset {

@@ -395,10 +395,12 @@ export async function importKnowledge(
   return metadata;
 }
 
-// RefreshScope limits a check or refresh to one source or one repository
-// ingest; empty covers every refreshable source of the base.
+// RefreshScope limits a check or refresh to one source, a list of sources
+// (uploaded files among them are skipped) or one repository ingest; empty
+// covers every refreshable source of the base.
 export interface RefreshScope {
   source?: string;
+  sources?: string[];
   group?: string;
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,22 @@ func TestIntegrationRefresh(t *testing.T) {
 	}
 	if _, err := r.Check(ctx, kb, RefreshScope{GroupID: "nope"}); !errors.Is(err, ErrGroupNotFound) {
 		t.Errorf("checking an unknown group: %v", err)
+	}
+	// A list of sources: the page and one repository file are checked, the
+	// upload is skipped, and the repository's own check is left alone.
+	before, _ := c.ListRepoGroups(ctx, alias)
+	rep, err = r.Check(ctx, kb, RefreshScope{SourceIDs: []string{"pricing", "acme/docs/docs/a.md", "notes", "pricing"}})
+	if err != nil || rep.UpToDate+rep.UpdateAvailable+rep.RemovedUpstream != 2 || rep.Skipped != 1 || rep.AddedUpstream != 0 {
+		t.Errorf("checking a list of sources: %+v, %v", rep, err)
+	}
+	if after, _ := c.ListRepoGroups(ctx, alias); len(before) != 1 || len(after) != 1 || !reflect.DeepEqual(before[0], after[0]) {
+		t.Errorf("a partial check changed the repository ingest: %+v -> %+v", before, after)
+	}
+	if _, err := r.Check(ctx, kb, RefreshScope{SourceIDs: []string{"pricing", "nope"}}); !errors.Is(err, ErrSourceNotFound) {
+		t.Errorf("checking a list with an unknown source: %v", err)
+	}
+	if _, err := r.Check(ctx, kb, RefreshScope{SourceIDs: []string{"pricing"}, GroupID: group.GroupID}); !errors.Is(err, ErrScopeAmbiguous) {
+		t.Errorf("checking a list and a group: %v", err)
 	}
 
 	// 5. One run per base at a time.

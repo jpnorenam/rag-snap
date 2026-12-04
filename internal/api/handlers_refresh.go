@@ -11,11 +11,12 @@ import (
 )
 
 // refreshRequest is the body of POST /1.0/knowledge/{name}/check and
-// /refresh: an optional source ID or repository ingest ID; neither means the
-// whole base.
+// /refresh: an optional source ID, list of source IDs or repository ingest
+// ID; none means the whole base.
 type refreshRequest struct {
-	Source string `json:"source"`
-	Group  string `json:"group"`
+	Source  string   `json:"source"`
+	Sources []string `json:"sources"`
+	Group   string   `json:"group"`
 }
 
 // refreshErrorStatus maps the refresher's refusals to HTTP statuses.
@@ -41,12 +42,14 @@ func refreshErrorStatus(err error) int {
 // re-embedding anything, and records the result on each source
 // ("check_result": up_to_date, update_available or removed_upstream) and
 // ingest ("added_upstream"). A source found unchanged is verified. Send
-// "source" or "group" to check just one source or repository ingest; send
-// neither for the whole base, where uploaded files are skipped. Runs as an
+// "source" or "group" to check just one source or repository ingest, or
+// "sources" (a list of source IDs) to check those of them that can be
+// checked, where a repository file is compared on its own; send none for the
+// whole base. Uploaded files are skipped. Runs as an
 // operation whose metadata reports up_to_date, update_available,
 // removed_upstream, added_upstream, skipped, failed and failures, with
 // progress in sources_done / sources_total. An unknown base, source or group
-// is 404; an uploaded source, or both fields, 400; a read-only or legacy
+// is 404; an uploaded source given as "source", or more than one field, 400; a read-only or legacy
 // base, or a check or refresh of the base already running, 409.
 //
 //	Responses:
@@ -100,7 +103,7 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 	}
 	name := r.PathValue("name")
 	refresher := &knowledge.Refresher{Client: client, TikaURL: s.clients.tikaURL(), Auth: s.repoAuth()}
-	pending, err := refresher.Begin(r.Context(), name, knowledge.RefreshScope{SourceID: req.Source, GroupID: req.Group}, action)
+	pending, err := refresher.Begin(r.Context(), name, knowledge.RefreshScope{SourceID: req.Source, SourceIDs: req.Sources, GroupID: req.Group}, action)
 	if err != nil {
 		respondError(w, refreshErrorStatus(err), err.Error())
 		return
@@ -114,6 +117,10 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 	switch {
 	case req.Source != "":
 		what = fmt.Sprintf("source %q of %q", req.Source, name)
+	case len(req.Sources) == 1:
+		what = fmt.Sprintf("source %q of %q", req.Sources[0], name)
+	case len(req.Sources) > 1:
+		what = fmt.Sprintf("%d sources of %q", len(req.Sources), name)
 	case req.Group != "":
 		what = fmt.Sprintf("repository ingest %s of %q", req.Group, name)
 	}

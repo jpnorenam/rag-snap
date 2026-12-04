@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   healthLines,
+  checkAllText,
   pendingUpdatesText,
   healthSegments,
   ageText,
@@ -128,10 +129,21 @@ test("a health bar splits the sources by state, best first, skipping empty state
 
 test("pending updates say what a check found to apply", () => {
   assert.equal(pendingUpdatesText(0, 0), null);
-  assert.equal(pendingUpdatesText(1, 0), "1 source changed upstream. Nothing changes here until you apply them.");
+  assert.equal(pendingUpdatesText(1, 0), "1 source changed upstream. Nothing changes here until you choose Update all.");
   assert.equal(
     pendingUpdatesText(3, 2),
-    "3 sources changed upstream and 2 new files are waiting. Nothing changes here until you apply them."
+    "3 sources changed upstream and 2 new files are waiting. Nothing changes here until you choose Update all."
   );
-  assert.equal(pendingUpdatesText(0, 1), "1 new file is waiting. Nothing changes here until you apply them.");
+  assert.equal(pendingUpdatesText(0, 1), "1 new file is waiting. Nothing changes here until you choose Update all.");
+});
+
+test("checkAllText names the bases with updates waiting", () => {
+  const r = (base: string, n = 0, added = 0) =>
+    ({ action: "check" as const, base, up_to_date: 1, update_available: n, added_upstream: added, skipped: 0, failed: 0 });
+  assert.equal(checkAllText([]), "No base could be checked.");
+  assert.equal(checkAllText([r("docs")]), "Checked 1 base: everything is up to date.");
+  assert.equal(
+    checkAllText([r("maas", 2), r("docs"), r("api", 0, 1)]),
+    "Checked 3 bases: updates are waiting in api and maas. Open a base to update it."
+  );
 });

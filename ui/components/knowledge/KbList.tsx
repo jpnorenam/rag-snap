@@ -15,12 +15,15 @@ import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
 import { statusOf, type OperationView } from "@/lib/api/operations";
 import {
+  checkKnowledge,
   deleteKnowledge,
   downloadExportArchive,
   exportKnowledge,
   listKnowledge,
   type KnowledgeBase,
+  type RefreshReport,
 } from "@/lib/api/knowledge";
+import { checkAllText, failureText } from "@/lib/sourceHealth";
 import { baseActions, baseState } from "@/lib/kbState";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
@@ -32,8 +35,8 @@ interface Props {
 
 // KbList is the knowledge-bases list: a table of bases (each name opens it)
 // with source counts, health and per-row export/delete actions, plus create
-// and import. Export and import
-// run as tracked operations. Legacy (pre-v1) bases offer only Delete; read-only
+// and import, and a check for updates of every base. Export, import and the
+// checks run as tracked operations. Legacy (pre-v1) bases offer only Delete; read-only
 // bases offer Open and Export but not Delete.
 export default function KbList({ notify, onError }: Props) {
   const { track } = useOperations();
@@ -46,6 +49,12 @@ export default function KbList({ notify, onError }: Props) {
   const [deleting, setDeleting] = useState(false);
   const createTipId = useId();
   const importTipId = useId();
+  const checkTipId = useId();
+
+  // A check of every base: one check operation per base, summed up in one
+  // notification when the last one finishes.
+  const checkAll = useRef<{ pending: Set<string>; reports: RefreshReport[]; problems: string[] } | null>(null);
+  const [checkingAll, setCheckingAll] = useState(false);
 
   // Track which operation id belongs to which flow, so completion can download
   // (export) or refresh (import) appropriately.
@@ -66,8 +75,35 @@ export default function KbList({ notify, onError }: Props) {
     void load();
   }, [load]);
 
+  // finishCheckAll reports a finished check of every base and reloads the
+  // list, whose health now shows what the checks found.
+  const finishCheckAll = useCallback(() => {
+    const run = checkAll.current;
+    checkAll.current = null;
+    setCheckingAll(false);
+    if (!run) return;
+    notify({
+      kind: run.problems.length > 0 ? "caution" : "positive",
+      message: checkAllText(run.reports),
+      details: run.problems,
+    });
+    void load();
+  }, [notify, load]);
+
   const onComplete = useCallback(
     (op: OperationView) => {
+      const run = checkAll.current;
+      if (run?.pending.has(op.id)) {
+        run.pending.delete(op.id);
+        const report = op.metadata as unknown as RefreshReport | undefined;
+        if (report?.action) {
+          run.reports.push(report);
+          run.problems.push(...(report.failures ?? []).map((f) => `${report.base}: ${failureText(f)}`));
+        }
+        if (statusOf(op) !== "succeeded") run.problems.push(op.err || op.description);
+        if (run.pending.size === 0) finishCheckAll();
+        return;
+      }
       const entry = opKinds.current[op.id];
       if (!entry) return;
       delete opKinds.current[op.id];
@@ -84,10 +120,33 @@ export default function KbList({ notify, onError }: Props) {
         void load();
       }
     },
-    [notify, load]
+    [notify, load, finishCheckAll]
   );
 
   useCompletedOps(onComplete);
+
+  // onCheckAll starts a check of every base that can be checked: not legacy,
+  // not read-only and not empty. Uploaded files are skipped by each check.
+  const onCheckAll = async () => {
+    const targets = (bases ?? []).filter((b) => !b.legacy && !b.read_only && b.source_count > 0);
+    if (targets.length === 0) {
+      notify({ kind: "positive", message: "There are no sources to check." });
+      return;
+    }
+    const run = { pending: new Set<string>(), reports: [] as RefreshReport[], problems: [] as string[] };
+    checkAll.current = run;
+    setCheckingAll(true);
+    for (const b of targets) {
+      try {
+        const op = await checkKnowledge(b.name);
+        run.pending.add(op.id);
+        track(op);
+      } catch (e) {
+        run.problems.push(`${b.name}: ${errorMessage(e)}`);
+      }
+    }
+    if (run.pending.size === 0) finishCheckAll();
+  };
 
   const onExport = async (name: string) => {
     try {
@@ -125,6 +184,30 @@ export default function KbList({ notify, onError }: Props) {
           <code>rag-cli.rag k create &lt;name&gt;</code>.
         </p>
         <div className="kb__actions">
+          {bases && bases.some((b) => !b.legacy && !b.read_only && b.source_count > 0) && (
+            <button
+              type="button"
+              className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+              aria-describedby={checkTipId}
+              disabled={checkingAll}
+              onClick={() => void onCheckAll()}
+            >
+              {checkingAll ? (
+                <>
+                  <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Checking…
+                </>
+              ) : (
+                <>
+                  <ActionIcon name="check" />
+                  Check for updates
+                </>
+              )}
+              <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
+                Compares every web page and repository in every base with its origin. Nothing is
+                re-ingested: open a base to update its changed sources.
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="p-button--positive u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
