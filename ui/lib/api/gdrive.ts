@@ -1,5 +1,4 @@
-import { getSync, postAsync, postSync } from "./envelope";
-import type { OperationView } from "./operations";
+import { getSync, postSync } from "./envelope";
 
 // GdriveStatus mirrors the daemon's gdriveStatusView: whether Drive import is
 // configured, whether a token is stored, whether an OAuth flow is pending, plus
@@ -69,20 +68,4 @@ export async function gdriveDisconnect(): Promise<void> {
 export async function gdriveResolve(url: string): Promise<GdriveResolveResult> {
   const r = await postSync<GdriveResolveResult>("/1.0/knowledge/gdrive/resolve", { url });
   return { kind: r.kind, archives: r.archives ?? [] };
-}
-
-// gdriveImport starts a tracked import of a single Drive archive. The UI issues
-// one call per selected archive so each is an independently tracked operation.
-export async function gdriveImport(
-  archive: GdriveArchive,
-  target: string,
-  force: boolean
-): Promise<OperationView> {
-  const { metadata } = await postAsync<OperationView>("/1.0/knowledge/gdrive/import", {
-    id: archive.id,
-    name: archive.name,
-    target: target || undefined,
-    force,
-  });
-  return metadata;
 }

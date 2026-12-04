@@ -9,6 +9,7 @@ import EngineGate from "@/components/knowledge/EngineGate";
 import DriveTab from "@/components/knowledge/DriveTab";
 import { errorMessage } from "@/lib/api/envelope";
 import { knowledgeInitialized } from "@/lib/api/server";
+import ActionIcon from "@/components/common/ActionIcon";
 import {
   KNOWLEDGE_TABS,
   KNOWLEDGE_TAB_LABEL,
@@ -86,7 +87,7 @@ function KnowledgeTabs({ tab, onSelect }: { tab: KnowledgeTab; onSelect: (t: Kno
             <button
               type="button"
               role="tab"
-              className="p-tabs__link"
+              className="p-tabs__link kb-tabs__link"
               id={`kb-tab-${t}`}
               aria-controls={`kb-panel-${t}`}
               aria-selected={tab === t}
@@ -103,6 +104,7 @@ function KnowledgeTabs({ tab, onSelect }: { tab: KnowledgeTab; onSelect: (t: Kno
                 refs.current[next]?.focus();
               }}
             >
+              <ActionIcon name={t === "drive" ? "drive" : "files"} />
               {KNOWLEDGE_TAB_LABEL[t]}
             </button>
           </div>

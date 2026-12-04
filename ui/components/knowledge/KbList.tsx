@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { Notice } from "@/components/KnowledgeScreen";
 import CreateKbModal from "@/components/knowledge/CreateKbModal";
@@ -8,6 +8,8 @@ import ImportModal from "@/components/knowledge/ImportModal";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import BaseStateBadge from "@/components/knowledge/BaseStateBadge";
 import SourceHealthLabel from "@/components/common/SourceHealthLabel";
+import HealthBar from "@/components/common/HealthBar";
+import ActionIcon from "@/components/common/ActionIcon";
 import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
 import { errorMessage } from "@/lib/api/envelope";
@@ -20,7 +22,6 @@ import {
   type KnowledgeBase,
 } from "@/lib/api/knowledge";
 import { baseActions, baseState } from "@/lib/kbState";
-import { freshPercent, healthBreakdown } from "@/lib/sourceHealth";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
@@ -29,8 +30,9 @@ interface Props {
   onError: (e: unknown) => void;
 }
 
-// KbList is the knowledge-bases list: a table of bases with source counts and
-// per-row open/export/delete actions, plus create and import. Export and import
+// KbList is the knowledge-bases list: a table of bases (each name opens it)
+// with source counts, health and per-row export/delete actions, plus create
+// and import. Export and import
 // run as tracked operations. Legacy (pre-v1) bases offer only Delete; read-only
 // bases offer Open and Export but not Delete.
 export default function KbList({ notify, onError }: Props) {
@@ -42,6 +44,8 @@ export default function KbList({ notify, onError }: Props) {
   const [showImport, setShowImport] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeBase | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const createTipId = useId();
+  const importTipId = useId();
 
   // Track which operation id belongs to which flow, so completion can download
   // (export) or refresh (import) appropriately.
@@ -123,17 +127,27 @@ export default function KbList({ notify, onError }: Props) {
         <div className="kb__actions">
           <button
             type="button"
-            className="p-button--positive u-no-margin--bottom"
+            className="p-button--positive u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+            aria-describedby={createTipId}
             onClick={() => setShowCreate(true)}
           >
-            Create knowledge base
+            <ActionIcon name="create" />
+            Create
+            <span className="p-tooltip__message" role="tooltip" id={createTipId}>
+              Create an empty knowledge base, then ingest documents, web pages or repositories into it.
+            </span>
           </button>
           <button
             type="button"
-            className="p-button u-no-margin--bottom"
+            className="p-button u-no-margin--bottom action-button p-tooltip--btm-right app-tooltip"
+            aria-describedby={importTipId}
             onClick={() => setShowImport(true)}
           >
+            <ActionIcon name="import" />
             Import
+            <span className="p-tooltip__message" role="tooltip" id={importTipId}>
+              Restore a knowledge base from an archive exported from this app or the CLI.
+            </span>
           </button>
         </div>
       </div>
@@ -174,17 +188,18 @@ export default function KbList({ notify, onError }: Props) {
           action={
             <button
               type="button"
-              className="p-button--positive u-no-margin--bottom"
+              className="p-button--positive u-no-margin--bottom action-button"
               onClick={() => setShowCreate(true)}
             >
-              Create knowledge base
+              <ActionIcon name="create" />
+              Create
             </button>
           }
         />
       )}
 
       {bases && bases.length > 0 && (
-        <div className="kb__table-wrap">
+        <div className="kb__table-wrap kb__table-wrap--list">
           <table aria-label="Knowledge bases">
             <thead>
               <tr>
@@ -209,16 +224,13 @@ export default function KbList({ notify, onError }: Props) {
                       <BaseStateBadge state={state} />
                     </td>
                     <td className="u-align--right">{state === "legacy" ? "—" : base.source_count}</td>
-                    <td>
+                    <td className="kb-list__health-cell">
                       {base.source_health?.worst ? (
-                        // The per-state breakdown shows on hover (title) and
-                        // is read out by screen readers (off-screen text).
-                        <span className="kb-list__health" title={healthBreakdown(base.source_health) ?? undefined}>
+                        // The worst state in words, and the split across
+                        // states as a bar with its numbers in a tooltip.
+                        <span className="kb-list__health">
                           <SourceHealthLabel state={base.source_health.worst} />
-                          <span className="p-text--small u-text--muted u-no-margin--bottom">
-                            {freshPercent(base.source_health)}
-                          </span>
-                          <span className="u-off-screen">: {healthBreakdown(base.source_health)}</span>
+                          <HealthBar counts={base.source_health.counts} />
                         </span>
                       ) : (
                         "—"
@@ -226,20 +238,14 @@ export default function KbList({ notify, onError }: Props) {
                     </td>
                     <td className="u-align--right kb__actions-col">
                       <div className="kb-actions-cell">
-                        {actions.open && (
-                          <Link
-                            className="p-button--base kb-action u-no-margin--bottom"
-                            href={{ pathname: "/knowledge/", query: { kb: base.name } }}
-                          >
-                            Open
-                          </Link>
-                        )}
                         {actions.export && (
                           <button
                             type="button"
-                            className="p-button--base kb-action u-no-margin--bottom"
+                            className="p-button--base kb-action action-button u-no-margin--bottom"
+                            aria-label={`Export ${base.name}`}
                             onClick={() => void onExport(base.name)}
                           >
+                            <ActionIcon name="export" />
                             Export
                           </button>
                         )}

@@ -86,7 +86,11 @@ The **Knowledge bases** section has two tabs: **Custom sources**, the bases you 
 here, and **Google Drive**, the bases kept in step with archives in a shared Google Drive folder
 (see [Drive subscriptions](#knowledge-bases-drive-subscriptions)). Custom sources is the default; the selected tab
 is in the address (`?tab=drive`), so it can be linked to and survives a reload. The arrow keys move
-between the tabs. Opening a base shows its sources, one item each: the name on the first line,
+between the tabs. On Custom sources, **Create** makes an empty base to ingest into and
+**Import** restores one from an archive exported here or with `rag-cli.rag k export` (hover or
+focus either button for what it does); bases kept in Google Drive are followed from the Google
+Drive tab instead. Each base's name opens it, and its row offers **Export** and **Delete**.
+Opening a base shows its sources, one item each: the name on the first line,
 and its type, label, when it was ingested and its ID on the second. Each repository the base was
 ingested from is one item, listed first, that opens to show its files by their path in the
 repository (see [checking and refreshing](#knowledge-bases-checking-and-refreshing-sources));
@@ -157,9 +161,10 @@ A source's age runs from the later of when its content last changed and when it 
 as still right. With the default 30 days, a source is fresh up to 22 days old, aging from 23 to
 30 and stale from 31. A source still being ingested has no state.
 
-- **On the Custom sources tab**, the **Health** column shows each base's worst state and how many
-  of its sources are fresh ("85% fresh", rounded down); hover it for the count in each state
-  ("12 fresh, 1 aging, 1 stale").
+- **On the Custom sources tab**, the **Health** column shows each base's worst state and a bar
+  split by how many of its sources are in each state: green fresh, grey aging, yellow stale, blue
+  update available and red error. Hover or focus the bar for the count and share of each state
+  ("Fresh: 12 (85%)"). A base's page shows the same bar, larger, beside its source count.
 - **On a base's page**, each source shows its state and age; hover them for when the source is
   (or was) due for review. A repository shows the most urgent state among its files and how many
   are in it ("Error, 5 of 5 files"). The **Show only** chips above the list filter the sources by
@@ -247,7 +252,7 @@ maintainer publishes in a shared Google Drive folder, the browser side of
 `rag-cli.rag k subscription`. A subscription follows an archive *name* in a folder; when a newer
 archive with that name is uploaded, syncing replaces the base with it. The latest upload wins.
 
-- **Connecting.** The tab uses the daemon's Google Drive connection, the same one as Drive import.
+- **Connecting.** The tab uses the daemon's Google Drive connection, the same one as `rag-cli.rag k import --url`.
   If it is not connected, the tab offers **Connect Google Drive** first; if `gdrive.client.id` and
   `gdrive.client.secret` are not set, it says so.
 - **Subscribing.** **Subscribe to archives** asks for a Drive folder URL, lists its archives (each

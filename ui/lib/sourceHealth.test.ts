@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  healthLines,
+  healthSegments,
   ageText,
   countByState,
   dueText,
   filterByState,
-  freshPercent,
-  healthBreakdown,
   healthText,
   intervalText,
   parseIntervalInput,
@@ -27,26 +27,6 @@ const sources = [
 test("states read as words", () => {
   assert.equal(healthText("aging"), "Aging");
   assert.equal(healthText("error"), "Error");
-});
-
-test("a base's summary is % fresh with a per-state breakdown, or nothing without states", () => {
-  const base = (fresh: number, aging: number, stale: number, error: number, update_available = 0) => ({
-    review_interval_days: 30,
-    interval_overridden: false,
-    counts: { fresh, aging, stale, update_available, error },
-  });
-  assert.equal(freshPercent(base(12, 1, 1, 0)), "85% fresh");
-  assert.equal(healthBreakdown(base(12, 1, 1, 0)), "12 fresh, 1 aging, 1 stale");
-  assert.equal(freshPercent(base(14, 0, 0, 0)), "100% fresh");
-  // Rounds down: 100% only when every source is fresh.
-  assert.equal(freshPercent(base(199, 0, 1, 0)), "99% fresh");
-  assert.equal(freshPercent(base(0, 0, 0, 2)), "0% fresh");
-  assert.equal(healthBreakdown(base(0, 0, 0, 2)), "2 error");
-  assert.equal(freshPercent(base(0, 0, 0, 0)), null);
-  assert.equal(healthBreakdown(base(0, 0, 0, 0)), null);
-  assert.equal(healthBreakdown(base(3, 0, 0, 0, 2)), "3 fresh, 2 update available");
-  assert.equal(freshPercent(base(3, 0, 0, 0, 1)), "75% fresh");
-  assert.equal(freshPercent(undefined), null);
 });
 
 test("ages and due dates read naturally", () => {
@@ -134,4 +114,13 @@ test("reports read as one sentence, with failures named", () => {
   assert.equal(reportText({ action: "refresh", base: "docs", skipped: 0, failed: 0 }), "Refreshed docs: nothing to do.");
   assert.equal(failureText({ source: "pricing", error: "HTTP 503" }), "pricing: HTTP 503");
   assert.equal(failureText({ group: "5d41", error: "404" }), "repository ingest 5d41: 404");
+});
+
+test("a health bar splits the sources by state, best first, skipping empty states", () => {
+  const counts = { fresh: 263, aging: 0, stale: 1, update_available: 21, error: 38 };
+  const segs = healthSegments(counts);
+  assert.deepEqual(segs.map((s) => s.state), ["fresh", "stale", "update_available", "error"]);
+  assert.equal(Math.round(segs.reduce((n, s) => n + s.percent, 0)), 100);
+  assert.deepEqual(healthLines(counts), ["Fresh: 263 (81%)", "Stale: 1 (<1%)", "Update available: 21 (6%)", "Error: 38 (11%)"]);
+  assert.deepEqual(healthSegments({ fresh: 0, aging: 0, stale: 0, update_available: 0, error: 0 }), []);
 });

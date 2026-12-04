@@ -10,6 +10,7 @@ import EditLabelModal from "@/components/knowledge/EditLabelModal";
 import MetadataModal from "@/components/knowledge/MetadataModal";
 import RepoIngestTokenModal from "@/components/knowledge/RepoIngestTokenModal";
 import ActionIcon from "@/components/common/ActionIcon";
+import HealthBar from "@/components/common/HealthBar";
 import SourceList from "@/components/knowledge/SourceList";
 import ReviewIntervalModal from "@/components/knowledge/ReviewIntervalModal";
 import PublishModal from "@/components/knowledge/PublishModal";
@@ -336,9 +337,12 @@ export default function KbDetail({ name, notify }: Props) {
             <BaseStateBadge state={state} />
           </h2>
           {state !== "legacy" && (
-            <p className="u-text--muted p-text--small u-no-margin--bottom">
-              {count} source{count === 1 ? "" : "s"}
-            </p>
+            <div className="kb-detail__summary">
+              <p className="u-text--muted p-text--small u-no-margin--bottom">
+                {count} source{count === 1 ? "" : "s"}
+              </p>
+              {health && <HealthBar counts={health.counts} size="large" />}
+            </div>
           )}
           {detail?.default_label ? (
             <div className="kb-detail__label">

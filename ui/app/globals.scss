@@ -1075,6 +1075,14 @@ $sidebar-accent: #e95420; // Ubuntu orange
   overflow-x: auto;
 }
 
+// The base list is narrow enough not to scroll on a wide screen; leaving it
+// unclipped there lets the health bars' tooltips show below the last row.
+@media (min-width: 900px) {
+  .kb__table-wrap--list {
+    overflow: visible;
+  }
+}
+
 // Actions column: Vanilla applies `overflow: hidden` to every td/th, which clips
 // the horizontal button row in a narrow cell (truncating "Metadata" to "data").
 // Keep the buttons visible and reserve enough width for the pair so neighbouring
@@ -1481,6 +1489,12 @@ $sidebar-accent: #e95420; // Ubuntu orange
   margin-bottom: 1.5rem;
 }
 
+.kb-tabs__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .kb-tabs__panel:focus:not(:focus-visible) {
   outline: none;
 }
@@ -1530,22 +1544,116 @@ $sidebar-accent: #e95420; // Ubuntu orange
   white-space: nowrap;
 }
 
+// Colours by state, as a tinted fill and its border: fresh green, aging
+// neutral, stale yellow, update available blue, error red. The health bar uses
+// the same colours (.health-bar__segment--*).
 .source-health--fresh {
   border-color: var(--vf-color-border-positive);
+  background-color: var(--vf-color-background-positive-default);
 }
 
-.source-health--aging,
 .source-health--update-available {
-  border-color: var(--vf-color-border-caution);
+  border-color: var(--vf-color-border-information);
+  background-color: var(--vf-color-background-information-default);
 }
 
-.source-health--stale,
+.source-health--stale {
+  border-color: var(--vf-color-border-caution);
+  background-color: var(--vf-color-background-caution-default);
+}
+
 .source-health--error {
   border-color: var(--vf-color-border-negative);
+  background-color: var(--vf-color-background-negative-default);
 }
 
 .source-health__icon {
   flex: none;
+}
+
+// --- health bar ---
+// How a base's sources split across states: one segment per state with
+// sources, grown by its count from a visible minimum, in the state colours of
+// .source-health. Its numbers are in a Vanilla tooltip (p-tooltip--btm-center)
+// shown on hover and keyboard focus.
+.health-bar {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  border-radius: 0.125rem;
+
+  &:focus-visible {
+    outline: 2px solid var(--vf-color-focus, #2065ac);
+    outline-offset: 2px;
+  }
+
+  .p-tooltip__message {
+    line-height: 1.5;
+  }
+}
+
+.health-bar__track {
+  display: flex;
+  gap: 1px;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 0.125rem;
+  background-color: var(--vf-color-border-default);
+}
+
+.health-bar--small .health-bar__track {
+  width: 7rem;
+}
+
+.health-bar--large .health-bar__track {
+  width: 14rem;
+}
+
+.health-bar__segment {
+  flex: 0 0 3px;
+  min-width: 3px;
+}
+
+.health-bar__segment--fresh {
+  background-color: var(--vf-color-border-positive);
+}
+
+.health-bar__segment--aging {
+  background-color: var(--vf-color-text-muted);
+}
+
+.health-bar__segment--stale {
+  background-color: var(--vf-color-border-caution);
+}
+
+.health-bar__segment--update-available {
+  background-color: var(--vf-color-border-information);
+}
+
+.health-bar__segment--error {
+  background-color: var(--vf-color-border-negative);
+}
+
+// A Vanilla tooltip whose message wraps to a readable width (Vanilla keeps it
+// on one line).
+.app-tooltip .p-tooltip__message {
+  width: 18rem;
+  white-space: normal;
+  font-weight: 400;
+}
+
+// The base's source count with its health bar.
+.kb-detail__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+// The list's health cell lets the bar's tooltip out of the cell (Vanilla
+// clips table cells).
+.kb-list__health-cell {
+  overflow: visible;
 }
 
 // Filter a base's sources by health: the "filter by category with counts"
@@ -1855,13 +1963,16 @@ $sidebar-accent: #e95420; // Ubuntu orange
   border-left-color: var(--vf-color-border-information);
 }
 
-.base-chip-suffix--stale,
+.base-chip-suffix--stale {
+  border-left-color: var(--vf-color-border-caution);
+}
+
 .base-chip-suffix--error {
   border-left-color: var(--vf-color-border-negative);
 }
 
 .base-chip-suffix--update-available {
-  border-left-color: var(--vf-color-border-caution);
+  border-left-color: var(--vf-color-border-information);
 }
 
 // The subscriptions table keeps readable columns and scrolls inside its

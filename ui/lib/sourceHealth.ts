@@ -27,21 +27,30 @@ export function healthTotal(c: HealthCounts): number {
   return HEALTH_STATES.reduce((n, s) => n + (c[s] ?? 0), 0);
 }
 
-// freshPercent is the share of a base's sources that are fresh, "85% fresh",
-// or null when no source has a state. It rounds down, so 100% means every
-// source is fresh.
-export function freshPercent(h?: BaseHealth | null): string | null {
-  if (!h) return null;
-  const total = healthTotal(h.counts);
-  return total === 0 ? null : `${Math.floor((h.counts.fresh * 100) / total)}% fresh`;
+// HealthSegment is one state's share of a health bar.
+export interface HealthSegment {
+  state: HealthState;
+  count: number;
+  // percent of the sources with a state, for the segment's width.
+  percent: number;
 }
 
-// healthBreakdown lists a base's sources per state, for the tooltip of its
-// summary: "12 fresh, 1 aging, 1 stale". States with no sources are left out.
-export function healthBreakdown(h?: BaseHealth | null): string | null {
-  if (!h) return null;
-  const parts = HEALTH_STATES.filter((s) => (h.counts[s] ?? 0) > 0).map((s) => `${h.counts[s]} ${healthText(s).toLowerCase()}`);
-  return parts.length ? parts.join(", ") : null;
+// healthSegments splits a base's sources into the states that have any, best
+// first, for a health bar; empty when no source has a state.
+export function healthSegments(c: HealthCounts): HealthSegment[] {
+  const total = healthTotal(c);
+  if (total === 0) return [];
+  return HEALTH_STATES.filter((s) => (c[s] ?? 0) > 0).map((s) => ({ state: s, count: c[s], percent: (c[s] * 100) / total }));
+}
+
+// healthLines is a health bar's tooltip: one line per state with sources,
+// "Fresh: 263 (82%)", whole percentages rounded down except that a state with
+// any source shows at least "<1%".
+export function healthLines(c: HealthCounts): string[] {
+  return healthSegments(c).map(({ state, count, percent }) => {
+    const pct = percent < 1 ? "<1%" : `${Math.floor(percent)}%`;
+    return `${healthText(state)}: ${count} (${pct})`;
+  });
 }
 
 // ageText is an age in days: "0 days", "1 day", "25 days".

@@ -1067,10 +1067,10 @@ rag-cli.rag knowledge import project-docs-staging \
     --url "https://drive.google.com/file/d/FILE_ID/view"
 ```
 
-> **Browser UI:** the local UI's **Import** dialog can also import from Google Drive (choose
-> **From Google Drive**), reaching parity with `import --url`. There, the daemon mediates the OAuth
-> consent (it opens Google's consent screen in a new tab and stores the token on the machine). When
-> the daemon is running, `import --url` uses that same daemon connection, so the CLI and the UI share
+> **Browser UI:** the local UI imports archive files only; to follow a base kept in Google Drive,
+> subscribe to it on the **Google Drive** tab (see [subscriptions](#knowledge-subscription)). The
+> daemon mediates that tab's OAuth consent (it opens Google's consent screen in a new tab and stores
+> the token on the machine). When the daemon is running, `import --url` uses that same daemon connection, so the CLI and the UI share
 > one Drive login; without a daemon, the CLI uses its own cached token. The daemon path requires
 > `gdrive.client.id` and `gdrive.client.secret` to be set in package config.
 

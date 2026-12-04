@@ -414,8 +414,10 @@ edit with unsaved changes SHALL also confirm before discarding.
 ### Requirement: Knowledge bases list screen
 
 The UI SHALL provide a `/knowledge/` screen that lists the user's knowledge bases in a semantic
-table showing each base's name and source count, with per-row actions to open, export, and delete
-the base. The screen SHALL implement all four standard view states (loading, empty, loaded, error)
+table showing each base's name and source count, with per-row actions to export and delete the
+base; the name is the way into a base, so there is no separate open action. Above the table, a
+**Create** and an **Import** button SHALL each carry an icon and a tooltip, shown on hover and on
+focus, that says what the button does. The screen SHALL implement all four standard view states (loading, empty, loaded, error)
 per the UX foundation, and its empty state SHALL include the CLI-equivalent command. The base name
 SHALL be a real link into the detail screen; the whole row SHALL NOT be a click target.
 
@@ -423,6 +425,12 @@ SHALL be a real link into the detail screen; the whole row SHALL NOT be a click 
 
 - **WHEN** the user opens `/knowledge/` and bases exist
 - **THEN** each base is listed with its name and source count and row actions
+- **AND** no row offers an Open action
+
+#### Scenario: Explaining Create and Import
+
+- **WHEN** the user hovers or focuses Create or Import
+- **THEN** a tooltip says what the button does
 
 #### Scenario: No knowledge bases yet
 
@@ -561,11 +569,11 @@ exact env-var hint (`GITHUB_TOKEN` / `GITEA_TOKEN`).
 ### Requirement: Export and import knowledge bases from the UI
 
 The UI SHALL let the user export a base as a tracked operation and, on success, download the
-resulting archive through the browser. The UI SHALL let the user import a base via a modal whose
-source is chosen between **From file** and **From Google Drive**. For **From file**, the user
-uploads an archive with an optional target name and a force-overwrite option that warns inline.
-Import SHALL run as a tracked operation and refresh the list on success. The import modal SHALL NOT
-tell the user to drop to the CLI for Google Drive; the Drive source is provided in-modal.
+resulting archive through the browser. The UI SHALL let the user import a base via a modal in
+which the user uploads an archive with an optional target name and a force-overwrite option that
+warns inline. Import SHALL run as a tracked operation and refresh the list on success. The import
+modal SHALL offer no Google Drive source: bases kept in Drive are followed from the Google Drive
+tab, and the modal SHALL point there.
 
 #### Scenario: Exporting and downloading
 
@@ -582,14 +590,14 @@ tell the user to drop to the CLI for Google Drive; the Drive source is provided 
 - **WHEN** a base is exported and its downloaded archive is re-imported
 - **THEN** the base is restored without re-embedding
 
-#### Scenario: Choosing a source
+#### Scenario: Import is from a file only
 
 - **WHEN** the user opens the import modal
-- **THEN** the UI offers a From file / From Google Drive source chooser and shows no CLI-only Drive hint
+- **THEN** the modal asks for an archive file, offers no Google Drive source, and points to the Google Drive tab
 
-### Requirement: Connect and disconnect Google Drive from the import modal
+### Requirement: Connect and disconnect Google Drive from the Google Drive tab
 
-The UI SHALL let the user connect a Google account from the Drive source of the import modal. When
+The UI SHALL let the user connect a Google account from the Google Drive tab. When
 the daemon reports Drive is not configured, the UI SHALL render an information state naming the
 `gdrive.client.id`/`gdrive.client.secret` package config keys and linking the Status page, instead of
 a connect action. When configured but not connected, the UI SHALL offer a connect action that opens
@@ -612,59 +620,17 @@ the token or raw OAuth URLs containing secrets.
 #### Scenario: Consent completes
 
 - **WHEN** consent completes in the other tab
-- **THEN** the modal advances automatically to locating archives
+- **THEN** the tab shows the connected state automatically
 
 #### Scenario: Consent denied or times out
 
 - **WHEN** consent is denied or times out
-- **THEN** the modal shows a recoverable error with retry, distinct from the timeout case
+- **THEN** the tab shows a recoverable error with retry, distinct from the timeout case
 
 #### Scenario: Disconnecting
 
 - **WHEN** the user disconnects behind the confirm
 - **THEN** the stored token is deleted and the connect state returns
-
-### Requirement: Locate and pick Google Drive archives
-
-The UI SHALL let the connected user enter a Drive folder or file URL, validate its shape client-side,
-and resolve it via the daemon. Resolution errors SHALL be shown as specific, actionable messages
-(not found / no access / not a rag-cli archive). For a single-file URL the UI SHALL skip picking and
-go to confirm. For a folder the UI SHALL present the discovered archives as a real checkbox group
-(fieldset + legend) showing name, size, and modified time, with a tri-state **Select all** checkbox
-that is equivalent to the CLI `--all`, a selected count, and a **Force** checkbox with the same
-overwrite semantics as local import.
-
-#### Scenario: Single-file URL skips picking
-
-- **WHEN** the resolved URL is a single archive file
-- **THEN** the UI skips the picker and proceeds to confirm
-
-#### Scenario: Folder select-all
-
-- **WHEN** the resolved URL is a folder and the user checks Select all
-- **THEN** all discovered archives are selected, matching the CLI `--all`
-
-#### Scenario: Resolution error
-
-- **WHEN** resolution fails because the account cannot access the URL
-- **THEN** the UI shows a specific no-access message with an actionable next step
-
-### Requirement: Import Google Drive archives via the operations panel
-
-The UI SHALL start a Drive import of the selected archives, closing the modal immediately, with each
-archive tracked as an operation surfaced in the global operations panel. The knowledge-base list SHALL
-refresh as imports land. Partial failure SHALL be reported per archive in the operations panel rather
-than as all-or-nothing messaging.
-
-#### Scenario: Importing selected archives
-
-- **WHEN** the user imports the selected archives
-- **THEN** the modal closes and each archive appears as a tracked operation; the list refreshes as each lands
-
-#### Scenario: Partial failure
-
-- **WHEN** some archives import successfully and others fail
-- **THEN** each archive's success or failure is visible individually in the operations panel
 
 ### Requirement: Status page shows per-service health cards
 
@@ -1445,21 +1411,22 @@ A results file without these fields SHALL render as before.
 ### Requirement: Base health on the Custom sources tab
 
 Each base on the Custom sources tab SHALL show its health summary: its worst state named in
-words with an icon whose shape differs per state, and the share of its sources with a state that
-are fresh, rounded down ("85% fresh"). Hovering the summary SHALL show the count per state, which
-SHALL also be available to screen readers. A base with no sources that have a state SHALL show no
-summary.
+words with an icon whose shape differs per state, and a bar split into one segment per state with
+sources, each as wide as its share and coloured by state (stale caution yellow, error negative red).
+Hovering or focusing the bar SHALL show the count and share of each state, which SHALL also be the
+bar's accessible name. A base's page SHALL show the same bar beside its source count. A base with
+no sources that have a state SHALL show no summary.
 
 #### Scenario: Base with a stale source
 
 - **WHEN** a base has 12 fresh, 1 aging and 1 stale source
-- **THEN** its row shows "Stale" with the stale icon and "85% fresh"
-- **AND** hovering it shows "12 fresh, 1 aging, 1 stale"
+- **THEN** its row shows "Stale" with the stale icon and a bar of fresh, aging and stale segments
+- **AND** hovering the bar shows "Fresh: 12 (85%)", "Aging: 1 (7%)" and "Stale: 1 (7%)"
 
 #### Scenario: Healthy base
 
 - **WHEN** all of a base's sources are fresh
-- **THEN** its row shows "Fresh" with the fresh icon and "100% fresh"
+- **THEN** its row shows "Fresh" with the fresh icon and a bar with one fresh segment
 
 ### Requirement: Source health in the base detail
 

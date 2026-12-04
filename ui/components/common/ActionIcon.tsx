@@ -1,7 +1,19 @@
 "use client";
 
 // ActionName names the actions that carry an icon on their button.
-export type ActionName = "ingest" | "batch" | "check" | "refresh" | "export" | "publish" | "token" | "metadata";
+export type ActionName =
+  | "ingest"
+  | "batch"
+  | "check"
+  | "refresh"
+  | "export"
+  | "publish"
+  | "token"
+  | "metadata"
+  | "create"
+  | "import"
+  | "files"
+  | "drive";
 
 // ActionIcon is the small line glyph in front of an action button's label
 // (line-SVG like NavIcon: currentColor stroke, viewBox 0 0 24 24), so buttons
@@ -69,6 +81,32 @@ export default function ActionIcon({ name }: { name: ActionName }) {
         <>
           <circle cx="7.5" cy="15.5" r="4.5" />
           <path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2" />
+        </>
+      )}
+      {name === "create" && (
+        // A plus.
+        <path d="M12 5v14M5 12h14" />
+      )}
+      {name === "import" && (
+        // An arrow up out of a tray: an archive from this computer.
+        <>
+          <path d="M12 15V3M7 8l5-5 5 5" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </>
+      )}
+      {name === "files" && (
+        // A document with a folded corner and lines.
+        <>
+          <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+          <path d="M14 3v6h6M8 13h8M8 17h5" />
+        </>
+      )}
+      {name === "drive" && (
+        // The Drive triangle, as a line drawing.
+        <>
+          <path d="M8.5 3h7l6 10.5h-7z" />
+          <path d="M8.5 3 2.5 13.5 6 19.5l6-10.5" />
+          <path d="M6 19.5h12l3.5-6h-12z" />
         </>
       )}
       {name === "metadata" && (
