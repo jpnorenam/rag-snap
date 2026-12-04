@@ -26,6 +26,7 @@ import {
   deleteKnowledge,
   downloadExportArchive,
   exportKnowledge,
+  forgetRepoIngest,
   forgetSource,
   getKnowledge,
   listSources,
@@ -91,6 +92,7 @@ export default function KbDetail({ name, notify }: Props) {
   const applyTipId = useId();
   const [forgetTarget, setForgetTarget] = useState<SourceMetadata | null>(null);
   const [forgetting, setForgetting] = useState(false);
+  const [forgetRepo, setForgetRepo] = useState<RepoIngest | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showInterval, setShowInterval] = useState(false);
@@ -263,6 +265,26 @@ export default function KbDetail({ name, notify }: Props) {
     }
   };
 
+  // onForgetRepo forgets a repository ingest and its files, then reloads:
+  // many sources go at once.
+  const onForgetRepo = async () => {
+    if (!forgetRepo) return;
+    setForgetting(true);
+    try {
+      const res = await forgetRepoIngest(name, forgetRepo.group_id);
+      notify({
+        kind: "positive",
+        message: `Forgot ${res.repository} and its ${res.sources_removed} file${res.sources_removed === 1 ? "" : "s"}.`,
+      });
+      setForgetRepo(null);
+      void load();
+    } catch (e) {
+      notify({ kind: "negative", message: errorMessage(e) });
+    } finally {
+      setForgetting(false);
+    }
+  };
+
   // onVerify marks an uploaded source as still right (web pages and
   // repository files are confirmed by a check of their origin instead). The row is updated from the
   // response (the sources index is search-eventually-consistent, so a re-fetch
@@ -359,7 +381,7 @@ export default function KbDetail({ name, notify }: Props) {
             ) : (
               <>
                 <ActionIcon name="check" />
-                Check for changes
+                Check for updates
               </>
             )}
             <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
@@ -651,6 +673,7 @@ export default function KbDetail({ name, notify }: Props) {
           onVerify={(src) => void onVerify(src)}
           onMetadata={setMetaTarget}
           onForget={setForgetTarget}
+          onForgetRepo={setForgetRepo}
           onToken={setTokenTarget}
         />
       )}
@@ -776,6 +799,24 @@ export default function KbDetail({ name, notify }: Props) {
           <p>
             Removes all chunks and the metadata record for{" "}
             <strong>{forgetTarget.source_id}</strong> from <strong>{name}</strong>.
+          </p>
+        </ConfirmModal>
+      )}
+
+      {forgetRepo && (
+        <ConfirmModal
+          title="Forget repository"
+          confirmLabel="Forget repository"
+          destructive
+          busy={forgetting}
+          onConfirm={() => void onForgetRepo()}
+          onClose={() => setForgetRepo(null)}
+        >
+          <p>
+            Removes <strong>{forgetRepo.origin.location}</strong> from <strong>{name}</strong>: all{" "}
+            {forgetRepo.files} file{forgetRepo.files === 1 ? "" : "s"} ingested from it, their chunks,
+            and the repository itself, so checks and updates no longer read it. Ingest it again to
+            bring it back.
           </p>
         </ConfirmModal>
       )}

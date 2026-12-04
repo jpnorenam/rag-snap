@@ -1513,7 +1513,7 @@ is unreachable.
 ### Requirement: Check and update a base from its page
 
 Keeping a base up to date SHALL be two steps. The detail of a writable custom base with
-refreshable sources SHALL offer "Check for changes" at the right of the base's title, which runs a
+refreshable sources SHALL offer "Check for updates" at the right of the base's title, which runs a
 check as a tracked operation and changes no content. When its sources include changed ones or its
 repository ingests have files waiting upstream, a line under the header SHALL say how many, with
 "Apply updates", which runs a refresh as a tracked operation; with nothing waiting, no update
@@ -1523,7 +1523,7 @@ uploaded files, and a read-only base, SHALL NOT offer them.
 
 #### Scenario: Checking a base
 
-- **WHEN** the user clicks "Check for changes" on a base with URL sources
+- **WHEN** the user clicks "Check for updates" on a base with URL sources
 - **THEN** a check runs as an operation and, when it ends, the sources' health is reloaded
 
 #### Scenario: Changes found
@@ -1539,12 +1539,13 @@ uploaded files, and a read-only base, SHALL NOT offer them.
 #### Scenario: Uploads only
 
 - **WHEN** the user opens a base whose sources are all uploaded files
-- **THEN** neither "Check for changes" nor "Apply updates" is shown
+- **THEN** neither "Check for updates" nor "Apply updates" is shown
 
 ### Requirement: Update available in the base detail
 
 A source whose origin changed SHALL show "Update available" in its Health cell, with an icon
-whose shape differs from the other states, and an "Update" action in place of "Check". The
+whose shape differs from the other states. Each web page and repository file SHALL offer "Check"
+and "Update", with the tooltips "Check for updates" and "Check and apply updates". The
 Health filter SHALL include "Update available". A source removed upstream SHALL say so in the
 cell's title.
 
@@ -1557,9 +1558,17 @@ cell's title.
 
 The base detail SHALL list the base's repository ingests (repository, branch, path filter,
 extensions, file count, last check and files added upstream), each with "Check" and, for a
-writable base, "Update" once a check found changed, removed or new files. Each SHALL have a
-"Token" action, highlighted when a token is sent for the repository, whose tooltip names the token
-in use ("Token: canonical (GitHub default)") or says why none is sent.
+writable base, "Update" (tooltips "Check for updates" and "Check and apply updates") and "Forget",
+which after a confirmation removes the repository ingest and every file ingested from it. Each
+SHALL have a "Token" action, highlighted in the information colour when a token is sent for the
+repository, whose tooltip names the token in use ("Token: canonical (GitHub default)") or says why
+none is sent. The items of the list SHALL share one set of columns, so health and actions line up
+from row to row.
+
+#### Scenario: Forgetting a repository
+
+- **WHEN** the user confirms Forget on a repository ingest with 19 files
+- **THEN** its 19 files and the ingest are removed, and a later update does not bring them back
 
 #### Scenario: New files upstream
 

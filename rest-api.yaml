@@ -1406,6 +1406,41 @@ paths:
             tags:
                 - knowledge
     /1.0/knowledge/{name}/groups/{id}:
+        delete:
+            description: |-
+                Removes every source ingested from the repository (chunks and records)
+                and the ingest itself, so checks and refreshes no longer read it. Returns
+                group_id, repository, sources_removed and chunks_removed. 404 for an
+                unknown base or ingest; 409 for a read-only or legacy base, or while the
+                base is being checked, refreshed or rebuilt.
+            operationId: knowledgeGroupDelete
+            parameters:
+                - description: The knowledge base name.
+                  in: path
+                  name: name
+                  required: true
+                  type: string
+                  x-go-name: Name
+                - description: The repository ingest's group_id.
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                  x-go-name: ID
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "500":
+                    $ref: '#/responses/errorResponse'
+            summary: Forget a repository ingest.
+            tags:
+                - knowledge
         patch:
             description: |-
                 Sets "token_label" (a stored token's label, "none" for no token, or ""

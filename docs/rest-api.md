@@ -351,6 +351,7 @@ websocket URL to dial for streamed tokens and `<think>` blocks.
 | `POST /1.0/knowledge/{name}/refresh` | async | Re-ingest what changed at the origin, add new repository files, forget removed ones |
 | `GET /1.0/knowledge/{name}/groups` | sync | List a base's repository ingests with their token and last check |
 | `PATCH /1.0/knowledge/{name}/groups/{id}` | sync | Set a repository ingest's `token_label` without re-ingesting |
+| `DELETE /1.0/knowledge/{name}/groups/{id}` | sync | Forget a repository ingest and every file ingested from it |
 | `GET /1.0/repo-tokens` | sync | List the daemon's labeled repository tokens (never their values) |
 | `PUT`/`DELETE /1.0/repo-tokens/{label}` | sync | Add or replace / remove a repository token (unix socket only) |
 | `PUT`/`DELETE /1.0/repo-token-defaults/{forge}` | sync | Set / clear the forge's default repository token |

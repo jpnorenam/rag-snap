@@ -1127,10 +1127,10 @@ $sidebar-accent: #e95420; // Ubuntu orange
 // (NOT `background-negative-default`, which is a ~10%-alpha notification tint).
 // Hover/active deepen the red to confirm the press target.
 // A row action whose setting is in effect (a repository's Token when a token
-// is sent): a positive border and tint, with the setting in its tooltip.
+// is sent): an information border and tint, with the setting in its tooltip.
 .kb-action--set {
-  border-color: var(--vf-color-border-positive);
-  background-color: var(--vf-color-background-positive-default);
+  border-color: var(--vf-color-border-information);
+  background-color: var(--vf-color-background-information-default);
 }
 
 // An icon-only row action (Metadata), square.
@@ -1528,28 +1528,33 @@ $sidebar-accent: #e95420; // Ubuntu orange
 
 // Subscription state: icon shape and word carry the state; the border colour
 // only reinforces it.
+// A subscription's sync state, as a tag like .source-health: fully rounded,
+// small text, tinted fill and border by state.
 .sub-state {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0 0.375rem;
+  padding: 0 0.5rem;
   border: 1px solid var(--vf-color-border-default);
-  border-radius: 0.125rem;
-  font-size: 0.875rem;
-  line-height: 1.5rem;
+  border-radius: 1rem;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
   white-space: nowrap;
 }
 
 .sub-state--synced {
   border-color: var(--vf-color-border-positive);
+  background-color: var(--vf-color-background-positive-default);
 }
 
 .sub-state--syncing {
   border-color: var(--vf-color-border-information);
+  background-color: var(--vf-color-background-information-default);
 }
 
 .sub-state--failed {
   border-color: var(--vf-color-border-negative);
+  background-color: var(--vf-color-background-negative-default);
 }
 
 .sub-state__icon {
@@ -1777,24 +1782,41 @@ $sidebar-accent: #e95420; // Ubuntu orange
 // on the first and the smaller facts on the second, so a long name keeps the
 // row's width; state and actions sit to the right. A repository is an item
 // that opens to its files, nested under it.
+// The list sets the columns (Metadata, name, health, actions) and every item,
+// nested files included, takes them as a subgrid, so health and actions line
+// up from row to row whatever buttons a row has.
 .source-list {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto auto;
+  column-gap: 1rem;
   margin: 0;
   padding: 0;
   list-style: none;
   border-top: 1px solid var(--vf-color-border-default);
 
   > li {
+    grid-column: 1 / -1;
     margin: 0;
     border-bottom: 1px solid var(--vf-color-border-default);
   }
 }
 
+.source-list__group {
+  display: grid;
+  grid-template-columns: subgrid;
+
+  > * {
+    grid-column: 1 / -1;
+  }
+}
+
 .source-item {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) 10rem auto;
-  gap: 0.25rem 1rem;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  row-gap: 0.25rem;
   align-items: start;
-  padding: 0.625rem 0.5rem;
+  padding: 0.625rem 0;
 
   .kb-action {
     padding: 0.125rem 0.625rem;
@@ -1938,23 +1960,22 @@ $sidebar-accent: #e95420; // Ubuntu orange
   overflow-wrap: anywhere;
 }
 
+// A repository's files, under it on the same columns, with a rule down
+// their left (a background, since a border would widen the first column).
 .source-list--nested {
-  margin: 0 0 0.625rem 2rem;
+  grid-template-columns: subgrid;
+  margin: 0 0 0.625rem;
   border-top: 0;
-  border-left: 2px solid var(--vf-color-border-default);
+  background: linear-gradient(var(--vf-color-border-default), var(--vf-color-border-default)) no-repeat 0 0 / 2px 100%;
 
   > li:last-child {
     border-bottom: 0;
   }
-
-  .source-item {
-    padding-left: 0.75rem;
-  }
 }
 
 @media (max-width: 620px) {
-  .source-item {
-    grid-template-columns: 2rem minmax(0, 1fr);
+  .source-list {
+    grid-template-columns: 2.25rem minmax(0, 1fr);
   }
 
   .source-item__health,
@@ -1977,9 +1998,12 @@ $sidebar-accent: #e95420; // Ubuntu orange
     justify-content: flex-start;
   }
 
-  .source-item__error,
-  .source-list--nested {
+  .source-item__error {
     margin-left: 0.75rem;
+  }
+
+  .source-list--nested {
+    grid-template-columns: subgrid;
   }
 }
 
@@ -1990,11 +2014,13 @@ $sidebar-accent: #e95420; // Ubuntu orange
 }
 
 // A base's worst state with its "N/M fresh" beside it.
+// A base's health on the list: its worst state's tag above the bar, always
+// stacked so every row reads the same.
 .kb-list__health {
   display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
 }
 
 // The words after a base's name on a chip while its subscription syncs or

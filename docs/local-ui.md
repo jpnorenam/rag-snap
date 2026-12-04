@@ -210,7 +210,7 @@ from it. Uploaded files cannot: they have no origin to read again.
 Keeping them up to date is two steps: a check finds what changed, and you then choose to apply
 it. Every button below explains what it does in a tooltip (hover or focus it).
 
-- **Check for changes**, at the top right of a base's page, compares every web page and
+- **Check for updates**, at the top right of a base's page, compares every web page and
   repository ingest of the base with its origin. Nothing is re-ingested: a changed source shows
   **Update available**, a file deleted upstream says so when you hover its state, and an
   unchanged source restarts its review clock. CLI: `rag-cli.rag k check <kb>`.
@@ -220,15 +220,17 @@ it. Every button below explains what it does in a tooltip (hover or focus it).
   sources are not re-embedded. CLI: `rag-cli.rag k refresh <kb>`. A source that cannot be fetched
   keeps its content, but is counted as **Error** until a check or update reads it again; it says
   **Last check failed** (hover it for the error) and offers **Check** to try again.
-- Each web page and repository file offers **Check**, or **Update** once a check found it changed,
-  to do the same for that source alone.
+- Each web page and repository file offers **Check** (tooltip: "Check for updates") and **Update**
+  ("Check and apply updates") for that source alone.
 - **A repository** item shows its branch, path and extensions, how many files it holds and its
   last check, including how many new files are waiting upstream; click its name to show or hide
-  its files. **Check** compares that repository alone, and **Update** appears once a check found
-  changed, removed or new files (`rag-cli.rag k refresh <kb> --group <id>`; the ID is on its second
-  line). A failed check shows **Error** on the item and its full message under it: for a private
+  its files. **Check** and **Update** do the same for that repository alone (`rag-cli.rag k
+  refresh <kb> --group <id>`; the ID is on its second line). **Forget** removes the repository
+  and every file ingested from it, after a confirmation, so checks and updates no longer read it
+  (`rag-cli.rag k forget <kb> --group <id>`); forgetting one of its files would only bring it
+  back at the next update. A failed check shows **Error** on the item and its full message under it: for a private
   repository, choose a token with **Token**, then **Check** again.
-- **Token** is highlighted when a token is sent for the repository, and its tooltip names it
+- **Token** is highlighted in blue when a token is sent for the repository, and its tooltip names it
   ("Token: canonical (GitHub default)") or says why none is sent. It opens a dialog that changes
   the repository's choice (the forge's default, a label or no token) without re-ingesting it
   (`rag-cli.rag k token assign <kb> <id> <label>`), and can make the chosen token the default
@@ -274,8 +276,9 @@ archive with that name is uploaded, syncing replaces the base with it. The lates
   and an editable name, while the others go ahead.
 - **The table** groups subscriptions by Drive folder: each group starts with a row naming the
   folder, how many bases come from it, and **Open in Google Drive**. Each base's row shows its
-  archive, its state in words and by icon (**Synced**, **Syncing**, **Sync failed** with the
-  error), when the synced archive was uploaded and when it was synced, and the last check. The
+  archive, its state as a tag (**Synced**, **Syncing**, **Sync failed** with the error), the
+  **Version in use** (when the archive the base holds was published to Drive, and when it was
+  synced here), and the last check. The
   folder's name is recorded when you subscribe and refreshed by each check; until then (for
   example, for a subscription made before this was recorded) the group shows the start of the
   folder's ID.

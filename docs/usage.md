@@ -148,7 +148,7 @@ the daemons are not enabled at boot until you enable them once.
 | `knowledge ingest --batch <config.yaml>` | Ingest multiple documents from a YAML config file |
 | `knowledge search <query>` | Semantic + lexical search across one or more bases |
 | `knowledge metadata <name> <source-id>` | Show metadata for an ingested source |
-| `knowledge forget <name> <source-id>` | Remove a source and all its chunks |
+| `knowledge forget <name> <source-id>` | Remove a source and all its chunks (`--group <id>`: a whole repository ingest) |
 | `knowledge delete <name>` | Delete an entire knowledge base |
 | `knowledge export <name>` | Back up a knowledge base to a directory or `.tar.gz` archive |
 | `knowledge import [name]` | Restore a knowledge base from a local export or a Google Drive folder/file |
@@ -791,7 +791,13 @@ the updated file under the same `source_id`. Refused for a [read-only base](#rea
 
 ```
 rag-cli.rag knowledge forget <knowledge_base_name> <source_id>
+rag-cli.rag knowledge forget <knowledge_base_name> --group <group-id>
 ```
+
+With `--group`, it forgets a whole repository ingest (its ID from `knowledge list <base>
+--groups`): every file ingested from it, their chunks and the ingest itself, so checks and
+refreshes no longer read the repository. Forgetting a single file of a repository is undone by
+the next refresh, which adds it back.
 
 **Example**
 

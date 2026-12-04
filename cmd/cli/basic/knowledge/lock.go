@@ -38,10 +38,11 @@ const (
 	LockCheck   = "check"
 	LockRefresh = "refresh"
 	LockPublish = "publish"
+	LockForget  = "forget"
 )
 
 // lockActionWords is how a conflict names what the lock's holder is doing.
-var lockActionWords = map[string]string{LockRebuild: "rebuilt", LockCheck: "checked", LockRefresh: "refreshed", LockPublish: "published"}
+var lockActionWords = map[string]string{LockRebuild: "rebuilt", LockCheck: "checked", LockRefresh: "refreshed", LockPublish: "published", LockForget: "changed"}
 
 // LockError reports that a base is locked by another rebuild, check or
 // refresh.

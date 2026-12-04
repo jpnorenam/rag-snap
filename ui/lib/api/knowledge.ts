@@ -243,6 +243,21 @@ export async function forgetSource(name: string, id: string): Promise<void> {
   );
 }
 
+// ForgottenRepoIngest is what forgetting a repository ingest removed.
+export interface ForgottenRepoIngest {
+  group_id: string;
+  repository: string;
+  sources_removed: number;
+  chunks_removed: number;
+}
+
+// forgetRepoIngest forgets a repository ingest and every file ingested from it.
+export async function forgetRepoIngest(name: string, groupId: string): Promise<ForgottenRepoIngest> {
+  return deleteSync<ForgottenRepoIngest>(
+    `/1.0/knowledge/${encodeURIComponent(name)}/groups/${encodeURIComponent(groupId)}`
+  );
+}
+
 // initEngine starts the knowledge-engine initialization operation, returning the
 // operation view to track.
 export async function initEngine(): Promise<OperationView> {

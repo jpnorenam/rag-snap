@@ -192,6 +192,45 @@ func (s *Server) handleRepoTokenDefaultDelete(w http.ResponseWriter, r *http.Req
 	respondSync(w, map[string]string{})
 }
 
+// swagger:route DELETE /1.0/knowledge/{name}/groups/{id} knowledge knowledgeGroupDelete
+//
+// Forget a repository ingest.
+//
+// Removes every source ingested from the repository (chunks and records)
+// and the ingest itself, so checks and refreshes no longer read it. Returns
+// group_id, repository, sources_removed and chunks_removed. 404 for an
+// unknown base or ingest; 409 for a read-only or legacy base, or while the
+// base is being checked, refreshed or rebuilt.
+//
+//	Responses:
+//	  200: syncResponse
+//	  403: errorResponse
+//	  404: errorResponse
+//	  409: errorResponse
+//	  500: errorResponse
+func (s *Server) handleKnowledgeGroupDelete(w http.ResponseWriter, r *http.Request) {
+	client, err := s.clients.openSearchClient()
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := r.PathValue("name")
+	index := knowledge.FullIndexName(name)
+	if exists, err := client.IndexExists(r.Context(), index); err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if !exists {
+		respondError(w, http.StatusNotFound, "knowledge base not found: "+name)
+		return
+	}
+	res, err := client.ForgetGroup(r.Context(), index, r.PathValue("id"))
+	if err != nil {
+		respondError(w, refreshErrorStatus(err), err.Error())
+		return
+	}
+	respondSync(w, res)
+}
+
 // swagger:route PATCH /1.0/knowledge/{name}/groups/{id} knowledge knowledgeGroupPatch
 //
 // Set a repository ingest's token.

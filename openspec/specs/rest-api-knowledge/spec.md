@@ -98,6 +98,21 @@ the base is read-only.
 - **WHEN** a client sends `DELETE /1.0/knowledge/<name>/sources/<id>` for a read-only base
 - **THEN** the API returns a conflict error stating the base is read-only
 
+### Requirement: Forget a repository ingest
+
+The API SHALL provide `DELETE /1.0/knowledge/<name>/groups/<id>` to forget a repository ingest:
+every source ingested from it (chunks and records) and the ingest itself, so later checks and
+refreshes no longer read the repository. It SHALL be synchronous and return the repository and
+how many sources and chunks were removed. It SHALL hold the base's lock while it runs, and be
+refused with a conflict while the base is checked, refreshed or rebuilt, or when the base is
+read-only or legacy; an unknown base or ingest SHALL be 404.
+
+#### Scenario: Forgetting a repository ingest
+
+- **WHEN** a client sends `DELETE /1.0/knowledge/docs/groups/<id>` for an ingest with 19 files
+- **THEN** the 19 sources and the ingest are removed, the base's other sources are unchanged, and
+  a refresh of the base does not add them back
+
 ### Requirement: Ingest sources as an operation
 
 The API SHALL provide `POST /1.0/knowledge/<name>/sources` to ingest content into a base. The

@@ -261,6 +261,24 @@ func (c *Client) GetSource(ctx context.Context, name, id string) (*Source, error
 	return &src, nil
 }
 
+// ForgottenRepoIngest is what forgetting a repository ingest removed.
+type ForgottenRepoIngest struct {
+	GroupID        string `json:"group_id"`
+	Repository     string `json:"repository"`
+	SourcesRemoved int    `json:"sources_removed"`
+	ChunksRemoved  int    `json:"chunks_removed"`
+}
+
+// ForgetRepoIngest forgets a repository ingest and every file ingested from it.
+func (c *Client) ForgetRepoIngest(ctx context.Context, name, groupID string) (*ForgottenRepoIngest, error) {
+	var out ForgottenRepoIngest
+	path := "/1.0/knowledge/" + url.PathEscape(name) + "/groups/" + url.PathEscape(groupID)
+	if err := c.Sync(ctx, "DELETE", path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeleteSource forgets a source (removes its chunks and metadata).
 func (c *Client) DeleteSource(ctx context.Context, name, id string) error {
 	return c.Sync(ctx, "DELETE", sourcePath(name, id), nil, nil)

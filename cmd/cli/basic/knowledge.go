@@ -725,14 +725,20 @@ func formatSearchHitViews(query string, hits []searchHitView, showSimilar bool) 
 }
 
 func (cmd *knowledgeCommand) forgetCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "forget <knowledge_base_name> <source_id>",
-		Short: "Remove a source and its chunks from the knowledge base",
-		Long:  "Remove all chunks with the specified source ID from the OpenSearch index and delete the source metadata record.",
-		Args:  cobra.ExactArgs(2),
+	var group bool
+	c := &cobra.Command{
+		Use:   "forget <knowledge_base_name> (<source_id> | --group <group-id>)",
+		Short: "Remove a source, or a whole repository ingest, and its chunks from the knowledge base",
+		Long: "Remove all chunks with the specified source ID from the OpenSearch index and delete the source metadata record.\n" +
+			"With --group, remove a repository ingest (its ID from 'knowledge list <base> --groups'): every file\n" +
+			"ingested from it and the ingest itself, so checks and refreshes no longer read the repository.",
+		Args: cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
 			knowledgeBaseName := args[0]
 			sourceID := args[1]
+			if group {
+				return cmd.forgetGroup(knowledgeBaseName, sourceID)
+			}
 
 			if dc := daemonClient(cmd.Context); dc != nil {
 				if err := dc.DeleteSource(context.Background(), knowledgeBaseName, sourceID); err != nil {
@@ -763,6 +769,33 @@ func (cmd *knowledgeCommand) forgetCommand() *cobra.Command {
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&group, "group", false, "forget the repository ingest with this ID and all its files")
+	return c
+}
+
+// forgetGroup forgets a repository ingest and its files, through the daemon
+// when it runs.
+func (cmd *knowledgeCommand) forgetGroup(base, groupID string) error {
+	ctx := context.Background()
+	var res *knowledge.ForgetGroupResult
+	if dc := daemonClient(cmd.Context); dc != nil {
+		r, err := dc.ForgetRepoIngest(ctx, base, groupID)
+		if err != nil {
+			return err
+		}
+		res = &knowledge.ForgetGroupResult{GroupID: r.GroupID, Repository: r.Repository, SourcesRemoved: r.SourcesRemoved, ChunksRemoved: r.ChunksRemoved}
+	} else {
+		client, err := cmd.opensearchClient()
+		if err != nil {
+			return err
+		}
+		if res, err = client.ForgetGroup(ctx, knowledge.FullIndexName(base), groupID); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Forgot repository %s from knowledge base '%s': %s, %d chunks.\n",
+		res.Repository, base, plural(res.SourcesRemoved, "file"), res.ChunksRemoved)
+	return nil
 }
 
 func (cmd *knowledgeCommand) metadataCommand() *cobra.Command {

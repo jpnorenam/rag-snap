@@ -6,6 +6,7 @@ import type { Notice } from "@/components/KnowledgeScreen";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import EmptyState from "@/components/common/EmptyState";
 import Spinner from "@/components/common/Spinner";
+import ActionIcon from "@/components/common/ActionIcon";
 import { SubscriptionStateLabel } from "@/components/common/SubscriptionState";
 import { ConnectStep } from "@/components/knowledge/GdriveImport";
 import SubscribeModal from "@/components/knowledge/SubscribeModal";
@@ -178,7 +179,8 @@ export default function DriveTab({ notify }: Props) {
   };
 
   const subscribeButton = (
-    <button type="button" className="p-button--positive u-no-margin--bottom" onClick={() => setShowSubscribe(true)}>
+    <button type="button" className="p-button--positive u-no-margin--bottom action-button" onClick={() => setShowSubscribe(true)}>
+      <ActionIcon name="create" />
       Subscribe to archives
     </button>
   );
@@ -213,13 +215,16 @@ export default function DriveTab({ notify }: Props) {
         <div className="kb__actions">
           {subs && subs.length > 0 && subscribeButton}
           {subs && subs.length > 0 && (
-            <button type="button" className="p-button u-no-margin--bottom" disabled={checking} onClick={() => void check()}>
+            <button type="button" className="p-button u-no-margin--bottom action-button" disabled={checking} onClick={() => void check()}>
               {checking ? (
                 <>
                   <i className="p-icon--spinner u-animation--spin" aria-hidden="true" /> Checking…
                 </>
               ) : (
-                "Check for updates"
+                <>
+                  <ActionIcon name="refresh" />
+                  Check for updates
+                </>
               )}
             </button>
           )}
@@ -256,7 +261,7 @@ export default function DriveTab({ notify }: Props) {
                 <th>Knowledge base</th>
                 <th>Archive</th>
                 <th>State</th>
-                <th>Synced archive</th>
+                <th>Version in use</th>
                 <th>Last check</th>
                 <th className="u-align--right kb__actions-col drive-tab__actions-col">Actions</th>
               </tr>
@@ -302,11 +307,19 @@ export default function DriveTab({ notify }: Props) {
                       )}
                     </td>
                     <td>
-                      <Time value={s.synced_modified_at} />
-                      {s.synced_at && (
-                        <p className="p-text--small u-text--muted u-no-margin--bottom">
-                          synced <Time value={s.synced_at} />
-                        </p>
+                      {/* The archive this base holds: when it was published to
+                          Drive, and when it was synced here. */}
+                      {s.synced_modified_at ? (
+                        <>
+                          Published <Time value={s.synced_modified_at} />
+                          {s.synced_at && (
+                            <p className="p-text--small u-text--muted u-no-margin--bottom">
+                              Synced <Time value={s.synced_at} />
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <span className="u-text--muted">Not synced yet</span>
                       )}
                     </td>
                     <td>

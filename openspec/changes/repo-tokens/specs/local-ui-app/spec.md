@@ -30,12 +30,13 @@ label, or that it was read without a token, and what to do.
 The base detail SHALL list each repository ingest as an item among the base's sources, before the
 uploads and web pages, showing its repository, branch, path filter, extensions, file count, last
 check, files added upstream, and the most urgent state among its files with how many are in it,
-each with "Check" and, for a writable base, "Update" once a check found changed, removed or new
-files. The item SHALL open to list
+each with "Check" and, for a writable base, "Update" (tooltips "Check for updates" and "Check and
+apply updates") and "Forget", which after a confirmation removes the repository ingest and every
+file ingested from it. The item SHALL open to list
 the ingest's files, each named by its path in the repository; items start closed, and while the
 health filter has a state chosen the repositories with matching files start open and the others
 are not listed. A failed check's message SHALL be shown in full under its repository. Each item
-SHALL have a "Token" action, highlighted when a token is sent for the repository, whose tooltip
+SHALL have a "Token" action, highlighted in the information colour when a token is sent for the repository, whose tooltip
 names the token in use ("Token: canonical (GitHub default)", "Token: ops") or says why none is
 sent; for a writable base it SHALL change the ingest's choice (the forge's default, a stored
 label, or no token) and can make the chosen label its forge's default.

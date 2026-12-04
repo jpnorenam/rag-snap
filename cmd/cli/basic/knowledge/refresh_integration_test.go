@@ -308,3 +308,65 @@ func TestIntegrationRefreshTokenLabel(t *testing.T) {
 		t.Errorf("a failed check changed the sources: %d", len(srcs))
 	}
 }
+
+// TestIntegrationForgetGroup forgets a repository ingest: its files and the
+// ingest go, the base's other sources stay, and a check no longer reads it.
+func TestIntegrationForgetGroup(t *testing.T) {
+	c := integrationClient(t)
+	tika := tikaURL(t)
+	ctx := context.Background()
+	kb := fmt.Sprintf("itest-forget-group-%d", time.Now().UnixNano())
+	alias := FullIndexName(kb)
+	if err := c.getOrCreateIndexTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateSourcesIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.getOrCreateIndex(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteKnowledgeBase(ctx, alias) })
+
+	up := &fakeUpstream{t: t, dir: t.TempDir(), files: map[string]string{"docs/a.md": "1", "docs/b.md": "1"}}
+	up.install(t)
+	group, listing, token, err := ListRepo(RepoSpec{Kind: OriginGitHub, Source: "acme/docs", Path: "docs/", Extensions: []string{".md"}}, RepoAuth{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group, err = c.RecordRepoGroup(ctx, alias, group); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range listing.Entries {
+		if _, err := c.IngestRepoFile(ctx, tika, alias, group, e, token, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload := filepath.Join(up.dir, "notes.md")
+	_ = os.WriteFile(upload, []byte("# Notes\n\nUploaded by hand.\n"), 0o600)
+	if _, err := c.IngestSource(ctx, tika, IngestOptions{FilePath: upload, SourceID: "notes", TargetIndex: alias}); err != nil {
+		t.Fatal(err)
+	}
+	refreshSources(t, c)
+
+	res, err := c.ForgetGroup(ctx, alias, group.GroupID)
+	if err != nil || res.SourcesRemoved != 2 || res.ChunksRemoved == 0 || res.Repository != group.Origin.Location {
+		t.Fatalf("forget: %+v, %v", res, err)
+	}
+	refreshSources(t, c)
+	sources, err := c.ListSourceMetadata(ctx, alias)
+	if err != nil || len(sources) != 1 || sources[0].SourceID != "notes" {
+		t.Fatalf("sources after forgetting: %+v, %v", sources, err)
+	}
+	if groups, err := c.ListRepoGroups(ctx, alias); err != nil || len(groups) != 0 {
+		t.Fatalf("groups after forgetting: %+v, %v", groups, err)
+	}
+	if _, err := c.ForgetGroup(ctx, alias, group.GroupID); !errors.Is(err, ErrGroupNotFound) {
+		t.Errorf("forgetting again: %v", err)
+	}
+	// The lock was released: a check runs.
+	r := &Refresher{Client: c, TikaURL: tika, Owner: "itest"}
+	if _, err := r.Check(ctx, kb, RefreshScope{}); err != nil {
+		t.Errorf("check after forgetting: %v", err)
+	}
+}
