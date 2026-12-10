@@ -1449,6 +1449,28 @@ limit; choosing a token for them raises it.
 A page whose main text changes on every load (a date or a counter) always reads as
 changed; refreshing it is still correct, it just re-embeds the page each time.
 
+#### Automatic checks
+
+`ragd` also runs `check` on its own: every 24 hours by default, it checks each writable custom
+base whose web pages or repositories were not read from their origin within that time (a check
+you ran yourself counts, as does one that failed), one base at a time, and checks Drive
+subscriptions for a newer archive when Google Drive is connected. Automatic checks never update
+anything: changed sources show `update available` until you run `refresh` (or **Update all** in
+the UI), and a subscription is never synced. Bases with only uploaded files are not checked.
+They show in the operations list as `Checking knowledge base "<name>" (automatic)`; while one
+runs, a manual check or refresh of that base is refused until it ends.
+
+Set the interval in hours, or `0` to turn automatic checks off; the change applies at once,
+without restarting `ragd`:
+
+```bash
+sudo rag-cli.rag set knowledge.check.hours=6
+sudo rag-cli.rag set knowledge.check.hours=0
+```
+
+`ragd` looks for due bases every 10 minutes, so a check can start up to 10 minutes after a base
+becomes due. In direct mode (without `ragd`) nothing is checked automatically.
+
 ---
 
 ### `knowledge token`

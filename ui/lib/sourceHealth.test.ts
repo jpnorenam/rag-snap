@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   healthLines,
+  autoCheckText,
   checkAllText,
   pendingUpdatesText,
   healthSegments,
@@ -146,4 +147,12 @@ test("checkAllText names the bases with updates waiting", () => {
     checkAllText([r("maas", 2), r("docs"), r("api", 0, 1)]),
     "Checked 3 bases: updates are waiting in api and maas. Open a base to update it."
   );
+});
+
+test("autoCheckText reads the automatic interval", () => {
+  assert.equal(autoCheckText(0), "Automatic checks are off");
+  assert.equal(autoCheckText(1), "Checked automatically every hour");
+  assert.equal(autoCheckText(24), "Checked automatically every 24 hours");
+  assert.equal(autoCheckText(6), "Checked automatically every 6 hours");
+  assert.equal(autoCheckText(72), "Checked automatically every 3 days");
 });

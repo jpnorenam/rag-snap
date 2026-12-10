@@ -172,6 +172,9 @@ func (s *Server) Serve(ctx context.Context) error {
 
 	go s.backends.poll(ctx, 10*time.Second)
 
+	// Automatic checks of sources and Drive subscriptions (never updates).
+	go s.autoCheckLoop(ctx)
+
 	// Shut both HTTP servers down when the context is cancelled.
 	go func() {
 		<-ctx.Done()

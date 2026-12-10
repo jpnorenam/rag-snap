@@ -94,7 +94,7 @@ func TestIntegrationSourceHealthEndpoints(t *testing.T) {
 		switch b.Name {
 		case kb:
 			found++
-			want := knowledge.BaseHealth{ReviewIntervalDays: 30, Counts: knowledge.HealthCounts{Fresh: 1, Stale: 1}, Worst: knowledge.HealthStale}
+			want := knowledge.BaseHealth{ReviewIntervalDays: 30, Counts: knowledge.HealthCounts{Fresh: 1, Stale: 1}, Worst: knowledge.HealthStale, AutoCheckHours: knowledge.DefaultCheckHours}
 			if b.SourceHealth == nil || *b.SourceHealth != want || b.Health == "" {
 				t.Errorf("list: %s source_health = %+v (index health %q), want %+v", kb, b.SourceHealth, b.Health, want)
 			}

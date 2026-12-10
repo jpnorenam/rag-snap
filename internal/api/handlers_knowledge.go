@@ -91,8 +91,9 @@ func (p patchKnowledgeRequest) reviewInterval() (days *int, set bool, err error)
 // from the later of its last change and its last verification; a source whose
 // last check found its origin changed or gone is "update_available" until
 // refreshed; a failed ingest is "error"; a source still being ingested is not
-// counted. Subscribed and legacy
-// bases have no "source_health". ("health" is OpenSearch's index health.)
+// counted. "auto_check_hours" is how often ragd checks web pages and
+// repositories automatically (knowledge.check.hours), 0 when it does not.
+// Subscribed and legacy bases have no "source_health". ("health" is OpenSearch's index health.)
 //
 //	Responses:
 //	  200: syncResponse
@@ -124,11 +125,13 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 		health = map[string]knowledge.BaseHealth{}
 	}
 
+	checkHours := s.checkHours()
 	bases := make([]knowledgeBaseSummary, 0, len(indexes))
 	for _, idx := range indexes {
 		name, _ := knowledge.KnowledgeBaseNameFromIndex(idx.Name)
 		var sourceHealth *knowledge.BaseHealth
 		if h, ok := health[idx.Name]; ok {
+			h.AutoCheckHours = checkHours
 			sourceHealth = &h
 		}
 		bases = append(bases, knowledgeBaseSummary{
@@ -415,7 +418,9 @@ func (s *Server) handleKnowledgeGet(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		view["source_health"] = knowledge.ComputeBaseHealth(sources, days, overridden, time.Now())
+		health := knowledge.ComputeBaseHealth(sources, days, overridden, time.Now())
+		health.AutoCheckHours = s.checkHours()
+		view["source_health"] = health
 	}
 	respondSync(w, view)
 }

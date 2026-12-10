@@ -23,7 +23,7 @@ import {
   type KnowledgeBase,
   type RefreshReport,
 } from "@/lib/api/knowledge";
-import { checkAllText, failureText } from "@/lib/sourceHealth";
+import { autoCheckText, checkAllText, failureText } from "@/lib/sourceHealth";
 import { baseActions, baseState } from "@/lib/kbState";
 import { useOperations } from "@/lib/useOperations";
 import { useCompletedOps } from "@/lib/useCompletedOps";
@@ -104,6 +104,11 @@ export default function KbList({ notify, onError }: Props) {
         if (run.pending.size === 0) finishCheckAll();
         return;
       }
+      // An automatic check by ragd: show its findings in the health column.
+      if (/^Checking .*\(automatic\)$/.test(op.description)) {
+        void load();
+        return;
+      }
       const entry = opKinds.current[op.id];
       if (!entry) return;
       delete opKinds.current[op.id];
@@ -175,6 +180,7 @@ export default function KbList({ notify, onError }: Props) {
   };
 
   const legacyCount = bases?.filter((b) => b.legacy).length ?? 0;
+  const autoHours = bases?.find((b) => b.source_health)?.source_health?.auto_check_hours;
 
   return (
     <>
@@ -205,6 +211,7 @@ export default function KbList({ notify, onError }: Props) {
               <span className="p-tooltip__message" role="tooltip" id={checkTipId}>
                 Compares every web page and repository in every base with its origin. Nothing is
                 re-ingested: open a base to update its changed sources.
+                {autoHours !== undefined && ` ${autoCheckText(autoHours)}.`}
               </span>
             </button>
           )}

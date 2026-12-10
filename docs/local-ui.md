@@ -231,6 +231,11 @@ it. Every button below explains what it does in a tooltip (hover or focus it).
 - **Check for updates** on the **Custom sources** list checks every base at once (one check per
   base) and then says which bases have updates waiting; nothing is re-ingested there. Open a
   base to update it.
+- `ragd` also checks on its own, every 24 hours by default (`knowledge.check.hours`; `0` turns it
+  off): a base's page says **Checked automatically every 24 hours** (or **Automatic checks are
+  off**) under its review interval. An automatic check shows as a running check of the base and
+  disables its buttons until it ends; it never updates anything, so changed sources wait for
+  **Update all** or **Update**.
 - **A repository** item shows its branch, path and extensions, how many files it holds and its
   last check, including how many new files are waiting upstream; click its name to show or hide
   its files. **Check** and **Update** do the same for that repository alone (`rag-cli.rag k

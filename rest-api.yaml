@@ -923,8 +923,9 @@ paths:
                 from the later of its last change and its last verification; a source whose
                 last check found its origin changed or gone is "update_available" until
                 refreshed; a failed ingest is "error"; a source still being ingested is not
-                counted. Subscribed and legacy
-                bases have no "source_health". ("health" is OpenSearch's index health.)
+                counted. "auto_check_hours" is how often ragd checks web pages and
+                repositories automatically (knowledge.check.hours), 0 when it does not.
+                Subscribed and legacy bases have no "source_health". ("health" is OpenSearch's index health.)
             operationId: knowledgeList
             responses:
                 "200":

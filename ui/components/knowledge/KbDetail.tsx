@@ -47,6 +47,7 @@ import {
   countByState,
   filterByState,
   healthText,
+  autoCheckText,
   intervalText,
   failureText,
   pendingUpdatesText,
@@ -203,6 +204,12 @@ export default function KbDetail({ name, notify }: Props) {
         void downloadExportArchive(name, op.id, `${name}.tar.gz`)
           .then(() => notify({ kind: "positive", message: `Export ready — downloading ${name}.tar.gz.` }))
           .catch((e) => notify({ kind: "negative", message: errorMessage(e) }));
+        return;
+      }
+      // A check or refresh of this base started elsewhere (another tab, the
+      // CLI, or ragd's automatic checks): show what it found.
+      if (/^(Checking|Refreshing) /.test(op.description) && (op.resources.knowledge ?? []).includes(resourcePath)) {
+        void load();
         return;
       }
       // Ingest/batch operations targeting this base: refresh the sources list.
@@ -459,6 +466,11 @@ export default function KbDetail({ name, notify }: Props) {
                   Edit
                 </button>
               )}
+            </div>
+          )}
+          {health && canRefresh && health.auto_check_hours !== undefined && (
+            <div className="kb-detail__label">
+              <span className="p-text--small u-no-margin--bottom">{autoCheckText(health.auto_check_hours)}</span>
             </div>
           )}
           {actions.ingest && (

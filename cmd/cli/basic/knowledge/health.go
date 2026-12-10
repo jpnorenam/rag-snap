@@ -62,6 +62,10 @@ type BaseHealth struct {
 	Counts             HealthCounts `json:"counts"`
 	// Worst is the worst state among the sources, or "" when none has one.
 	Worst string `json:"worst,omitempty"`
+	// AutoCheckHours is how often ragd checks the base's web pages and
+	// repositories automatically (knowledge.check.hours); 0 when it does not.
+	// Set by ragd's views only.
+	AutoCheckHours int `json:"auto_check_hours"`
 }
 
 // healthReference is the time a source's age is measured from: the later of

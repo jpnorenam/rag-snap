@@ -442,10 +442,14 @@ health, unchanged):
 ```json
 { "name": "pricing", "health": "yellow", …,
   "source_health": { "review_interval_days": 14, "interval_overridden": true,
-                     "counts": { "fresh": 12, "aging": 1, "stale": 1, "update_available": 0, "error": 0 }, "worst": "stale" } }
+                     "counts": { "fresh": 12, "aging": 1, "stale": 1, "update_available": 0, "error": 0 }, "worst": "stale",
+                     "auto_check_hours": 24 } }
 ```
 
-`worst` is absent when no source has a state. Each source in the sources list and detail
+`worst` is absent when no source has a state. `auto_check_hours` is how often `ragd` checks the
+base's web pages and repositories on its own (the `knowledge.check.hours` setting), `0` when
+automatic checks are off. An automatic check is an ordinary check operation, described
+`Checking knowledge base "<name>" (automatic)`; it never refreshes. Each source in the sources list and detail
 carries `health`:
 
 ```json

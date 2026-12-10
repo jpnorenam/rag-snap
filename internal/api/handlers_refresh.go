@@ -109,10 +109,6 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 		return
 	}
 
-	verb := "Checking"
-	if action == knowledge.LockRefresh {
-		verb = "Refreshing"
-	}
 	what := fmt.Sprintf("knowledge base %q", name)
 	switch {
 	case req.Source != "":
@@ -123,6 +119,22 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 		what = fmt.Sprintf("%d sources of %q", len(req.Sources), name)
 	case req.Group != "":
 		what = fmt.Sprintf("repository ingest %s of %q", req.Group, name)
+	}
+	op, err := s.runRefreshOp(name, what, refresher, pending)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondAsync(w, op.url(), op.view())
+}
+
+// runRefreshOp runs a begun check or refresh as an operation described
+// "Checking <what>" or "Refreshing <what>", releasing the lock when the
+// operation cannot be created.
+func (s *Server) runRefreshOp(name, what string, refresher *knowledge.Refresher, pending *knowledge.PendingRefresh) (*Operation, error) {
+	verb := "Checking"
+	if pending.Action() == knowledge.LockRefresh {
+		verb = "Refreshing"
 	}
 	op, err := s.ops.runTask(verb+" "+what, map[string][]string{"knowledge": {"/1.0/knowledge/" + name}}, true,
 		func(ctx context.Context, op *Operation) error {
@@ -137,10 +149,9 @@ func (s *Server) startRefresh(w http.ResponseWriter, r *http.Request, action str
 		})
 	if err != nil {
 		pending.Release()
-		respondError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
-	respondAsync(w, op.url(), op.view())
+	return op, nil
 }
 
 // reportMetadata flattens a report into operation metadata.

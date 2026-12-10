@@ -102,3 +102,9 @@ register_package_key api.loopback.address "127.0.0.1:0"
 # A base can override it (`rag k review-interval <base> <days>`).
 #   sudo rag set knowledge.review.days=14
 register_package_key knowledge.review.days "30"
+
+# Automatic checks: how often ragd compares the web pages and repositories of
+# custom bases, and Drive subscriptions, with their origin, in hours. A check
+# never applies an update. 0 turns automatic checks off.
+#   sudo rag set knowledge.check.hours=6
+register_package_key knowledge.check.hours "24"

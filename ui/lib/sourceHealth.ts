@@ -84,6 +84,15 @@ export function filterByState<T extends { health?: SourceHealth }>(sources: T[],
   return sources.filter((s) => s.health && shown.has(s.health.state));
 }
 
+// autoCheckText says how often ragd checks sources on its own: "Checked
+// automatically every 24 hours", "… every 3 days", or that it does not.
+export function autoCheckText(hours: number): string {
+  if (hours <= 0) return "Automatic checks are off";
+  if (hours === 1) return "Checked automatically every hour";
+  if (hours > 24 && hours % 24 === 0) return `Checked automatically every ${hours / 24} days`;
+  return `Checked automatically every ${hours} hours`;
+}
+
 // intervalText describes a base's review interval:
 // "Review every 14 days (this base)" or "Review every 30 days (default)".
 export function intervalText(h: Pick<BaseHealth, "review_interval_days" | "interval_overridden">): string {

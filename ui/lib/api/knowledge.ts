@@ -52,6 +52,9 @@ export interface BaseHealth {
   interval_overridden: boolean;
   counts: HealthCounts;
   worst?: HealthState;
+  // auto_check_hours: how often ragd checks web pages and repositories on its
+  // own (knowledge.check.hours); 0 when it does not.
+  auto_check_hours?: number;
 }
 
 // KnowledgeBase is the API view of a knowledge base from GET /1.0/knowledge,
