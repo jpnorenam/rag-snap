@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
-	"os"
 	"path/filepath"
+	"sync"
 
-	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/internal/chatstore"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
 // chatsRelDir is the saved-chat store location under $SNAP_COMMON, alongside the
@@ -15,16 +15,44 @@ import (
 // refresh and are not reverted with a revision rollback.
 const chatsRelDir = "ragd/chats"
 
-// newChatStore resolves the store directory under $SNAP_COMMON (temp-dir fallback
-// off-snap, as for the prompt store and socket). The directory itself is created
-// lazily on the first save.
+// newChatStore resolves the store directory under the state dir (paths.StateDir,
+// as for the prompt store and socket). The directory itself is created lazily on
+// the first save.
 func newChatStore() *chatstore.Store {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (local dev / tests), fall back to a temp dir.
-		base = os.TempDir()
+	return chatstore.New(filepath.Join(paths.StateDir(), chatsRelDir))
+}
+
+// usersRelDir holds per-principal state for OIDC principals, one directory per
+// principalKey (hex SHA-256 of issuer, zero byte, subject).
+const usersRelDir = "ragd/users"
+
+// userChatStores caches one chat store per OIDC principal, so concurrent
+// requests of the same user share the store's mutex.
+type userChatStores struct {
+	mu     sync.Mutex
+	stores map[string]*chatstore.Store
+}
+
+// chatStore returns the caller's chat store: the shared local store for local
+// principals, and a private store under ragd/users/<key>/chats for each OIDC
+// principal. Administrators get their own store too: chats are private
+// conversations, so no principal can reach another's through the API.
+func (s *Server) chatStore(p Principal) *chatstore.Store {
+	if p.Kind != PrincipalOIDC {
+		return s.chats
 	}
-	return chatstore.New(filepath.Join(base, chatsRelDir))
+	key := principalKey(p)
+	s.userChats.mu.Lock()
+	defer s.userChats.mu.Unlock()
+	if s.userChats.stores == nil {
+		s.userChats.stores = map[string]*chatstore.Store{}
+	}
+	st, ok := s.userChats.stores[key]
+	if !ok {
+		st = chatstore.New(filepath.Join(paths.StateDir(), usersRelDir, key, "chats"))
+		s.userChats.stores[key] = st
+	}
+	return st
 }
 
 // filterExistingBases splits want into the base names that still exist as

@@ -90,6 +90,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "at least one knowledge base or kapa.ai source group is required")
 		return
 	}
+	// Every requested base must be viewable: a hidden one fails the request
+	// rather than silently narrowing the results.
+	if !s.requireViewable(w, r, req.Bases) {
+		return
+	}
 	k := req.Count
 	if k <= 0 {
 		k = defaultSearchK

@@ -333,7 +333,7 @@ func (s *Server) handleGdriveImport(w http.ResponseWriter, r *http.Request) {
 	archive := knowledge.DriveArchive{ID: req.ID, Name: req.Name}
 	force := req.Force
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		fmt.Sprintf("Importing %q from Google Drive", req.Name),
 		map[string][]string{"knowledge": {"/1.0/knowledge"}}, false,
 		func(ctx context.Context, _ *Operation) error {

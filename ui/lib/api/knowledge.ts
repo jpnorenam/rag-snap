@@ -7,6 +7,7 @@ import {
   postAsync,
   postAsyncForm,
   postSync,
+  putSync,
 } from "./envelope";
 import type { OperationView } from "./operations";
 
@@ -20,6 +21,19 @@ export interface KnowledgeBase {
   docs_count?: string;
   store_size?: string;
   source_count: number;
+  // team and access are present only when the daemon has OpenFGA
+  // authorization: the owning team (null when unassigned) and what the caller
+  // may do. Absent means no restriction beyond the daemon's own checks.
+  team?: string | null;
+  access?: KbAccess;
+}
+
+// KbAccess is the caller's access to a knowledge base. Informational: the
+// daemon enforces every rule on its own.
+export interface KbAccess {
+  view: boolean;
+  edit: boolean;
+  manage: boolean;
 }
 
 // KnowledgeBaseDetail is the view from GET /1.0/knowledge/{name}.
@@ -30,6 +44,8 @@ export interface KnowledgeBaseDetail {
   source_count: number;
   default_label?: string;
   default_label_stored?: boolean;
+  team?: string | null;
+  access?: KbAccess;
 }
 
 // SourceMetadata mirrors the daemon's stored source record. Fields beyond the
@@ -90,12 +106,23 @@ export async function getKnowledge(name: string): Promise<KnowledgeBaseDetail> {
 }
 
 // createKnowledge creates a base (sync). Rejects with ApiError on conflict.
-// defaultLabel optionally sets the base's default knowledge label.
-export async function createKnowledge(name: string, defaultLabel?: string): Promise<KnowledgeBase> {
+// defaultLabel optionally sets the base's default knowledge label; team names
+// the owning team (OpenFGA authorization only).
+export async function createKnowledge(
+  name: string,
+  defaultLabel?: string,
+  team?: string
+): Promise<KnowledgeBase> {
   return postSync<KnowledgeBase>("/1.0/knowledge", {
     name,
     default_label: defaultLabel || undefined,
+    team: team || undefined,
   });
+}
+
+// setKnowledgeTeam assigns a base to a team (administrators only).
+export async function setKnowledgeTeam(name: string, team: string): Promise<void> {
+  await putSync(`/1.0/knowledge/${encodeURIComponent(name)}/team`, { team });
 }
 
 // deleteKnowledge removes a base and its source metadata (sync).
@@ -251,12 +278,14 @@ export async function downloadExportArchive(
 export async function importKnowledge(
   archive: File,
   targetName: string,
-  force: boolean
+  force: boolean,
+  team?: string
 ): Promise<OperationView> {
   const form = new FormData();
   form.append("archive", archive);
   if (targetName) form.append("name", targetName);
   if (force) form.append("force", "true");
+  if (team) form.append("team", team);
   const { metadata } = await postAsyncForm<OperationView>("/1.0/knowledge/import", form);
   return metadata;
 }

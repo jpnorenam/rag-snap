@@ -14,6 +14,7 @@ import (
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/internal/authz"
 	"github.com/jpnorenam/rag-snap/pkg/storage"
 )
 
@@ -62,14 +63,14 @@ func (s *Server) recordModelID(op *Operation, confKey, metaKey, id string) {
 //	  202: asyncResponse
 //	  403: errorResponse
 //	  500: errorResponse
-func (s *Server) handleEngineInit(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleEngineInit(w http.ResponseWriter, r *http.Request) {
 	client, err := s.clients.openSearchClient()
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Initializing knowledge engine",
 		map[string][]string{"knowledge": {"/1.0/knowledge"}}, false,
 		func(ctx context.Context, op *Operation) error {
@@ -206,6 +207,11 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.OutputDir != "" && refuseRemotePath(w, r, "output_dir",
+		"omit it to get a downloadable archive") {
+		return
+	}
+
 	client, err := s.clients.openSearchClient()
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -214,7 +220,7 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 
 	// A daemon-local caller may pass output_dir; a browser client omits it and
 	// gets a compressed archive staged where the download handler can stream it.
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Exporting knowledge base "+name,
 		map[string][]string{"knowledge": {"/1.0/knowledge/" + name}}, false,
 		func(ctx context.Context, op *Operation) error {
@@ -261,7 +267,7 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 //	  404: errorResponse
 func (s *Server) handleKnowledgeExportDownload(w http.ResponseWriter, r *http.Request) {
 	opID := r.PathValue("opId")
-	op := s.ops.get(opID)
+	op := s.ops.getFor(principalOf(r), opID)
 	if op == nil {
 		respondError(w, http.StatusNotFound, "export operation not found: "+opID)
 		return
@@ -296,6 +302,8 @@ type importRequest struct {
 	Name     string `json:"name"`
 	InputDir string `json:"input_dir"`
 	Force    bool   `json:"force"`
+	// Team owns the imported base; see POST /1.0/knowledge for the rules.
+	Team string `json:"team,omitempty"`
 }
 
 // swagger:route POST /1.0/knowledge/import knowledge knowledgeImport
@@ -306,14 +314,23 @@ type importRequest struct {
 // endpoint handles local uploads; Google Drive import has its own endpoints under
 // /1.0/knowledge/gdrive (see handlers_gdrive.go).
 //
+// With OpenFGA authorization enabled, "team" follows the rules of
+// POST /1.0/knowledge, and a new base's name (required then) is reserved for
+// its team before the operation starts. Replacing an existing base (force)
+// needs the manager relation on it and keeps its team.
+//
 //	Responses:
 //	  202: asyncResponse
 //	  400: errorResponse
 //	  403: errorResponse
+//	  404: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
+//	  503: errorResponse
 func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 	var (
 		name        string
+		team        string
 		inputPath   string
 		force       bool
 		uploadClean func()
@@ -326,6 +343,7 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name, inputPath, force, uploadClean = n, staged, f, cleanup
+		team = r.FormValue("team")
 	} else {
 		var req importRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -336,37 +354,124 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "input_dir is required")
 			return
 		}
-		name, inputPath, force = req.Name, req.InputDir, req.Force
+		if refuseRemotePath(w, r, "input_dir",
+			"upload the exported archive as multipart/form-data instead") {
+			return
+		}
+		name, inputPath, force, team = req.Name, req.InputDir, req.Force, req.Team
+	}
+	name, team = strings.TrimSpace(name), strings.TrimSpace(team)
+	cleanup := func() {
+		if uploadClean != nil {
+			uploadClean()
+		}
 	}
 
 	client, err := s.clients.openSearchClient()
 	if err != nil {
-		if uploadClean != nil {
-			uploadClean()
-		}
+		cleanup()
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
+	reserved, ok := s.authorizeImport(w, r, client, name, team)
+	if !ok {
+		cleanup()
+		return
+	}
+	// release drops a reservation whose import did not produce the base.
+	release := func(ctx context.Context) {
+		if !reserved {
+			return
+		}
+		if exists, err := client.IndexExists(ctx, knowledge.FullIndexName(name)); err == nil && exists {
+			return
+		}
+		if _, err := s.removeBaseGrants(ctx, name); err != nil {
+			log.Printf("authz: releasing the reservation of %q after a failed import: %v", name, err)
+		}
+	}
+
 	opts := knowledge.ImportOptions{InputDir: inputPath, Force: force}
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Importing knowledge base",
 		map[string][]string{"knowledge": {"/1.0/knowledge"}}, false,
 		func(ctx context.Context, _ *Operation) error {
 			if uploadClean != nil {
 				defer uploadClean()
 			}
-			return knowledge.ImportKnowledgeBase(ctx, client, name, opts)
+			err := knowledge.ImportKnowledgeBase(ctx, client, name, opts)
+			if err != nil {
+				release(context.WithoutCancel(ctx))
+			}
+			return err
 		},
 	)
 	if err != nil {
-		if uploadClean != nil {
-			uploadClean()
-		}
+		cleanup()
+		release(context.WithoutCancel(r.Context()))
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	respondAsync(w, op.url(), op.view())
+}
+
+// authorizeImport applies the team rules to an import into name. Without
+// OpenFGA it only rejects a team. With it:
+//   - the name is required whenever a team is involved (a non-admin always),
+//     since it is reserved before the archive is read;
+//   - replacing an existing base needs manager on it and keeps its team: a
+//     different team is refused with 409 (an administrator reassigns with
+//     PUT /1.0/knowledge/{name}/team);
+//   - a new base follows POST /1.0/knowledge (authorizeNewBase), and its team
+//     tuple is written now, reserving the name (reserved is then true).
+//
+// It answers and returns ok=false on refusal.
+func (s *Server) authorizeImport(w http.ResponseWriter, r *http.Request, client *knowledge.OpenSearchClient, name, team string) (reserved, ok bool) {
+	if !s.authzEnabled() {
+		return false, s.authorizeNewBase(w, r, name, team)
+	}
+	p := principalOf(r)
+	if name == "" {
+		if team == "" && p.Admin {
+			return false, true
+		}
+		respondError(w, http.StatusBadRequest, "name is required when importing into a team")
+		return false, false
+	}
+	exists, err := client.IndexExists(r.Context(), knowledge.FullIndexName(name))
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return false, false
+	}
+	if exists {
+		if !p.Admin && !s.checkKB(w, r, p, name, authz.RelManager) {
+			return false, false
+		}
+		current, err := s.teamOf(r.Context(), name)
+		if err != nil {
+			respondAuthzError(w, err)
+			return false, false
+		}
+		if team != "" && team != current {
+			respondError(w, http.StatusConflict, fmt.Sprintf(
+				"knowledge base %q already exists and is not owned by team %q; an administrator can reassign it with PUT /1.0/knowledge/%s/team",
+				name, team, name))
+			return false, false
+		}
+		return false, true
+	}
+	if !s.authorizeNewBase(w, r, name, team) {
+		return false, false
+	}
+	if team == "" {
+		return false, true
+	}
+	if err := s.authz.Write(r.Context(), []authz.Tuple{kbTeamTuple(name, team)}, nil); err != nil {
+		respondAuthzError(w, err)
+		return false, false
+	}
+	return true, true
 }
 
 // stageImportUpload reads a multipart import request, streaming the uploaded
@@ -398,4 +503,15 @@ func stageImportUpload(r *http.Request) (path, name string, force bool, cleanup 
 
 	staged := tmp.Name()
 	return staged, name, force, func() { _ = os.Remove(staged) }, nil
+}
+
+// refuseRemotePath answers 403 and returns true when an OIDC principal (even an
+// administrator) names a path on the daemon's filesystem: remote callers have
+// no business with the daemon's files and must use the upload/download forms.
+func refuseRemotePath(w http.ResponseWriter, r *http.Request, field, hint string) bool {
+	if principalOf(r).Kind != PrincipalOIDC {
+		return false
+	}
+	respondError(w, http.StatusForbidden, field+" names a daemon-local path, which remote callers may not use: "+hint)
+	return true
 }

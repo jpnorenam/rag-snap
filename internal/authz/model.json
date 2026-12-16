@@ -1,0 +1,277 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    {
+      "type": "user"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "member": {
+          "this": {}
+        }
+      },
+      "type": "idp_group"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "prompt_editor": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              }
+            ]
+          },
+          "rfp_answerer": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              },
+              {
+                "relation": "member",
+                "type": "team"
+              }
+            ]
+          },
+          "team_creator": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "prompt_editor": {
+          "this": {}
+        },
+        "rfp_answerer": {
+          "this": {}
+        },
+        "team_creator": {
+          "this": {}
+        }
+      },
+      "type": "instance"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "curator": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              }
+            ]
+          },
+          "instance": {
+            "directly_related_user_types": [
+              {
+                "type": "instance"
+              }
+            ]
+          },
+          "maintainer": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              }
+            ]
+          },
+          "member": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "curator": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "maintainer"
+                }
+              }
+            ]
+          }
+        },
+        "instance": {
+          "this": {}
+        },
+        "maintainer": {
+          "this": {}
+        },
+        "member": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "computedUserset": {
+                  "relation": "curator"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "type": "team"
+    },
+    {
+      "metadata": {
+        "relations": {
+          "editor": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              },
+              {
+                "relation": "member",
+                "type": "team"
+              }
+            ]
+          },
+          "manager": {},
+          "team": {
+            "directly_related_user_types": [
+              {
+                "type": "team"
+              }
+            ]
+          },
+          "viewer": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "relation": "member",
+                "type": "idp_group"
+              },
+              {
+                "relation": "member",
+                "type": "team"
+              },
+              {
+                "type": "user",
+                "wildcard": {}
+              }
+            ]
+          }
+        }
+      },
+      "relations": {
+        "editor": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "curator"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "manager"
+                }
+              }
+            ]
+          }
+        },
+        "manager": {
+          "tupleToUserset": {
+            "computedUserset": {
+              "relation": "maintainer"
+            },
+            "tupleset": {
+              "relation": "team"
+            }
+          }
+        },
+        "team": {
+          "this": {}
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "this": {}
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "member"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "editor"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "type": "knowledge_base"
+    }
+  ]
+}

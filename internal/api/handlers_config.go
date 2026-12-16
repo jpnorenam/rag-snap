@@ -104,7 +104,19 @@ func (s *Server) handleConfigList(w http.ResponseWriter, _ *http.Request) {
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
 
-	respondSync(w, configListView{Writable: true, Keys: entries})
+	respondSync(w, configListView{Writable: storage.IsWritable(s.ctx.Config), Keys: entries})
+}
+
+// refuseReadOnly answers 409 when the config store does not accept writes (the file
+// store selected by RAG_CONFIG_FILE, managed outside rag-cli) and reports whether it
+// did. It runs before any key validation, so the caller gets the reason that applies.
+func (s *Server) refuseReadOnly(w http.ResponseWriter) bool {
+	if storage.IsWritable(s.ctx.Config) {
+		return false
+	}
+	respondError(w, http.StatusConflict,
+		"configuration is managed externally ("+storage.EnvConfigFile+") and cannot be changed through rag-cli")
+	return true
 }
 
 // swagger:route PUT /1.0/config/{key} config configSet
@@ -116,12 +128,19 @@ func (s *Server) handleConfigList(w http.ResponseWriter, _ *http.Request) {
 // the merged config is rejected: the API cannot create keys, only override them.
 // Deprecated keys are read-only and are rejected too.
 //
+// When the config store is read-only (managed externally), the write is refused
+// with 409 Conflict before any other validation.
+//
 //	Responses:
 //	  200: syncResponse
 //	  400: errorResponse
 //	  403: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleConfigSet(w http.ResponseWriter, r *http.Request) {
+	if s.refuseReadOnly(w) {
+		return
+	}
 	key := r.PathValue("key")
 
 	var req configSetRequest
@@ -170,12 +189,19 @@ func (s *Server) handleConfigSet(w http.ResponseWriter, r *http.Request) {
 // Drops the key's user-layer override so the package value becomes effective again.
 // A key with no override cannot be reverted and is rejected.
 //
+// When the config store is read-only (managed externally), the revert is refused
+// with 409 Conflict before any other validation.
+//
 //	Responses:
 //	  200: syncResponse
 //	  400: errorResponse
 //	  403: errorResponse
+//	  409: errorResponse
 //	  500: errorResponse
 func (s *Server) handleConfigUnset(w http.ResponseWriter, r *http.Request) {
+	if s.refuseReadOnly(w) {
+		return
+	}
 	key := r.PathValue("key")
 
 	userLayer, err := s.ctx.Config.GetAllFromLayer(storage.UserConfig)

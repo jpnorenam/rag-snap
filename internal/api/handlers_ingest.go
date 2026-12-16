@@ -109,11 +109,14 @@ func (s *Server) handleSourcesIngest(w http.ResponseWriter, r *http.Request) {
 	tikaURL := s.clients.tikaURL()
 	resources := map[string][]string{"knowledge": {"/1.0/knowledge/" + name}}
 
-	op, err := s.ops.runTask(
+	caller := principalOf(r)
+	op, err := s.ops.runTask(caller,
 		fmt.Sprintf("Ingesting %d source(s) into %q", len(items), name),
 		resources, true,
 		func(ctx context.Context, op *Operation) error {
 			defer cleanupItems(items)
+			// Fetches by remote principals go through the egress guard.
+			ctx = s.egressContext(ctx, caller)
 			return runIngest(ctx, op, client, tikaURL, index, items, force)
 		},
 	)
@@ -299,7 +302,7 @@ func ingestGitHubRepo(ctx context.Context, client *knowledge.OpenSearchClient, t
 	if token == "" {
 		return fmt.Errorf("GitHub ingestion requires the GITHUB_TOKEN environment variable")
 	}
-	entries, _, err := processing.ListGitHubRepoFiles(owner, repo, item.Branch, item.Path, item.Extensions, token)
+	entries, _, err := processing.ListGitHubRepoFiles(ctx, owner, repo, item.Branch, item.Path, item.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
@@ -316,7 +319,7 @@ func ingestGiteaRepo(ctx context.Context, client *knowledge.OpenSearchClient, ti
 	if token == "" {
 		return fmt.Errorf("gitea ingestion requires the GITEA_TOKEN environment variable")
 	}
-	entries, _, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, item.Branch, item.Path, item.Extensions, token)
+	entries, _, err := processing.ListGiteaRepoFiles(ctx, baseURL, owner, repo, item.Branch, item.Path, item.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
@@ -329,7 +332,7 @@ func ingestRepoEntries(ctx context.Context, client *knowledge.OpenSearchClient, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		tempPath, cleanup, err := processing.FetchRepoFile(entry.RawURL, entry.Path, token)
+		tempPath, cleanup, err := processing.FetchRepoFile(ctx, entry.RawURL, entry.Path, token)
 		if err != nil {
 			return fmt.Errorf("fetching %q: %w", entry.Path, err)
 		}

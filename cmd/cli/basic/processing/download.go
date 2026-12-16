@@ -43,7 +43,7 @@ func CrawlURL(ctx context.Context, url string) (filePath string, meta *WebMetada
 		stopProgress()
 		return "", nil, nil, fmt.Errorf("fetching %s: %w", url, httpErr)
 	}
-	resp, httpErr := crawlClient.Do(req)
+	resp, httpErr := HTTPClient(ctx, crawlClient).Do(req)
 	if httpErr != nil {
 		stopProgress()
 		return "", nil, nil, fmt.Errorf("fetching %s: %w", url, httpErr)

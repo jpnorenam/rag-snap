@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
-	"github.com/canonical/go-snapctl/env"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/internal/authz"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
 // Config keys the daemon reads from the snapctl-backed store. These mirror the
@@ -143,14 +145,10 @@ func ResolveKapaClient(ctx *common.Context) *knowledge.KapaClient {
 	return knowledge.ResolveKapaClient(knowledge.KapaSettings(ctx.Config, os.Getenv))
 }
 
-// ResolveSocketConfig builds the socket config from $SNAP_COMMON and the
-// api.socket.* keys, applying defaults when unset.
+// ResolveSocketConfig builds the socket config from the state dir (paths.StateDir)
+// and the api.socket.* keys, applying defaults when unset.
 func ResolveSocketConfig(ctx *common.Context) SocketConfig {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (e.g. local dev), fall back to a temp-dir socket.
-		base = os.TempDir()
-	}
+	base := paths.StateDir()
 
 	group, _ := config.GetString(ctx.Config, confAPISocketGroup)
 	if group == "" {
@@ -198,4 +196,162 @@ func buildURL(host, port, path string, secure bool) string {
 		u.Scheme = "http"
 	}
 	return u.String()
+}
+
+// Remote listener and OIDC keys. They are package-scoped and deliberately NOT
+// registered by the snap's apps/package-config.sh, so a snap user cannot set
+// them (user `set` rejects unknown keys). The charmed rock renders them into
+// RAG_CONFIG_FILE from `juju config` and the oauth relation.
+const (
+	confAPIRemoteEnabled     = "api.remote.enabled"
+	confAPIRemoteAddress     = "api.remote.address"
+	confAPIRemoteURL         = "api.remote.url"
+	confAPIRemoteEgressAllow = "api.remote.egress.allow"
+
+	confOIDCIssuer       = "auth.oidc.issuer"
+	confOIDCClientID     = "auth.oidc.client.id"
+	confOIDCAudience     = "auth.oidc.audience"
+	confOIDCScopes       = "auth.oidc.scopes"
+	confOIDCGroupsClaim  = "auth.oidc.groups.claim"
+	confOIDCGroupsFilter = "auth.oidc.groups.filter"
+	confAuthAdminGroups  = "auth.admin.groups"
+)
+
+// Environment variables carrying the remote listener's secrets. Secrets never
+// live in config.
+const (
+	envOIDCClientSecret = "OIDC_CLIENT_SECRET"
+	envSessionKey       = "RAG_SESSION_KEY"
+)
+
+const (
+	defaultRemoteAddress = ":8080"
+	defaultOIDCScopes    = "openid email profile offline_access"
+	defaultGroupsClaim   = "groups"
+)
+
+// RemoteConfig describes the opt-in remote listener and its OIDC settings. It is
+// disabled by default and, when enabled, must pass Validate before it is bound.
+type RemoteConfig struct {
+	Enabled bool
+	// Address is the bind address (api.remote.address, default :8080). The
+	// listener serves plain HTTP: TLS is terminated by the ingress.
+	Address string
+	// URL is the external https:// URL (api.remote.url), the only source for
+	// redirect URIs, the expected Origin and the cookie scope.
+	URL string
+	// EgressAllow lists CIDRs and hostnames remote principals may fetch from even
+	// though they are private (api.remote.egress.allow).
+	EgressAllow []string
+
+	Issuer   string
+	ClientID string
+	// Audience is the expected access-token audience (auth.oidc.audience),
+	// defaulting to ClientID.
+	Audience string
+	Scopes   []string
+	// GroupsClaim names the claim holding the groups (default "groups").
+	GroupsClaim string
+	// GroupsFilter, when set, keeps only groups starting with this prefix.
+	GroupsFilter string
+	// AdminGroups lists the groups whose members are administrators.
+	AdminGroups []string
+
+	// ClientSecret is OIDC_CLIENT_SECRET, read from the environment.
+	ClientSecret string
+
+	// Authz is the optional OpenFGA backend (auth.openfga.*). When it is
+	// enabled every authenticated principal is admitted and authorized per
+	// route; when it is not, only administrators are admitted.
+	Authz authz.Config
+}
+
+// ResolveRemoteConfig reads the api.remote.* and auth.* keys plus the client
+// secret from the environment, applying code defaults. Like the loopback config
+// it never fails on a missing key; Validate reports what is missing.
+func ResolveRemoteConfig(ctx *common.Context) RemoteConfig {
+	get := func(key string) string {
+		v, _ := config.GetString(ctx.Config, key)
+		return strings.TrimSpace(v)
+	}
+	cfg := RemoteConfig{
+		Enabled:      getBool(ctx, confAPIRemoteEnabled, false),
+		Address:      get(confAPIRemoteAddress),
+		URL:          strings.TrimRight(get(confAPIRemoteURL), "/"),
+		EgressAllow:  splitList(get(confAPIRemoteEgressAllow)),
+		Issuer:       get(confOIDCIssuer),
+		ClientID:     get(confOIDCClientID),
+		Audience:     get(confOIDCAudience),
+		Scopes:       splitList(get(confOIDCScopes)),
+		GroupsClaim:  get(confOIDCGroupsClaim),
+		GroupsFilter: get(confOIDCGroupsFilter),
+		AdminGroups:  splitList(get(confAuthAdminGroups)),
+		ClientSecret: os.Getenv(envOIDCClientSecret),
+		Authz: authz.Config{
+			APIURL:  strings.TrimRight(get(authz.ConfAPIURL), "/"),
+			StoreID: get(authz.ConfStoreID),
+			Token:   os.Getenv(authz.EnvAPIToken),
+		},
+	}
+	if cfg.Address == "" {
+		cfg.Address = defaultRemoteAddress
+	}
+	if cfg.Audience == "" {
+		cfg.Audience = cfg.ClientID
+	}
+	if len(cfg.Scopes) == 0 {
+		cfg.Scopes = splitList(defaultOIDCScopes)
+	}
+	if cfg.GroupsClaim == "" {
+		cfg.GroupsClaim = defaultGroupsClaim
+	}
+	return cfg
+}
+
+// Validate checks that an enabled remote listener is fully configured, so it
+// fails closed: it returns every problem found, naming the offending key.
+func (c RemoteConfig) Validate() error {
+	var problems []string
+	if u, err := url.Parse(c.URL); c.URL == "" {
+		problems = append(problems, confAPIRemoteURL+" is not set")
+	} else if err != nil || u.Scheme != "https" || u.Host == "" {
+		problems = append(problems, confAPIRemoteURL+" must be an absolute https:// URL")
+	}
+	if c.Issuer == "" {
+		problems = append(problems, confOIDCIssuer+" is not set")
+	}
+	if c.ClientID == "" {
+		problems = append(problems, confOIDCClientID+" is not set")
+	}
+	if c.ClientSecret == "" {
+		problems = append(problems, envOIDCClientSecret+" is not set in the environment")
+	}
+	if len(c.AdminGroups) == 0 {
+		problems = append(problems, confAuthAdminGroups+" must list at least one group")
+	}
+	if err := c.Authz.Validate(); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("remote listener not started: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// origin returns the scheme://host of the external URL, the only Origin a
+// cookie-authenticated request may carry.
+func (c RemoteConfig) origin() string {
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// splitList splits a comma- or whitespace-separated config value into its
+// non-empty entries.
+func splitList(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	})
 }

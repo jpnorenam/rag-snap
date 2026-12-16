@@ -33,6 +33,19 @@ export interface ConfiguredModel {
 export interface Listeners {
   socket?: string;
   loopback?: string;
+  // remote is present only when the remote (OIDC) listener is enabled.
+  remote?: RemoteListener;
+}
+
+// RemoteListener is the remote listener's state: whether it runs and, if not,
+// why (failed validation or bind); oidc is "ready" once discovery succeeded,
+// else the last discovery error.
+export interface RemoteListener {
+  running: boolean;
+  address?: string;
+  url?: string;
+  error?: string;
+  oidc?: string;
 }
 
 // ServiceStatus is one service's entry. Detail fields are optional: the daemon

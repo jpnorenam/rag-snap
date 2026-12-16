@@ -64,6 +64,9 @@ interface Props {
   onEditVariant: (variant: string) => void;
   onOpenHistory: (variant: string) => void;
   onDeleteVariant: (variant: string) => void;
+  // readOnly hides every change (the caller lacks prompt_editor): the card
+  // shows the active prompt and its history only.
+  readOnly?: boolean;
 }
 
 // PromptCard renders one prompt slot. Collapsed: a radio group choosing the
@@ -96,6 +99,7 @@ export default function PromptCard({
   onEditVariant,
   onOpenHistory,
   onDeleteVariant,
+  readOnly = false,
 }: Props) {
   const headingId = useId();
   const editorId = useId();
@@ -183,7 +187,7 @@ export default function PromptCard({
       {!editor && (
         <>
           {isGeneration && (
-            <fieldset className="prompt-card__variants" disabled={busyName !== null}>
+            <fieldset className="prompt-card__variants" disabled={busyName !== null || readOnly}>
               <legend className="prompt-card__variants-title">Active prompt</legend>
               {variants.map((v) => (
                 <VariantRadioRow
@@ -194,9 +198,9 @@ export default function PromptCard({
                   checked={prompt.active === v.name}
                   busy={busyName === v.name}
                   onSelect={() => onActivate(v.name)}
-                  onEdit={() => onEditVariant(v.name)}
+                  onEdit={readOnly ? undefined : () => onEditVariant(v.name)}
                   onHistory={() => onOpenHistory(v.name)}
-                  onDelete={() => onDeleteVariant(v.name)}
+                  onDelete={readOnly ? undefined : () => onDeleteVariant(v.name)}
                 />
               ))}
               <VariantRadioRow
@@ -226,20 +230,26 @@ export default function PromptCard({
             </pre>
           </div>
 
-          <div className="prompt-card__actions">
-            <button type="button" className="p-button u-no-margin--bottom" onClick={onEdit}>
-              {editLabel}
-            </button>
-            {isGeneration && (
-              <button
-                type="button"
-                className="p-button--base u-no-margin--bottom"
-                onClick={onStartNewVariant}
-              >
-                New variant
+          {readOnly ? (
+            <p className="u-text--muted p-text--small u-no-margin--bottom">
+              Changing prompts needs the prompt editor role. Ask an administrator for it.
+            </p>
+          ) : (
+            <div className="prompt-card__actions">
+              <button type="button" className="p-button u-no-margin--bottom" onClick={onEdit}>
+                {editLabel}
               </button>
-            )}
-          </div>
+              {isGeneration && (
+                <button
+                  type="button"
+                  className="p-button--base u-no-margin--bottom"
+                  onClick={onStartNewVariant}
+                >
+                  New variant
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
 

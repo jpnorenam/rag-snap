@@ -17,10 +17,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/canonical/go-snapctl/env"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
-// socketRelPath is the daemon socket location under $SNAP_COMMON, matching
+// socketRelPath is the daemon socket location under the state dir, matching
 // api.ResolveSocketConfig. Kept in sync deliberately rather than imported to
 // keep the CLI from depending on the server package.
 const socketRelPath = "ragd/unix.socket"
@@ -48,14 +48,10 @@ type envelope struct {
 	Warnings   []string        `json:"warnings"`
 }
 
-// SocketPath returns the daemon socket path under $SNAP_COMMON, or a temp-dir
-// fallback when run outside a snap (mirroring the daemon's own resolution).
+// SocketPath returns the daemon socket path under the state dir (paths.StateDir),
+// the same resolution the daemon uses, so both agree inside and outside a snap.
 func SocketPath() string {
-	base := env.SnapCommon()
-	if base == "" {
-		base = os.TempDir()
-	}
-	return filepath.Join(base, socketRelPath)
+	return filepath.Join(paths.StateDir(), socketRelPath)
 }
 
 // New builds a client for the socket at path. It does not contact the daemon;

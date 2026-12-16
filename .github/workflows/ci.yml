@@ -61,8 +61,27 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # A real OpenFGA server for the authorization tests (they skip without
+      # OPENFGA_TEST_URL). Started by hand: service containers cannot pass the
+      # server's "run" arguments.
+      - name: Start OpenFGA
+        run: |
+          docker run -d --name openfga -p 127.0.0.1:18080:8080 openfga/openfga:v1.23.0 \
+            run --authn-method=preshared --authn-preshared-keys=testkey
+          for i in $(seq 1 60); do
+            curl -sf -H "Authorization: Bearer testkey" http://127.0.0.1:18080/stores >/dev/null && exit 0
+            sleep 1
+          done
+          docker logs openfga
+          exit 1
+
       - name: Test
         run: go test ./...
+        env:
+          OPENFGA_TEST_URL: http://127.0.0.1:18080
+
+      - name: Check the authorization model (fga model tests, model.json in sync)
+        run: make authz-check
 
       - name: Check REST spec is in sync with the handlers
         run: make spec-check

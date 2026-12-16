@@ -18,6 +18,8 @@ import {
   type KnowledgeBase,
 } from "@/lib/api/knowledge";
 import { useOperations } from "@/lib/useOperations";
+import { useAccess } from "@/lib/useAccess";
+import { canManage } from "@/lib/access";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
 interface Props {
@@ -37,6 +39,7 @@ export default function KbList({ notify, onError }: Props) {
   const [showImport, setShowImport] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeBase | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const access = useAccess();
 
   // Track which operation id belongs to which flow, so completion can download
   // (export) or refresh (import) appropriately.
@@ -166,6 +169,7 @@ export default function KbList({ notify, onError }: Props) {
             <thead>
               <tr>
                 <th>Name</th>
+                {access.teams && <th>Team</th>}
                 <th className="u-align--right">Sources</th>
                 <th className="u-align--right kb__actions-col">Actions</th>
               </tr>
@@ -176,6 +180,15 @@ export default function KbList({ notify, onError }: Props) {
                   <td>
                     <Link href={{ pathname: "/knowledge/", query: { kb: base.name } }}>{base.name}</Link>
                   </td>
+                  {access.teams && (
+                    <td>
+                      {base.team ? (
+                        <Link href={{ pathname: "/teams/", query: { team: base.team } }}>{base.team}</Link>
+                      ) : (
+                        <span className="u-text--muted">Unassigned</span>
+                      )}
+                    </td>
+                  )}
                   <td className="u-align--right">{base.source_count}</td>
                   <td className="u-align--right kb__actions-col">
                     <div className="kb-actions-cell">
@@ -185,20 +198,24 @@ export default function KbList({ notify, onError }: Props) {
                       >
                         Open
                       </Link>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action u-no-margin--bottom"
-                        onClick={() => void onExport(base.name)}
-                      >
-                        Export
-                      </button>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
-                        onClick={() => setDeleteTarget(base)}
-                      >
-                        Delete
-                      </button>
+                      {canManage(base.access) && (
+                        <>
+                          <button
+                            type="button"
+                            className="p-button--base kb-action u-no-margin--bottom"
+                            onClick={() => void onExport(base.name)}
+                          >
+                            Export
+                          </button>
+                          <button
+                            type="button"
+                            className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
+                            onClick={() => setDeleteTarget(base)}
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

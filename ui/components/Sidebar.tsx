@@ -21,11 +21,15 @@ interface Props {
   onToggleDark: () => void;
   // The running build, e.g. "v0.0.9 · cd3ac8925556"; empty while unknown.
   build?: string;
+  // teams is true when the daemon advertises the "teams" extension.
+  teams?: boolean;
 }
 
-export default function Sidebar({ darkMode, onToggleDark, build = "" }: Props) {
+export default function Sidebar({ darkMode, onToggleDark, build = "", teams = false }: Props) {
   const pathname = usePathname();
   const current = normalizePath(pathname ?? "/");
+  // Sections that need a daemon extension appear once GET /1.0 advertises it.
+  const items = NAV_ITEMS.filter((item) => item.requires !== "teams" || teams);
 
   return (
     <nav className="app-sidebar" aria-label="Main">
@@ -44,7 +48,7 @@ export default function Sidebar({ darkMode, onToggleDark, build = "" }: Props) {
       </div>
 
       <ul className="app-sidebar__nav">
-        {NAV_ITEMS.map((item) => (
+        {items.map((item) => (
           <li key={item.id}>
             <NavEntry item={item} current={current} />
           </li>
@@ -182,6 +186,14 @@ function NavIcon({ name }: { name: IconName }) {
       return (
         <svg {...common}>
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+        </svg>
+      );
+    case "team":
+      return (
+        <svg {...common}>
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
         </svg>
       );
     case "docs":

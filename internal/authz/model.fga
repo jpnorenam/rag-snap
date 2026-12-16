@@ -1,0 +1,32 @@
+model
+  schema 1.1
+
+# Group membership is never stored: ragd sends it as contextual tuples
+# (user:<sub> member idp_group:<group>) on every check.
+type user
+
+type idp_group
+  relations
+    define member: [user]
+
+# The single instance object, instance:default.
+type instance
+  relations
+    define team_creator: [user, idp_group#member]
+    define rfp_answerer: [user, idp_group#member, team#member]
+    define prompt_editor: [user, idp_group#member]
+
+type team
+  relations
+    # Existence marker: team:<t>#instance@instance:default.
+    define instance: [instance]
+    define maintainer: [user, idp_group#member]
+    define curator: [user, idp_group#member] or maintainer
+    define member: [user, idp_group#member] or curator
+
+type knowledge_base
+  relations
+    define team: [team]
+    define manager: maintainer from team
+    define editor: [user, idp_group#member, team#member] or curator from team or manager
+    define viewer: [user, idp_group#member, team#member, user:*] or member from team or editor

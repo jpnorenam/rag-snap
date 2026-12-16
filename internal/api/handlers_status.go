@@ -81,6 +81,9 @@ type configuredModel struct {
 type listeners struct {
 	Socket   string `json:"socket,omitempty"`
 	Loopback string `json:"loopback,omitempty"`
+	// Remote is the remote (OIDC) listener's state, present only when it is
+	// enabled.
+	Remote *remoteListenerStatus `json:"remote,omitempty"`
 }
 
 // swagger:route GET /1.0/status status statusGet
@@ -361,6 +364,7 @@ func (s *Server) ragdStatus() serviceStatus {
 	if s.loopback.Enabled {
 		l.Loopback = s.loopbackListenAddr
 	}
+	l.Remote = s.remoteStatus()
 
 	return serviceStatus{
 		State:      serviceRunning,

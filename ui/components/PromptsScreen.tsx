@@ -25,6 +25,7 @@ import {
   type PromptVariantSummary,
 } from "@/lib/api/prompts";
 import { useUnsavedGuard } from "@/lib/useUnsavedGuard";
+import { useAccess } from "@/lib/useAccess";
 
 // PROMPT_LABELS gives each slot its human title and one-line description
 // (docs/ux/05-prompts.md). The daemon returns the prompts already in the order
@@ -72,6 +73,8 @@ type Pending =
   | { kind: "discard"; next: () => void };
 
 export default function PromptsScreen() {
+  // Prompt changes need prompt_editor; everyone signed in may read them.
+  const readOnly = !useAccess().capabilities.prompt_editor;
   const [prompts, setPrompts] = useState<Prompt[] | null>(null);
   const [summaries, setSummaries] = useState<Partial<Record<PromptName, PromptVariantSummary[]>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -386,6 +389,7 @@ export default function PromptsScreen() {
             title={PROMPT_LABELS[prompt.name].title}
             description={PROMPT_LABELS[prompt.name].description}
             isGeneration={isGenerationSlot(prompt.name)}
+            readOnly={readOnly}
             notice={notice?.slot === prompt.name ? notice : null}
             editor={editor?.slot === prompt.name ? editor.card : null}
             draft={editor?.slot === prompt.name ? draft : ""}
@@ -418,6 +422,7 @@ export default function PromptsScreen() {
           name={history.name}
           onRestored={onRestored}
           onClose={() => setHistory(null)}
+          readOnly={readOnly}
         />
       )}
 

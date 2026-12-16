@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/canonical/go-snapctl/env"
+	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
-// tokenRelPath is the token file location under $SNAP_COMMON. The name stays
+// tokenRelPath is the token file location under the state dir. The name stays
 // "ui.token" for continuity with the (deferred) UI change, whose browser client
 // is the eventual consumer of this same loopback surface (design Decision 4).
 const tokenRelPath = "ragd/ui.token"
@@ -53,15 +53,10 @@ func localhostToken() (path, value string, err error) {
 	return path, value, nil
 }
 
-// tokenPath resolves the token file path under $SNAP_COMMON (temp-dir fallback
-// off-snap) and ensures its parent directory exists (0755).
+// tokenPath resolves the token file path under the state dir (paths.StateDir) and
+// ensures its parent directory exists (0755).
 func tokenPath() (string, error) {
-	base := env.SnapCommon()
-	if base == "" {
-		// Outside a snap (e.g. local dev / tests), fall back to a temp dir.
-		base = os.TempDir()
-	}
-	path := filepath.Join(base, tokenRelPath)
+	path := filepath.Join(paths.StateDir(), tokenRelPath)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("creating token directory: %w", err)
 	}

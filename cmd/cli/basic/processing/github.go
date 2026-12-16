@@ -46,17 +46,17 @@ func ParseGitHubSource(source string) (owner, repo string, err error) {
 // given extensions and optional path prefix, plus whether the upstream tree
 // listing was truncated (>100k files). It uses the Trees API to fetch the
 // entire tree in a single API call.
-func ListGitHubRepoFiles(owner, repo, branch, pathFilter string, extensions []string, token string) ([]RepoEntry, bool, error) {
+func ListGitHubRepoFiles(ctx context.Context, owner, repo, branch, pathFilter string, extensions []string, token string) ([]RepoEntry, bool, error) {
 	if branch == "" {
 		var err error
-		branch, err = fetchDefaultBranch(owner, repo, token)
+		branch, err = fetchDefaultBranch(ctx, owner, repo, token)
 		if err != nil {
 			return nil, false, fmt.Errorf("fetching default branch: %w", err)
 		}
 	}
 
 	url := fmt.Sprintf("%s/repos/%s/%s/git/trees/%s?recursive=1", gitHubAPIBase, owner, repo, branch)
-	body, err := githubGET(url, token)
+	body, err := githubGET(ctx, url, token)
 	if err != nil {
 		return nil, false, fmt.Errorf("fetching repository tree: %w", err)
 	}
@@ -100,8 +100,8 @@ func ListGitHubRepoFiles(owner, repo, branch, pathFilter string, extensions []st
 
 // FetchRepoFile downloads a raw file from a remote repository and writes it to a temp file.
 // The caller must call the returned cleanup function when done.
-func FetchRepoFile(rawURL, filePath, token string) (tempPath string, cleanup func(), err error) {
-	body, err := githubGET(rawURL, token)
+func FetchRepoFile(ctx context.Context, rawURL, filePath, token string) (tempPath string, cleanup func(), err error) {
+	body, err := githubGET(ctx, rawURL, token)
 	if err != nil {
 		return "", nil, fmt.Errorf("fetching file: %w", err)
 	}
@@ -135,9 +135,9 @@ func FetchRepoFile(rawURL, filePath, token string) (tempPath string, cleanup fun
 }
 
 // fetchDefaultBranch returns the default branch name for the given repository.
-func fetchDefaultBranch(owner, repo, token string) (string, error) {
+func fetchDefaultBranch(ctx context.Context, owner, repo, token string) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s", gitHubAPIBase, owner, repo)
-	body, err := githubGET(url, token)
+	body, err := githubGET(ctx, url, token)
 	if err != nil {
 		return "", err
 	}
@@ -156,8 +156,8 @@ func fetchDefaultBranch(owner, repo, token string) (string, error) {
 }
 
 // githubGET performs an authenticated GET to the GitHub API or raw.githubusercontent.com.
-func githubGET(rawURL, token string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody) //nolint:gosec // URL is constructed from validated user input
+func githubGET(ctx context.Context, rawURL, token string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody) //nolint:gosec // URL is constructed from validated user input
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -166,7 +166,7 @@ func githubGET(rawURL, token string) (io.ReadCloser, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := HTTPClient(ctx, http.DefaultClient).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}

@@ -173,6 +173,12 @@ definitions:
             name:
                 type: string
                 x-go-name: Name
+            team:
+                description: |-
+                    Team owns the new base. It is required for non-admin principals when
+                    OpenFGA authorization is enabled, and rejected when it is not.
+                type: string
+                x-go-name: Team
         title: createKnowledgeRequest is the body of POST /1.0/knowledge.
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
@@ -185,6 +191,12 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: ErrorCode
+            error_reason:
+                description: |-
+                    ErrorReason is a machine-readable cause for errors a client must react to
+                    specifically, such as "login_required" on a remote 401. Omitted otherwise.
+                type: string
+                x-go-name: ErrorReason
             type:
                 type: string
                 x-go-name: Type
@@ -241,6 +253,10 @@ definitions:
             name:
                 type: string
                 x-go-name: Name
+            team:
+                description: Team owns the imported base; see POST /1.0/knowledge for the rules.
+                type: string
+                x-go-name: Team
         title: importRequest is the body of POST /1.0/knowledge:import.
         type: object
         x-go-package: github.com/jpnorenam/rag-snap/internal/api
@@ -365,8 +381,12 @@ info:
         answering over a local unix socket. Every JSON response uses a uniform
         sync/async/error envelope; long-running work is modeled as operations with a
         companion events websocket. Local access is authenticated by socket peer
-        credentials (root or a member of the configured group); there is no
-        per-route authorization.
+        credentials (root or a member of the configured group) or, on the opt-in
+        loopback listener, by the localhost token; local callers are administrators.
+        The opt-in remote listener authenticates OIDC bearer JWTs and browser
+        sessions (/oidc/*), admits only members of auth.admin.groups, and scopes
+        operations, events and saved chats to their owner. Unauthenticated remote
+        requests get a 401 with error_reason "login_required".
     title: implements the ragd local REST API.
     version: "1.0"
 paths:
@@ -390,11 +410,19 @@ paths:
                 backend readiness for diagnostics. "version" is the installed snap version
                 ("dev" outside a snap) and "commit" the source commit the daemon was built
                 from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
+                "identity" describes the caller: method (peercred, token, oidc), kind (local,
+                oidc), admin, for OIDC principals name, subject and groups, and capabilities
+                (admin, team_creator, rfp_answerer, prompt_editor; all true for
+                administrators). The localhost token appears in config.loopback for local
+                callers only. The "teams" extension is advertised when OpenFGA authorization
+                is enabled.
             operationId: serverInfo
             responses:
                 "200":
                     $ref: '#/responses/syncResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "503":
                     $ref: '#/responses/errorResponse'
             summary: Return server information.
             tags:
@@ -733,6 +761,9 @@ paths:
             description: |-
                 Drops the key's user-layer override so the package value becomes effective again.
                 A key with no override cannot be reverted and is rejected.
+
+                When the config store is read-only (managed externally), the revert is refused
+                with 409 Conflict before any other validation.
             operationId: configUnset
             responses:
                 "200":
@@ -740,6 +771,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
@@ -752,6 +785,9 @@ paths:
                 semantics as `rag-cli.rag set <key>=<value>`. A key that does not already exist in
                 the merged config is rejected: the API cannot create keys, only override them.
                 Deprecated keys are read-only and are rejected too.
+
+                When the config store is read-only (managed externally), the write is refused
+                with 409 Conflict before any other validation.
             operationId: configSet
             responses:
                 "200":
@@ -759,6 +795,8 @@ paths:
                 "400":
                     $ref: '#/responses/errorResponse'
                 "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
@@ -770,7 +808,8 @@ paths:
             description: |-
                 Upgrades to a websocket and streams typed events. The type query filters the
                 event types (e.g. "operation,logging"). Clients should subscribe before
-                launching an operation to avoid a poll race.
+                launching an operation to avoid a poll race. Non-administrators receive
+                events only for operations they own, and no logging events.
             operationId: events
             parameters:
                 - description: Comma-separated event types to subscribe to (e.g. "operation,logging").
@@ -786,6 +825,57 @@ paths:
             summary: Stream events over a websocket.
             tags:
                 - operations
+    /1.0/grants:
+        delete:
+            description: Administrators only. Body {relation, subject}. A missing grant is 404.
+            operationId: instanceGrantRemove
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Revoke an instance role.
+            tags:
+                - grants
+        get:
+            description: 'Administrators only. Relations: team_creator, rfp_answerer, prompt_editor.'
+            operationId: instanceGrantsList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: List instance role grants.
+            tags:
+                - grants
+        post:
+            description: |-
+                Administrators only. Body {relation, subject}: relation is team_creator,
+                rfp_answerer or prompt_editor; subject is group:<name> or user:<sub>, or
+                team:<team> for rfp_answerer. Granting an existing grant succeeds unchanged.
+            operationId: instanceGrantAdd
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Grant an instance role.
+            tags:
+                - grants
     /1.0/kapa/source-groups:
         get:
             description: |-
@@ -811,6 +901,10 @@ paths:
                 - kapa
     /1.0/knowledge:
         get:
+            description: |-
+                With OpenFGA authorization enabled a non-admin caller sees only the bases it
+                can view, and each base reports its team (null when unassigned) and the
+                caller's access.
             operationId: knowledgeList
             responses:
                 "200":
@@ -819,10 +913,19 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "500":
                     $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
             summary: List knowledge bases.
             tags:
                 - knowledge
         post:
+            description: |-
+                With OpenFGA authorization enabled, "team" names the owning team: required
+                for non-admin callers (who must be its maintainer), optional for
+                administrators (a base without a team is visible to administrators only).
+                The name is refused while grants left over from a deleted base remain; the
+                team is recorded after the index is created, and the index is deleted again
+                if that fails. Without authorization a "team" is rejected with 400.
             operationId: knowledgeCreate
             parameters:
                 - in: body
@@ -836,9 +939,13 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "403":
                     $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
                 "409":
                     $ref: '#/responses/errorResponse'
                 "500":
+                    $ref: '#/responses/errorResponse'
+                "503":
                     $ref: '#/responses/errorResponse'
             summary: Create a knowledge base.
             tags:
@@ -901,7 +1008,9 @@ paths:
         delete:
             description: |-
                 Deletes the base and its source metadata. No interactive confirmation at the
-                API layer.
+                API layer. With OpenFGA authorization enabled it also removes every grant on
+                the base; an administrator's delete of a name with no index but leftover
+                grants removes those grants (the cleanup path after a partial failure).
             operationId: knowledgeDelete
             parameters:
                 - description: The knowledge base name.
@@ -918,6 +1027,8 @@ paths:
                 "404":
                     $ref: '#/responses/errorResponse'
                 "500":
+                    $ref: '#/responses/errorResponse'
+                "503":
                     $ref: '#/responses/errorResponse'
             summary: Delete a knowledge base.
             tags:
@@ -1007,6 +1118,62 @@ paths:
                 "404":
                     $ref: '#/responses/errorResponse'
             summary: Download a completed export archive.
+            tags:
+                - knowledge
+    /1.0/knowledge/{name}/grants:
+        delete:
+            description: Requires manager. Body {relation, subject}. A missing grant is 404.
+            operationId: knowledgeGrantRemove
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Revoke access to a knowledge base.
+            tags:
+                - knowledge
+        get:
+            description: |-
+                Requires viewer. Reports direct grants (editor, viewer) separately from the
+                access inherited from the owning team's roles (maintainer → manager,
+                curator → editor, member → viewer).
+            operationId: knowledgeGrantsList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: List a knowledge base's grants.
+            tags:
+                - knowledge
+        post:
+            description: |-
+                Requires manager. Body {relation, subject}: relation is editor or viewer;
+                subject is group:<name>, user:<sub>, team:<team>, or * (viewer only).
+                Granting an existing grant succeeds unchanged.
+            operationId: knowledgeGrantAdd
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Grant access to a knowledge base.
             tags:
                 - knowledge
     /1.0/knowledge/{name}/sources:
@@ -1120,6 +1287,26 @@ paths:
             summary: Return source metadata.
             tags:
                 - knowledge
+    /1.0/knowledge/{name}/team:
+        put:
+            description: |-
+                Administrators only. Sets the owning team, replacing any previous one; this
+                is how bases created before authorization was enabled are adopted.
+            operationId: knowledgeTeamAssign
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Assign a knowledge base to a team.
+            tags:
+                - knowledge
     /1.0/knowledge/gdrive/connect:
         post:
             description: |-
@@ -1226,6 +1413,11 @@ paths:
                 Imports a base from a previously exported artifact as an async operation. This
                 endpoint handles local uploads; Google Drive import has its own endpoints under
                 1.0/knowledge/gdrive (see handlers_gdrive.go).
+
+                With OpenFGA authorization enabled, "team" follows the rules of
+                POST /1.0/knowledge, and a new base's name (required then) is reserved for
+                its team before the operation starts. Replacing an existing base (force)
+                needs the manager relation on it and keeps its team.
             operationId: knowledgeImport
             parameters:
                 - in: body
@@ -1239,7 +1431,13 @@ paths:
                     $ref: '#/responses/errorResponse'
                 "403":
                     $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
                 "500":
+                    $ref: '#/responses/errorResponse'
+                "503":
                     $ref: '#/responses/errorResponse'
             summary: Import a knowledge base.
             tags:
@@ -1266,7 +1464,11 @@ paths:
                 - knowledge
     /1.0/operations:
         get:
-            description: Returns a snapshot of all current operations.
+            description: |-
+                Returns a snapshot of the current operations the caller may see: all of them
+                for administrators (every local caller), only their own for other principals.
+                Each operation carries owner {kind, name}. An operation the caller may not see
+                answers 404 on every per-operation route, like an unknown one.
             operationId: operationsList
             responses:
                 "200":
@@ -1652,6 +1854,191 @@ paths:
             summary: Report service health and models.
             tags:
                 - status
+    /1.0/teams:
+        get:
+            description: |-
+                Lists the teams the caller is a member of (every team for administrators),
+                with the caller's access. Requires OpenFGA authorization (400 otherwise).
+            operationId: teamsList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: List teams.
+            tags:
+                - teams
+        post:
+            description: |-
+                Requires the team_creator role (administrators always may). The name must
+                match ^[a-z0-9][a-z0-9-]{1,62}$. Without "maintainers" the creator becomes
+                the team's maintainer; a local administrator, which has no OIDC subject,
+                must name them.
+            operationId: teamCreate
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Create a team.
+            tags:
+                - teams
+    /1.0/teams/{team}:
+        delete:
+            description: |-
+                Requires the maintainer role. Refused with 409 while the team owns
+                knowledge bases. Removes every grant on the team and every grant naming its
+                members (team:<team>) on knowledge bases and instance roles.
+            operationId: teamDelete
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Delete a team.
+            tags:
+                - teams
+        get:
+            description: |-
+                Requires membership. Returns the caller's access, the team's grants and the
+                knowledge bases it owns.
+            operationId: teamGet
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Inspect a team.
+            tags:
+                - teams
+    /1.0/teams/{team}/grants:
+        delete:
+            description: |-
+                Requires the maintainer role. Body {relation, subject}. A missing grant is
+                404; revoking the team's last maintainer grant is refused with 409.
+            operationId: teamGrantRemove
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "409":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Revoke a team role.
+            tags:
+                - teams
+        get:
+            description: 'Requires membership. Relations: maintainer, curator, member.'
+            operationId: teamGrantsList
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: List a team's grants.
+            tags:
+                - teams
+        post:
+            description: |-
+                Requires the maintainer role. Body {relation, subject}: relation is
+                maintainer, curator or member; subject is group:<name> or user:<sub>.
+                Granting an existing grant succeeds unchanged.
+            operationId: teamGrantAdd
+            responses:
+                "200":
+                    $ref: '#/responses/syncResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+                "404":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Grant a team role.
+            tags:
+                - teams
+    /oidc/callback:
+        get:
+            description: |-
+                Validates state against the flow cookie, exchanges the code (with the PKCE
+                verifier and the client secret), verifies the ID token and its nonce, reads
+                groups from the ID token (userinfo as fallback), sets the encrypted session
+                cookie and redirects to the flow's next path. Remote listener only.
+            operationId: oidcCallback
+            responses:
+                "302":
+                    $ref: '#/responses/redirectResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Complete the browser login.
+            tags:
+                - oidc
+    /oidc/login:
+        get:
+            description: |-
+                Redirects to the identity provider with an authorization-code request using
+                PKCE (S256), state and nonce. An optional relative "next" path is where the
+                callback lands; anything else lands on /ui/. With logged_out=1 the request
+                carries prompt=login, so an active IdP session cannot sign the user straight
+                back in after a logout. Remote listener only.
+            operationId: oidcLogin
+            responses:
+                "302":
+                    $ref: '#/responses/redirectResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Start the browser login.
+            tags:
+                - oidc
+    /oidc/logout:
+        post:
+            description: |-
+                Clears the session cookie and sends the browser back to the login page
+                (/oidc/login?logged_out=1), through the identity provider's end-session
+                endpoint when it advertises one. Meant to be submitted as a form from the UI
+                (a navigation), so the 303 can leave the origin. Remote listener only.
+            operationId: oidcLogout
+            responses:
+                "303":
+                    $ref: '#/responses/redirectResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+            summary: Sign out.
+            tags:
+                - oidc
 produces:
     - application/json
 responses:
@@ -1667,6 +2054,12 @@ responses:
         description: An error response. error_code mirrors the HTTP status.
         schema:
             $ref: '#/definitions/errorResponse'
+    redirectResponse:
+        description: A redirect. The target is in the Location header.
+        headers:
+            Location:
+                description: The redirect target.
+                type: string
     syncResponse:
         description: A successful, immediately-completed response.
         schema:

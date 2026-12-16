@@ -79,6 +79,9 @@ type errorResponse struct {
 	Type      string `json:"type"`
 	ErrorCode int    `json:"error_code"`
 	Error     string `json:"error"`
+	// ErrorReason is a machine-readable cause for errors a client must react to
+	// specifically, such as "login_required" on a remote 401. Omitted otherwise.
+	ErrorReason string `json:"error_reason,omitempty"`
 }
 
 // respondSync writes a 200 sync response wrapping metadata.
@@ -132,6 +135,16 @@ func respondError(w http.ResponseWriter, code int, message string) {
 		Type:      responseTypeError,
 		ErrorCode: code,
 		Error:     message,
+	})
+}
+
+// respondErrorReason is respondError with a machine-readable error_reason.
+func respondErrorReason(w http.ResponseWriter, code int, reason, message string) {
+	writeJSON(w, code, errorResponse{
+		Type:        responseTypeError,
+		ErrorCode:   code,
+		Error:       message,
+		ErrorReason: reason,
 	})
 }
 

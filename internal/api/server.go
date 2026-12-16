@@ -13,6 +13,7 @@ import (
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/internal/authz"
 	"github.com/jpnorenam/rag-snap/internal/buildinfo"
 	"github.com/jpnorenam/rag-snap/internal/chatstore"
 	"github.com/jpnorenam/rag-snap/internal/webui"
@@ -69,6 +70,8 @@ type Server struct {
 	// chats is the daemon-owned store of saved chat conversations, shared by the
 	// UI and the CLI's remote mode. Sessions save into it and resume from it.
 	chats *chatstore.Store
+	// userChats holds the per-principal chat stores of OIDC principals.
+	userChats userChatStores
 	// builds stages parsed spreadsheet/CSV tables between the two answer-build
 	// passes (inspect → extract) so the document is parsed once, not re-uploaded.
 	builds *buildStore
@@ -87,6 +90,25 @@ type Server struct {
 	// resolved listen address, set when the loopback listener is enabled.
 	loopbackSrv        *http.Server
 	loopbackListenAddr string
+	// remote is the opt-in remote listener's config; remoteSt records whether it
+	// started (and why not), remoteSrv is its HTTP server and oidc its OIDC
+	// state, all set only when it is enabled and valid.
+	remote    RemoteConfig
+	remoteSt  remoteState
+	remoteSrv *http.Server
+	oidc      *oidcAuth
+	// authz is the OpenFGA client, pinned to the embedded model, when
+	// authorization is enabled and the remote listener started; nil otherwise
+	// (then only administrators reach the API, see admitRemote).
+	authz *authz.Client
+	// authzHTTPClient overrides the client used to reach OpenFGA (tests).
+	authzHTTPClient *http.Client
+	// oidcHTTPClient overrides the client used to reach the IdP (tests).
+	oidcHTTPClient *http.Client
+	// egressClient is the guarded client for fetches by remote principals,
+	// built once from api.remote.egress.allow (see egress.go).
+	egressOnce   sync.Once
+	egressClient *http.Client
 	// gdrive holds at most one in-progress Google Drive OAuth flow, guarded by
 	// gdriveMu. See handlers_gdrive.go.
 	gdriveMu sync.Mutex
@@ -103,11 +125,17 @@ type Options struct {
 	Socket SocketConfig
 	// Loopback describes the opt-in loopback TCP listener (disabled by default).
 	Loopback LoopbackConfig
+	// Remote describes the opt-in remote (OIDC) listener (disabled by default).
+	Remote RemoteConfig
 	// BackendURLs maps service name ("opensearch"/"openai"/"tika") to base URL.
 	BackendURLs map[string]string
 	// Kapa is the kapa.ai client resolved by ResolveKapaClient, or nil when
 	// kapa.ai is disabled or not configured.
 	Kapa *knowledge.KapaClient
+
+	// oidcHTTPClient overrides the HTTP client used to reach the identity
+	// provider. Tests only.
+	oidcHTTPClient *http.Client
 }
 
 // New constructs a Server from already-resolved options. It does not bind the
@@ -117,6 +145,7 @@ func New(opts Options) *Server {
 		ctx:      opts.Context,
 		socket:   opts.Socket,
 		loopback: opts.Loopback,
+		remote:   opts.Remote,
 		backends: newBackendState(opts.BackendURLs),
 		clients:  newClientCache(opts.Context, opts.BackendURLs),
 		kapa:     opts.Kapa,
@@ -125,6 +154,8 @@ func New(opts Options) *Server {
 		chats:    newChatStore(),
 		builds:   newBuildStore(),
 		analyses: newAnalysisStore(),
+
+		oidcHTTPClient: opts.oidcHTTPClient,
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s.routes(),
@@ -162,9 +193,24 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 
+	// The remote listener fails closed without failing the daemon: an invalid
+	// configuration or a bind error is logged and reported in GET /1.0/status,
+	// and the local listeners keep serving. A SIGHUP reload re-runs this.
+	var remoteLn net.Listener
+	if s.remote.Enabled {
+		remoteLn, err = s.startRemote(ctx)
+		if err != nil {
+			log.Printf("%v", err)
+			s.remoteSt.set(false, "", err.Error())
+		} else {
+			s.remoteSt.set(true, remoteLn.Addr().String(), "")
+			log.Printf("serving remote API on %s (external URL %s)", remoteLn.Addr(), s.remote.URL)
+		}
+	}
+
 	go s.backends.poll(ctx, 10*time.Second)
 
-	// Shut both HTTP servers down when the context is cancelled.
+	// Shut all HTTP servers down when the context is cancelled.
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -173,7 +219,19 @@ func (s *Server) Serve(ctx context.Context) error {
 		if s.loopbackSrv != nil {
 			_ = s.loopbackSrv.Shutdown(shutCtx)
 		}
+		if s.remoteSrv != nil {
+			_ = s.remoteSrv.Shutdown(shutCtx)
+		}
 	}()
+
+	if remoteLn != nil {
+		go func() {
+			if err := s.remoteSrv.Serve(remoteLn); err != nil && err != http.ErrServerClosed {
+				log.Printf("remote listener stopped: %v", err)
+				s.remoteSt.set(false, "", err.Error())
+			}
+		}()
+	}
 
 	// Serve the loopback listener in the background; the unix socket remains the
 	// primary blocking serve loop.
@@ -299,107 +357,134 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/ui/", http.StatusFound)
 }
 
-// registerAPI registers the /1.0/... handlers on mux. It is called from both
-// routes() (unix socket) and loopbackRoutes() (loopback listener) so the two
-// transports always expose an identical API surface and can never drift.
-func (s *Server) registerAPI(mux *http.ServeMux) {
+// registerAPI registers the /1.0/... handlers on mux. It is called from
+// routes() (unix socket), loopbackRoutes() (loopback listener) and
+// remoteRoutes() (remote listener) so the transports always expose an identical
+// API surface and can never drift.
+//
+// Every route is registered through apiRoutes.handle with its authorization
+// rule (see authorization.go and the rest-api-authorization spec): the rule
+// only ever restricts OIDC principals, since local principals are always
+// administrators. It returns the rules, which TestEveryRouteHasARule checks
+// against what was registered.
+func (s *Server) registerAPI(mux routeMux) map[string]rule {
+	a := &apiRoutes{s: s, mux: mux}
 	// Server info.
-	mux.HandleFunc("GET /1.0", s.requireAuth(s.handleServerInfo))
-	mux.HandleFunc("GET /1.0/{$}", s.requireAuth(s.handleServerInfo))
+	a.handle("GET /1.0", authenticated(), s.handleServerInfo)
+	a.handle("GET /1.0/{$}", authenticated(), s.handleServerInfo)
 
 	// Operations & events.
-	mux.HandleFunc("GET /1.0/operations", s.requireAuth(s.handleOperationsList))
-	mux.HandleFunc("GET /1.0/operations/{id}", s.requireAuth(s.handleOperationGet))
-	mux.HandleFunc("DELETE /1.0/operations/{id}", s.requireAuth(s.handleOperationDelete))
-	mux.HandleFunc("GET /1.0/operations/{id}/wait", s.requireAuth(s.handleOperationWait))
-	mux.HandleFunc("GET /1.0/operations/{id}/websocket", s.requireAuth(s.handleChatConnect))
-	mux.HandleFunc("GET /1.0/events", s.requireAuth(s.handleEvents))
+	a.handle("GET /1.0/operations", authenticated(), s.handleOperationsList)
+	a.handle("GET /1.0/operations/{id}", authenticated(), s.handleOperationGet)
+	a.handle("DELETE /1.0/operations/{id}", authenticated(), s.handleOperationDelete)
+	a.handle("GET /1.0/operations/{id}/wait", authenticated(), s.handleOperationWait)
+	a.handle("GET /1.0/operations/{id}/websocket", authenticated(), s.handleChatConnect)
+	a.handle("GET /1.0/events", authenticated(), s.handleEvents)
 
 	// Knowledge bases.
-	mux.HandleFunc("GET /1.0/knowledge", s.requireAuth(s.handleKnowledgeList))
-	mux.HandleFunc("POST /1.0/knowledge", s.requireAuth(s.handleKnowledgeCreate))
-	mux.HandleFunc("POST /1.0/knowledge/import", s.requireAuth(s.handleKnowledgeImport))
-	mux.HandleFunc("GET /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgeGet))
-	mux.HandleFunc("PATCH /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgePatch))
-	mux.HandleFunc("DELETE /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgeDelete))
-	mux.HandleFunc("POST /1.0/knowledge/{name}/export", s.requireAuth(s.handleKnowledgeExport))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/export/{opId}/archive", s.requireAuth(s.handleKnowledgeExportDownload))
+	a.handle("GET /1.0/knowledge", customRule(), s.handleKnowledgeList)
+	a.handle("POST /1.0/knowledge", customRule(), s.handleKnowledgeCreate)
+	a.handle("POST /1.0/knowledge/import", customRule(), s.handleKnowledgeImport)
+	a.handle("GET /1.0/knowledge/{name}", onKB(authz.RelViewer), s.handleKnowledgeGet)
+	a.handle("PATCH /1.0/knowledge/{name}", onKB(authz.RelEditor), s.handleKnowledgePatch)
+	a.handle("DELETE /1.0/knowledge/{name}", onKB(authz.RelManager), s.handleKnowledgeDelete)
+	a.handle("POST /1.0/knowledge/{name}/export", onKB(authz.RelManager), s.handleKnowledgeExport)
+	a.handle("GET /1.0/knowledge/{name}/export/{opId}/archive", onKB(authz.RelManager), s.handleKnowledgeExportDownload)
+
+	// Knowledge-base grants and team assignment (OpenFGA authorization).
+	a.handle("GET /1.0/knowledge/{name}/grants", onKB(authz.RelViewer), s.handleKnowledgeGrantsList)
+	a.handle("POST /1.0/knowledge/{name}/grants", onKB(authz.RelManager), s.handleKnowledgeGrantAdd)
+	a.handle("DELETE /1.0/knowledge/{name}/grants", onKB(authz.RelManager), s.handleKnowledgeGrantRemove)
+	a.handle("PUT /1.0/knowledge/{name}/team", adminRule(), s.handleKnowledgeTeamAssign)
 
 	// Google Drive import (OAuth lifecycle, resolution, and archive import).
-	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", s.requireAuth(s.handleGdriveStatus))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", s.requireAuth(s.handleGdriveConnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAuth(s.handleGdriveDisconnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAuth(s.handleGdriveResolve))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAuth(s.handleGdriveImport))
+	a.handle("GET /1.0/knowledge/gdrive/status", adminRule(), s.handleGdriveStatus)
+	a.handle("POST /1.0/knowledge/gdrive/connect", adminRule(), s.handleGdriveConnect)
+	a.handle("POST /1.0/knowledge/gdrive/disconnect", adminRule(), s.handleGdriveDisconnect)
+	a.handle("POST /1.0/knowledge/gdrive/resolve", adminRule(), s.handleGdriveResolve)
+	a.handle("POST /1.0/knowledge/gdrive/import", adminRule(), s.handleGdriveImport)
 
 	// Sources.
-	mux.HandleFunc("POST /1.0/knowledge/repo-preview", s.requireAuth(s.handleRepoPreview))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesList))
-	mux.HandleFunc("POST /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesIngest))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceGet))
-	mux.HandleFunc("DELETE /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceDelete))
+	a.handle("POST /1.0/knowledge/repo-preview", authenticated(), s.handleRepoPreview)
+	a.handle("GET /1.0/knowledge/{name}/sources", onKB(authz.RelViewer), s.handleSourcesList)
+	a.handle("POST /1.0/knowledge/{name}/sources", onKB(authz.RelEditor), s.handleSourcesIngest)
+	a.handle("GET /1.0/knowledge/{name}/sources/{id}", onKB(authz.RelViewer), s.handleSourceGet)
+	a.handle("DELETE /1.0/knowledge/{name}/sources/{id}", onKB(authz.RelEditor), s.handleSourceDelete)
 
 	// Search and engine init.
-	mux.HandleFunc("POST /1.0/search", s.requireAuth(s.handleSearch))
-	mux.HandleFunc("POST /1.0/knowledge-engine", s.requireAuth(s.handleEngineInit))
-	mux.HandleFunc("GET /1.0/knowledge-engine/models", s.requireAuth(s.handleEngineModelsList))
-	mux.HandleFunc("DELETE /1.0/knowledge-engine/models/{id}", s.requireAuth(s.handleEngineModelDelete))
+	a.handle("POST /1.0/search", customRule(), s.handleSearch)
+	a.handle("POST /1.0/knowledge-engine", adminRule(), s.handleEngineInit)
+	a.handle("GET /1.0/knowledge-engine/models", adminRule(), s.handleEngineModelsList)
+	a.handle("DELETE /1.0/knowledge-engine/models/{id}", adminRule(), s.handleEngineModelDelete)
 
 	// kapa.ai (a peer retrieval source, not a local knowledge base, so it is not
 	// nested under /1.0/knowledge/{name} where a literal segment would shadow a
 	// knowledge base of that name).
-	mux.HandleFunc("GET /1.0/kapa/source-groups", s.requireAuth(s.handleKapaSourceGroups))
+	a.handle("GET /1.0/kapa/source-groups", authenticated(), s.handleKapaSourceGroups)
 
 	// Chat (interactive websocket session).
-	mux.HandleFunc("POST /1.0/chat", s.requireAuth(s.handleChatStart))
+	a.handle("POST /1.0/chat", customRule(), s.handleChatStart)
 
 	// Saved chats (local history: list/search, get, delete).
-	mux.HandleFunc("GET /1.0/chats", s.requireAuth(s.handleChatsList))
-	mux.HandleFunc("GET /1.0/chats/{id}", s.requireAuth(s.handleChatGet))
-	mux.HandleFunc("DELETE /1.0/chats/{id}", s.requireAuth(s.handleChatDelete))
+	a.handle("GET /1.0/chats", authenticated(), s.handleChatsList)
+	a.handle("GET /1.0/chats/{id}", authenticated(), s.handleChatGet)
+	a.handle("DELETE /1.0/chats/{id}", authenticated(), s.handleChatDelete)
 
 	// Batch answering (prepared manifest, async operation).
-	mux.HandleFunc("POST /1.0/answer/batch", s.requireAuth(s.handleAnswerBatch))
+	a.handle("POST /1.0/answer/batch", customRule(), s.handleAnswerBatch)
 	// Building a manifest from a document (Tika extraction + optional LLM
 	// refinement, async operation). Does not persist or run the manifest.
-	mux.HandleFunc("POST /1.0/answer/build", s.requireAuth(s.handleAnswerBuild))
+	a.handle("POST /1.0/answer/build", onInstance(authz.RelRFPAnswerer), s.handleAnswerBuild)
 	// Column-scoped extraction for spreadsheet/CSV builds: extract questions
 	// from a chosen column of tables staged by POST /1.0/answer/build.
-	mux.HandleFunc("POST /1.0/answer/build/extract", s.requireAuth(s.handleAnswerBuildExtract))
+	a.handle("POST /1.0/answer/build/extract", onInstance(authz.RelRFPAnswerer), s.handleAnswerBuildExtract)
 
 	// RFP analysis: triage an uploaded document set, then generate a complete
 	// manifest from the staged conveyance. Two passes for the same reason the build
 	// path has two — the interview between them is conditioned on what triage found.
-	mux.HandleFunc("POST /1.0/answer/analyze", s.requireAuth(s.handleAnswerAnalyze))
-	mux.HandleFunc("POST /1.0/answer/analyze/generate", s.requireAuth(s.handleAnswerAnalyzeGenerate))
-	mux.HandleFunc("POST /1.0/answer/analyze/sheets", s.requireAuth(s.handleAnswerAnalyzeSheets))
+	a.handle("POST /1.0/answer/analyze", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyze)
+	a.handle("POST /1.0/answer/analyze/generate", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyzeGenerate)
+	a.handle("POST /1.0/answer/analyze/sheets", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyzeSheets)
 
 	// Check a manifest without running it. Synchronous: no model call, no run.
-	mux.HandleFunc("POST /1.0/answer/check", s.requireAuth(s.handleAnswerCheck))
+	a.handle("POST /1.0/answer/check", onInstance(authz.RelRFPAnswerer), s.handleAnswerCheck)
 
 	// Prompt slots (daemon-owned; seed chat sessions and batch runs). The
 	// slot-level endpoints keep their pre-variants semantics; the nested variant
 	// endpoints add named variants and version history on the generation slots.
-	mux.HandleFunc("GET /1.0/prompts", s.requireAuth(s.handlePromptsList))
-	mux.HandleFunc("GET /1.0/prompts/{name}", s.requireAuth(s.handlePromptGet))
-	mux.HandleFunc("PUT /1.0/prompts/{name}", s.requireAuth(s.handlePromptUpdate))
-	mux.HandleFunc("DELETE /1.0/prompts/{name}", s.requireAuth(s.handlePromptReset))
-	mux.HandleFunc("PATCH /1.0/prompts/{slot}", s.requireAuth(s.handleSlotActivate))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants", s.requireAuth(s.handleVariantsList))
-	mux.HandleFunc("POST /1.0/prompts/{slot}/variants", s.requireAuth(s.handleVariantCreate))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantGet))
-	mux.HandleFunc("PUT /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantUpdate))
-	mux.HandleFunc("DELETE /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantDelete))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants/{name}/versions", s.requireAuth(s.handleVariantVersions))
-	mux.HandleFunc("POST /1.0/prompts/{slot}/variants/{name}/restore", s.requireAuth(s.handleVariantRestore))
+	a.handle("GET /1.0/prompts", authenticated(), s.handlePromptsList)
+	a.handle("GET /1.0/prompts/{name}", authenticated(), s.handlePromptGet)
+	a.handle("PUT /1.0/prompts/{name}", onInstance(authz.RelPromptEditor), s.handlePromptUpdate)
+	a.handle("DELETE /1.0/prompts/{name}", onInstance(authz.RelPromptEditor), s.handlePromptReset)
+	a.handle("PATCH /1.0/prompts/{slot}", onInstance(authz.RelPromptEditor), s.handleSlotActivate)
+	a.handle("GET /1.0/prompts/{slot}/variants", authenticated(), s.handleVariantsList)
+	a.handle("POST /1.0/prompts/{slot}/variants", onInstance(authz.RelPromptEditor), s.handleVariantCreate)
+	a.handle("GET /1.0/prompts/{slot}/variants/{name}", authenticated(), s.handleVariantGet)
+	a.handle("PUT /1.0/prompts/{slot}/variants/{name}", onInstance(authz.RelPromptEditor), s.handleVariantUpdate)
+	a.handle("DELETE /1.0/prompts/{slot}/variants/{name}", onInstance(authz.RelPromptEditor), s.handleVariantDelete)
+	a.handle("GET /1.0/prompts/{slot}/variants/{name}/versions", authenticated(), s.handleVariantVersions)
+	a.handle("POST /1.0/prompts/{slot}/variants/{name}/restore", onInstance(authz.RelPromptEditor), s.handleVariantRestore)
 
 	// Service status (live probes of the three backends plus the daemon itself).
-	mux.HandleFunc("GET /1.0/status", s.requireAuth(s.handleStatus))
+	a.handle("GET /1.0/status", authenticated(), s.handleStatus)
 
 	// Configuration (snapctl-backed; writes land in the user layer).
-	mux.HandleFunc("GET /1.0/config", s.requireAuth(s.handleConfigList))
-	mux.HandleFunc("PUT /1.0/config/{key}", s.requireAuth(s.handleConfigSet))
-	mux.HandleFunc("DELETE /1.0/config/{key}", s.requireAuth(s.handleConfigUnset))
+	a.handle("GET /1.0/config", adminRule(), s.handleConfigList)
+	a.handle("PUT /1.0/config/{key}", adminRule(), s.handleConfigSet)
+	a.handle("DELETE /1.0/config/{key}", adminRule(), s.handleConfigUnset)
+
+	// Teams and instance roles (OpenFGA authorization; 400 when it is off).
+	a.handle("GET /1.0/teams", customRule(), s.handleTeamsList)
+	a.handle("POST /1.0/teams", customRule(), s.handleTeamCreate)
+	a.handle("GET /1.0/teams/{team}", onTeam(authz.RelMember), s.handleTeamGet)
+	a.handle("DELETE /1.0/teams/{team}", onTeam(authz.RelMaintainer), s.handleTeamDelete)
+	a.handle("GET /1.0/teams/{team}/grants", onTeam(authz.RelMember), s.handleTeamGrantsList)
+	a.handle("POST /1.0/teams/{team}/grants", onTeam(authz.RelMaintainer), s.handleTeamGrantAdd)
+	a.handle("DELETE /1.0/teams/{team}/grants", onTeam(authz.RelMaintainer), s.handleTeamGrantRemove)
+	a.handle("GET /1.0/grants", adminRule(), s.handleInstanceGrantsList)
+	a.handle("POST /1.0/grants", adminRule(), s.handleInstanceGrantAdd)
+	a.handle("DELETE /1.0/grants", adminRule(), s.handleInstanceGrantRemove)
+	return a.rules
 }
 
 // swagger:route GET / server apiRoot
@@ -429,18 +514,34 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 // backend readiness for diagnostics. "version" is the installed snap version
 // ("dev" outside a snap) and "commit" the source commit the daemon was built
 // from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
+// "identity" describes the caller: method (peercred, token, oidc), kind (local,
+// oidc), admin, for OIDC principals name, subject and groups, and capabilities
+// (admin, team_creator, rfp_answerer, prompt_editor; all true for
+// administrators). The localhost token appears in config.loopback for local
+// callers only. The "teams" extension is advertised when OpenFGA authorization
+// is enabled.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
+//	  503: errorResponse
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
+	identity := identityOf(p)
+	caps, err := s.capabilitiesOf(r.Context(), p)
+	if err != nil {
+		respondAuthzError(w, err)
+		return
+	}
+	identity.Capabilities = &caps
 	info := map[string]any{
 		"version":        buildinfo.Version(),
 		"api_version":    apiVersion,
 		"api_extensions": s.extensions(),
 		"auth":           s.authState(r),
+		"identity":       identity,
 		"backends":       s.backends.snapshot(),
-		"config":         s.configSummary(),
+		"config":         s.configSummary(p),
 	}
 	if c := buildinfo.Commit(); c != "" {
 		info["commit"] = c
@@ -456,7 +557,7 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 // unavailable rather than offering it and failing at submit time, so advertising it
 // unconditionally would defeat the point of advertising it at all.
 func (s *Server) extensions() []string {
-	out := make([]string, len(apiExtensions), len(apiExtensions)+2)
+	out := make([]string, len(apiExtensions), len(apiExtensions)+3)
 	copy(out, apiExtensions)
 	if ok, _ := s.analysisAvailable(); ok {
 		out = append(out, "answer_analyze")
@@ -465,22 +566,57 @@ func (s *Server) extensions() []string {
 	if ok, _ := s.judgeAvailable(); ok {
 		out = append(out, "answer_judge")
 	}
+	// Teams, grants and per-base access exist only with OpenFGA authorization.
+	if s.authzEnabled() {
+		out = append(out, "teams")
+	}
 	return out
 }
 
 // authState reports whether the caller is trusted ("trusted") or not
-// ("untrusted"), based on the SO_PEERCRED check for the request's connection.
+// ("untrusted"): whether it authenticates on its transport and, for a remote
+// principal, is admitted. It never refreshes a session.
 func (s *Server) authState(r *http.Request) string {
-	if s.authenticate(r).trusted {
+	p, err := s.authenticate(nil, r)
+	if err == nil && p.Kind == PrincipalOIDC {
+		err = s.admitRemote(r, p)
+	}
+	if err == nil {
 		return "trusted"
 	}
 	return "untrusted"
 }
 
+// identityView is the "identity" object of GET /1.0: who the caller is. It
+// never carries tokens, cookies or the refresh token.
+type identityView struct {
+	Method  string   `json:"method"`
+	Kind    string   `json:"kind"`
+	Admin   bool     `json:"admin"`
+	Name    string   `json:"name,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	Groups  []string `json:"groups,omitempty"`
+	// Capabilities are the caller's instance roles (all true for
+	// administrators), so the UI can hide what the caller cannot do.
+	Capabilities *capabilitiesView `json:"capabilities,omitempty"`
+}
+
+func identityOf(p Principal) identityView {
+	v := identityView{Method: p.Method, Kind: string(p.Kind), Admin: p.Admin}
+	if p.Kind == PrincipalOIDC {
+		v.Name, v.Subject, v.Groups = p.Name, p.Subject, p.Groups
+	}
+	return v
+}
+
 // configSummary returns a read-only, secret-free view of the effective config
 // for diagnostics. It exposes backend URLs and the socket group/mode only; no
 // credentials are read or returned (secrets live in env vars, never config).
-func (s *Server) configSummary() map[string]any {
+//
+// The localhost token is included only for local principals: it grants
+// local-principal access, so handing it to a remote principal (even an
+// administrator) would be an escalation.
+func (s *Server) configSummary(p Principal) map[string]any {
 	summary := map[string]any{
 		"backend_urls": s.backends.urls,
 		"socket": map[string]any{
@@ -499,9 +635,11 @@ func (s *Server) configSummary() map[string]any {
 	if s.loopback.Enabled {
 		loopback["address"] = s.loopbackListenAddr
 		loopback["url"] = "http://" + s.loopbackListenAddr
-		loopback["token"] = s.token
-		if path, err := tokenPath(); err == nil {
-			loopback["token_path"] = path
+		if p.Kind == PrincipalLocal {
+			loopback["token"] = s.token
+			if path, err := tokenPath(); err == nil {
+				loopback["token_path"] = path
+			}
 		}
 	}
 	summary["loopback"] = loopback

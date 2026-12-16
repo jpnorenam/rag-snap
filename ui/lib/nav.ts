@@ -3,7 +3,7 @@
 // the operations indicator (which labels a "go to this section" link) read from
 // here so section names never drift between the two.
 
-export type IconName = "chat" | "prompt" | "knowledge" | "search" | "rfp" | "status" | "docs";
+export type IconName = "chat" | "prompt" | "knowledge" | "search" | "rfp" | "status" | "docs" | "team";
 
 export interface NavItem {
   id: string;
@@ -13,6 +13,9 @@ export interface NavItem {
   // enabled sections are links; the rest stay "Soon" placeholders until their
   // change lands.
   enabled?: boolean;
+  // requires names a daemon extension (GET /1.0 api_extensions) the section
+  // needs; the rail hides it when the daemon does not advertise it.
+  requires?: "teams";
 }
 
 // Primary navigation, top → bottom (docs/ux/01-app-shell.md). Flip `enabled` on
@@ -23,6 +26,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "search", label: "Search", icon: "search", href: "/search/", enabled: true },
   { id: "answer", label: "Answer RFPs", icon: "rfp", href: "/answer/", enabled: true },
   { id: "prompts", label: "Prompts", icon: "prompt", href: "/prompts/", enabled: true },
+  { id: "teams", label: "Teams", icon: "team", href: "/teams/", enabled: true, requires: "teams" },
 ];
 
 // Status is a utility entry pinned to the bottom of the rail (above the toggle).

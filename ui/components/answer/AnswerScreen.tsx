@@ -16,6 +16,7 @@ import ResultsReview from "@/components/answer/ResultsReview";
 import ResultsOpener from "@/components/answer/ResultsOpener";
 import ConfirmModal from "@/components/common/ConfirmModal";
 import ErrorBoundary from "@/components/common/ErrorBoundary";
+import { useAccess } from "@/lib/useAccess";
 
 // Step is the client-side state machine for the Answer section. All flows share
 // one page (docs/ux/04-answer-batch.md) and converge on the review surface.
@@ -284,6 +285,9 @@ function AnswerLanding({
   onReview: (parsed: ParsedQAFile, name?: string) => void;
   onReviewError: (message: string) => void;
 }) {
+  // Running and building need the RFP answerer role; reviewing a results file
+  // does not. Unavailable cards stay visible, disabled, with the reason.
+  const canAnswer = useAccess().capabilities.rfp_answerer;
   return (
     <>
       <EmptyState
@@ -291,15 +295,25 @@ function AnswerLanding({
         guidance="Run a prepared manifest, build one from an RFP document, or review a previous results file."
         command="rag-cli.rag answer batch <manifest.yaml>"
       />
+      {!canAnswer && (
+        <div className="p-notification--information">
+          <div className="p-notification__content">
+            <p className="p-notification__message">
+              Building and running batches needs the RFP answerer role. Ask an administrator for it;
+              you can still review a results file.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="answer-entry-grid">
-        <button type="button" className="answer-entry" onClick={onBuild}>
+        <button type="button" className="answer-entry" onClick={onBuild} disabled={!canAnswer}>
           <span className="answer-entry__title">Build from a document</span>
           <span className="answer-entry__desc u-text--muted p-text--small">
             Extract candidate questions from a PDF, DOCX, XLSX, or CSV, then review and run them.
           </span>
         </button>
 
-        <button type="button" className="answer-entry" onClick={onRun}>
+        <button type="button" className="answer-entry" onClick={onRun} disabled={!canAnswer}>
           <span className="answer-entry__title">Run a manifest</span>
           <span className="answer-entry__desc u-text--muted p-text--small">
             Upload a YAML manifest of questions and run it against your knowledge bases.

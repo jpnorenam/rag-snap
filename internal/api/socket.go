@@ -10,7 +10,8 @@ import (
 
 // SocketConfig describes where to create the API unix socket and how to permission it.
 type SocketConfig struct {
-	// Path is the absolute socket path, e.g. $SNAP_COMMON/ragd/unix.socket.
+	// Path is the absolute socket path under the state dir, e.g.
+	// $SNAP_COMMON/ragd/unix.socket in the snap.
 	Path string
 	// Group is the host group whose members are granted access (api.socket.group).
 	// Membership is enforced by the SO_PEERCRED check in authenticate, NOT by the

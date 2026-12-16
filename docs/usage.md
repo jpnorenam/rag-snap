@@ -82,6 +82,213 @@ listening well before OpenSearch is green. This is harmless, because both the CL
 per request rather than at startup, but a query issued in the first minute after a reboot can fail
 with a connection error. Treat `rag-cli.rag status` as the readiness gate.
 
+## Running outside a snap
+
+`rag` and `ragd` normally keep their configuration in snapd (`snapctl`) and their state under
+`$SNAP_COMMON`. Where there is no snapd, for example in the `charmed-rag-snap` OCI image run by
+a Kubernetes charm, two environment variables replace them. The snap never sets either.
+
+| Variable | Replaces | Effect |
+|----------|----------|--------|
+| `RAG_CONFIG_FILE` | `snapctl` config | Read configuration from this JSON file. The file is **read-only** to rag-cli. |
+| `RAG_STATE_DIR` | `$SNAP_COMMON` | Directory for the daemon socket (`ragd/unix.socket`), localhost token, prompt store and saved chats. |
+
+Both `ragd` and the CLI must see the same values, so that the CLI reads the same config and
+dials the same socket.
+
+### The config file
+
+The file has the same two layers as the snap's config: `package` for defaults, and `user` for
+overrides, which take precedence. `GET /1.0/config` and the browser UI report which layer each
+value comes from.
+
+```json
+{
+  "config": {
+    "package": {
+      "chat":      {"http": {"host": "inference", "port": "8080", "path": "v1"}},
+      "knowledge": {"http": {"host": "opensearch", "port": "9200", "tls": "true"},
+                    "model": {"embedding": "<id>", "rerank": "<id>"}},
+      "tika":      {"http": {"host": "127.0.0.1", "port": "9998", "path": "tika"}}
+    },
+    "user": {}
+  }
+}
+```
+
+- **Read-only.** The file is rendered by whatever manages the deployment (for the Kubernetes
+  charm, from `juju config`). `rag set`, `PUT`/`DELETE /1.0/config/{key}` and the browser UI's
+  settings view refuse to change it, and say it is managed externally.
+- **`knowledge init` does not save model IDs.** It still prints them, and reports them in the
+  operation metadata (`embedding_model_id`, `rerank_model_id`) with `*_persisted: false`. Set
+  them where the configuration is managed.
+- **A missing or invalid file is an error.** `ragd` fails to start with a message naming the
+  file. It never falls back to an empty configuration.
+- **Applying changes.** After the file is rewritten, send `ragd` `SIGHUP` (for example
+  `pebble signal HUP ragd`) or restart it.
+- **Secrets stay in the environment.** `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`,
+  `CHAT_API_KEY`, `GEMINI_API_KEY` and `KAPA_API_KEY` are never read from the file.
+
+Outside a snap, `rag status` leaves out the snap services section.
+
+### Remote access and OIDC
+
+Outside a snap, `ragd` can also serve the API and the browser UI on a **remote listener**, for
+teams sharing one instance through a Kubernetes ingress. Every remote request is tied to an OIDC
+identity. The snap cannot enable it: these keys are not registered as package keys there, so
+`rag set api.remote.enabled=true` is rejected.
+
+The listener serves plain HTTP. TLS is terminated by the ingress in front of it.
+
+| Key (`package` layer) | Default | Meaning |
+|-----------------------|---------|---------|
+| `api.remote.enabled` | `false` | Start the remote listener. |
+| `api.remote.address` | `:8080` | Bind address inside the pod. |
+| `api.remote.url` | — | External `https://` URL, as users reach it through the ingress. It is the only source for redirect URIs and the expected `Origin`; `X-Forwarded-*` headers are ignored. |
+| `api.remote.egress.allow` | — | Comma-separated CIDRs and hostnames remote users may fetch from although they are private (see below). |
+| `auth.oidc.issuer` | — | OIDC issuer URL (discovery runs against it). |
+| `auth.oidc.client.id` | — | OAuth client ID. |
+| `auth.oidc.audience` | the client ID | Audience bearer access tokens must carry. |
+| `auth.oidc.scopes` | `openid email profile offline_access` | Scopes requested at login. `offline_access` provides the refresh token sessions need. |
+| `auth.oidc.groups.claim` | `groups` | Claim holding the user's groups (a string array or a single string). |
+| `auth.oidc.groups.filter` | — | Keep only groups starting with this prefix, for example `rag-`. Use it when users belong to many groups: the session cookie must stay under 4 KB. |
+| `auth.admin.groups` | — | Comma-separated groups whose members are administrators. Without OpenFGA (below), only administrators are admitted remotely. |
+| `auth.openfga.api.url` | — | OpenFGA API URL. Setting it enables per-team authorization: see [Teams and permissions](#teams-and-permissions). |
+| `auth.openfga.store.id` | — | OpenFGA store ID. Required with `auth.openfga.api.url`. |
+
+Secrets come from the environment, never from the file:
+
+- `OIDC_CLIENT_SECRET` (required): the OAuth client secret.
+- `RAG_SESSION_KEY` (optional): 32 random bytes, base64, used to encrypt session cookies. When
+  unset, `ragd` generates one under `$RAG_STATE_DIR/ragd/session.key`. Set it from a secret so
+  sessions survive a pod being rescheduled onto fresh storage.
+- `OPENFGA_API_TOKEN` (required with `auth.openfga.api.url`): the OpenFGA API token.
+
+**Fails closed.** With `api.remote.enabled=true`, `ragd` starts the remote listener only if
+`api.remote.url` is `https://`, the issuer, client ID, client secret and at least one admin group
+are set. Otherwise it logs why, reports it under `ragd.listeners.remote` in `GET /1.0/status`
+(and on the UI's Status page), and keeps serving the socket and loopback listeners. Until OIDC discovery
+succeeds, remote requests get `503`; discovery is retried in the background.
+
+**OAuth client registration.** Register a confidential client with:
+
+- redirect URI `<api.remote.url>/oidc/callback`;
+- post-logout redirect URI `<api.remote.url>/oidc/login?logged_out=1`;
+- **JWT access tokens** (for Ory Hydra, `access_token_strategy: jwt`). `ragd` verifies bearer
+  tokens locally and rejects opaque ones with a message saying so.
+
+**Signing in.** Browsers are sent to the IdP on their first API call and come back with an
+encrypted, `HttpOnly`, `Secure` session cookie valid for at most 8 hours. *Sign out* ends the
+session (and the IdP session, when the IdP has an end-session endpoint) and returns to the IdP
+login form. API clients send `Authorization: Bearer <JWT access token>` instead; the localhost
+token is never accepted remotely.
+
+**Revocation window.** Removing someone from a group at the IdP takes effect at their next
+request more than 10 minutes after their session was last refreshed, or when their bearer token
+expires (IdP policy).
+
+**What remote users see.** Operations, the events stream and saved chats are scoped to their
+owner: users see their own, administrators see every operation (but not other users' chats).
+Google Drive and the config endpoints are restricted to administrators. Remote users cannot name
+daemon-local paths (`input_dir` on import, `output_dir` on export); they upload and download
+archives instead. Every mutating remote request is logged with the user's issuer and subject.
+
+**Egress guard.** URL, GitHub and Gitea ingest and repository preview started by remote users
+refuse to connect to loopback, private (RFC 1918, `fc00::/7`), shared (RFC 6598), link-local
+(including `169.254.169.254`), unspecified and multicast addresses, on every redirect hop.
+Allow an internal source, such as a self-hosted Gitea, with `api.remote.egress.allow`, for example
+`gitea.internal,10.20.0.0/16`. Remote-triggered fetches do not use `HTTP(S)_PROXY`.
+
+**Shared backend accounts.** `ragd` still reaches OpenSearch, the inference server and Tika with
+one service account each, so `ragd` is the only place access is enforced. Keep those services
+reachable from `ragd` only, and restrict the remote port to the ingress with a NetworkPolicy.
+
+### Teams and permissions
+
+With `auth.openfga.api.url`, `auth.openfga.store.id` and `OPENFGA_API_TOKEN` set, every
+authenticated remote user is admitted, and each request is checked against an
+[OpenFGA](https://openfga.dev) store. Knowledge bases belong to teams, and teams curate their own
+bases. The OpenFGA server is external; in the charmed deployment it comes from the `openfga`
+relation.
+
+| OIDC | OpenFGA | Remote users admitted |
+|---|---|---|
+| off | — | none (local use only) |
+| on | off | administrators only |
+| on | on | everyone, each request authorized |
+
+**Roles.**
+
+| Role | Grants |
+|---|---|
+| team `maintainer` | manage the team and its grants; create, delete and export the team's bases; manage their grants |
+| team `curator` | ingest into and forget sources from every base of the team, and set labels |
+| team `member` | search and chat with every base of the team |
+| base `editor` | the *knowledge-editor* role on one base: ingest, forget sources, set labels |
+| base `viewer` | search, chat and list sources on one base |
+| instance `rfp_answerer` | run answer batches and analysis (on bases the user can view) |
+| instance `prompt_editor` | edit prompt templates and variants |
+| instance `team_creator` | create teams (the creator becomes the maintainer) |
+
+A base the user cannot view is treated as nonexistent: it is left out of listings and every
+route for it answers `404`. A base they can view but lack the role for answers `403`, naming the
+role. A search, chat question or answer batch naming a hidden base fails as a whole, naming it,
+rather than silently returning partial results.
+
+**Subjects.** Grants name a subject:
+
+| Subject | Means |
+|---|---|
+| `group:<name>` | members of an IdP group (from the token's groups claim) |
+| `user:<sub>` | one OIDC subject |
+| `team:<team>` | every member of a team (base `editor`/`viewer` and `rfp_answerer` only) |
+| `*` | every authenticated user (base `viewer` only) |
+
+Group membership is never copied into OpenFGA: it is read from the token on every request.
+
+**Administrators** (members of `auth.admin.groups`, and every local caller: the socket, the
+loopback UI and charm actions) bypass OpenFGA entirely. They are not modeled in the store, so
+they cannot be scoped down: keep `auth.admin.groups` small. They are the only ones who see bases
+with no team, edit the config, use Google Drive, initialize the knowledge engine and grant
+instance roles.
+
+**Revocation.** A grant revoked through the API applies at the next request, and in a chat
+session at the next question. A group removed at the IdP applies at the next token or session
+refresh (see the revocation window above).
+
+**Adopting existing bases.** Bases created before OpenFGA was enabled have no team: only
+administrators see them (`"team": null`). Assign each to a team:
+
+```bash
+curl --unix-socket "$SOCK" -X PUT http://ragd/1.0/knowledge/legacy-docs/team -d '{"team":"docs"}'
+```
+
+**Getting started.**
+
+```bash
+# As an administrator: create a team with its maintainers, and let a group create teams.
+curl … -X POST /1.0/teams -d '{"name":"docs","maintainers":["group:rag-docs-leads"]}'
+curl … -X POST /1.0/grants -d '{"relation":"team_creator","subject":"group:rag-leads"}'
+# As a maintainer of docs: let a group curate, and one person edit a single base.
+curl … -X POST /1.0/teams/docs/grants -d '{"relation":"curator","subject":"group:rag-docs"}'
+curl … -X POST /1.0/knowledge/ubuntu-docs/grants -d '{"relation":"editor","subject":"user:<sub>"}'
+```
+
+Responses tell clients what the caller can do: `identity.capabilities` in `GET /1.0`, `team` and
+`access` (`view`, `edit`, `manage`) on each base, and `access` (`maintain`, `curate`) on each team.
+These are hints for hiding controls; every rule is enforced on the server. The `teams` API
+extension is advertised only while OpenFGA is enabled.
+
+**Fails closed.** An incomplete OpenFGA configuration, or a model that cannot be written at
+startup, keeps the remote listener down, with the reason in `GET /1.0/status`. `ragd` writes its
+own authorization model to the store and pins every check to it. If OpenFGA becomes unreachable,
+non-admin requests get `503`, never a fallback; administrators and local callers keep working,
+except for changes that must write to OpenFGA (creating a base, team and grant changes).
+
+**Partial failures.** If a base's grants cannot be removed when it is deleted, the leftover grants
+reserve its name: creating a base with that name answers `409` until an administrator deletes the
+name again, which removes them.
+
 ## Knowledge base management
 
 The `knowledge` command (alias `k`) manages the OpenSearch-backed knowledge bases used for
@@ -263,12 +470,13 @@ wiki-rag                                           wiki-rag                     
 Create a new, empty knowledge base index.
 
 ```
-rag-cli.rag knowledge create <knowledge_base_name> [--label <label>]
+rag-cli.rag knowledge create <knowledge_base_name> [--label <label>] [--team <team>]
 ```
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--label` | `-l` | _(convention)_ | Default knowledge label for sources ingested into this base |
+| `--team` | | — | Team that owns the new base. Requires `ragd` with OpenFGA authorization ([Teams and permissions](#teams-and-permissions)); otherwise it fails with "authorization is not configured" |
 
 The name must be a short identifier (letters, numbers, hyphens). It is used as a suffix for the
 underlying OpenSearch index name.
@@ -782,6 +990,7 @@ rag-cli.rag knowledge import [knowledge_base_name] (--input <path> | --url <gdri
 | `--url` | `-u` | one of two | Google Drive folder or file URL to import from |
 | `--all` | | No | Import all archives from a Drive folder without interactive selection |
 | `--force` | | No | Overwrite even if the target index already contains documents |
+| `--team` | | No | Team that owns the imported base. Needs `--input`, an explicit `[knowledge_base_name]`, and `ragd` with OpenFGA authorization; the team is checked before the import and assigned after it |
 
 `--input` and `--url` are mutually exclusive.
 

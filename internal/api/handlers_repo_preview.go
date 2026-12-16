@@ -56,6 +56,8 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Fetches by remote principals go through the egress guard.
+	ctx := s.egressContext(r.Context(), principalOf(r))
 	var entries []processing.RepoEntry
 	var truncated bool
 	switch req.Type {
@@ -70,7 +72,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "GitHub ingestion requires the GITHUB_TOKEN environment variable")
 			return
 		}
-		entries, truncated, err = processing.ListGitHubRepoFiles(owner, repo, req.Branch, req.Path, req.Extensions, token)
+		entries, truncated, err = processing.ListGitHubRepoFiles(ctx, owner, repo, req.Branch, req.Path, req.Extensions, token)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
 			return
@@ -86,7 +88,7 @@ func (s *Server) handleRepoPreview(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "Gitea ingestion requires the GITEA_TOKEN environment variable")
 			return
 		}
-		entries, truncated, err = processing.ListGiteaRepoFiles(baseURL, owner, repo, req.Branch, req.Path, req.Extensions, token)
+		entries, truncated, err = processing.ListGiteaRepoFiles(ctx, baseURL, owner, repo, req.Branch, req.Path, req.Extensions, token)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "listing repository files: "+err.Error())
 			return

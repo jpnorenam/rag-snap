@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -225,7 +226,7 @@ func (cmd *knowledgeCommand) listCommand() *cobra.Command {
 }
 
 func (cmd *knowledgeCommand) createCommand() *cobra.Command {
-	var labelFlag string
+	var labelFlag, teamFlag string
 
 	cobraCmd := &cobra.Command{
 		Use:   "create <knowledge_base_name>",
@@ -234,7 +235,10 @@ func (cmd *knowledgeCommand) createCommand() *cobra.Command {
 			"Use --label to set the base's default knowledge label; sources ingested\n" +
 			"without an explicit label inherit it. Without --label, the default follows\n" +
 			"the naming convention ('upstream' for names containing \"upstream\", else\n" +
-			"'canonical'). Define what labels mean to the LLM in your prompt variants.",
+			"'canonical'). Define what labels mean to the LLM in your prompt variants.\n\n" +
+			"Use --team to make a team own the new base. Teams exist only when the\n" +
+			"ragd daemon runs with OpenFGA authorization (the charmed deployment);\n" +
+			"otherwise --team fails with \"authorization is not configured\".",
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			knowledgeBaseName := args[0]
@@ -246,11 +250,14 @@ func (cmd *knowledgeCommand) createCommand() *cobra.Command {
 			}
 
 			if dc := daemonClient(cmd.Context); dc != nil {
-				if _, err := dc.CreateKnowledge(context.Background(), knowledgeBaseName, labelFlag); err != nil {
+				if _, err := dc.CreateKnowledge(context.Background(), knowledgeBaseName, labelFlag, teamFlag); err != nil {
 					return err
 				}
 				fmt.Printf("Knowledge base '%s' created successfully.\n", knowledgeBaseName)
 				return nil
+			}
+			if teamFlag != "" {
+				return errTeamNeedsDaemon
 			}
 
 			indexName := knowledge.FullIndexName(knowledgeBaseName)
@@ -276,9 +283,14 @@ func (cmd *knowledgeCommand) createCommand() *cobra.Command {
 	}
 
 	cobraCmd.Flags().StringVarP(&labelFlag, "label", "l", "", "Default knowledge label for sources ingested into this base")
+	cobraCmd.Flags().StringVar(&teamFlag, "team", "", "Team that owns the new base (requires ragd with OpenFGA authorization)")
 
 	return cobraCmd
 }
+
+// errTeamNeedsDaemon is returned for --team without a running ragd daemon:
+// teams live in the daemon's OpenFGA store.
+var errTeamNeedsDaemon = fmt.Errorf("--team requires the ragd daemon with OpenFGA authorization: authorization is not configured")
 
 func (cmd *knowledgeCommand) labelCommand() *cobra.Command {
 	var applyToExisting bool
@@ -1043,6 +1055,7 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 		kbName   string
 		all      bool
 		force    bool
+		team     string
 	)
 
 	cobraCmd := &cobra.Command{
@@ -1057,7 +1070,10 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 			"On first use with --url, you will be prompted to authenticate with your\n" +
 			"Google account via a browser. The token is cached for subsequent runs.\n\n" +
 			"If [kb-name] is omitted, the name stored in the export manifest is used.\n" +
-			"Provide [kb-name] to restore under a different name.",
+			"Provide [kb-name] to restore under a different name.\n\n" +
+			"Use --team (with --input and [kb-name]) to make a team own the imported\n" +
+			"base. It requires the ragd daemon with OpenFGA authorization; the team is\n" +
+			"checked before the import starts and assigned once it finishes.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			// Exactly one source must be provided.
@@ -1075,6 +1091,26 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 
 			ctx := context.Background()
 
+			// --team: the import itself runs here, so the daemon assigns the
+			// team afterwards. Check up front that the daemon has teams and that
+			// this one exists, so a bad team never leaves an unassigned base.
+			var dc *apiclient.Client
+			if team != "" {
+				if driveURL != "" || kbName == "" {
+					return fmt.Errorf("--team needs --input and an explicit [kb-name]")
+				}
+				if dc = daemonClient(cmd.Context); dc == nil {
+					return errTeamNeedsDaemon
+				}
+				teams, err := dc.ListTeams(ctx)
+				if err != nil {
+					return err
+				}
+				if !slices.ContainsFunc(teams, func(t apiclient.Team) bool { return t.Name == team }) {
+					return fmt.Errorf("team not found: %s", team)
+				}
+			}
+
 			// ── Local import ────────────────────────────────────────────────
 			// Import runs client-side even when the daemon is enabled: it reads
 			// the export directory/archive from the user's filesystem, which the
@@ -1087,10 +1123,19 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 			}
 
 			if inputDir != "" {
-				return knowledge.ImportKnowledgeBase(ctx, client, kbName, knowledge.ImportOptions{
+				if err := knowledge.ImportKnowledgeBase(ctx, client, kbName, knowledge.ImportOptions{
 					InputDir: inputDir,
 					Force:    force,
-				})
+				}); err != nil {
+					return err
+				}
+				if team != "" {
+					if err := dc.SetKnowledgeTeam(ctx, kbName, team); err != nil {
+						return fmt.Errorf("knowledge base %q was imported, but assigning it to team %q failed: %w", kbName, team, err)
+					}
+					fmt.Printf("Knowledge base '%s' is owned by team '%s'.\n", kbName, team)
+				}
+				return nil
 			}
 
 			// ── Google Drive import ──────────────────────────────────────────
@@ -1173,6 +1218,7 @@ func (cmd *knowledgeCommand) importCommand() *cobra.Command {
 	cobraCmd.Flags().StringVarP(&driveURL, "url", "u", "", "Google Drive folder or file URL to import from")
 	cobraCmd.Flags().BoolVar(&all, "all", false, "Import all archives from a Drive folder without prompting")
 	cobraCmd.Flags().BoolVar(&force, "force", false, "Overwrite even if the target index is non-empty")
+	cobraCmd.Flags().StringVar(&team, "team", "", "Team that owns the imported base (requires ragd with OpenFGA authorization, --input and [kb-name])")
 
 	return cobraCmd
 }

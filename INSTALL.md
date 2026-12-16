@@ -97,7 +97,7 @@ sudo snap install rag-cli --channel edge
 Or build and install locally:
 
 ```bash
-snapcraft -v
+SNAPCRAFT_BUILD_INFO=1 snapcraft pack -v
 sudo snap install --dangerous ./rag-cli_*.snap
 ```
 

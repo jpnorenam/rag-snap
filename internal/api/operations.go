@@ -36,6 +36,13 @@ type Operation struct {
 	mayCancel   bool
 	errMsg      string
 
+	// ownerKey is principalKey of the creating principal; ownerKind and
+	// ownerName are its kind and display name, the only owner details the API
+	// exposes (never the subject or its hash).
+	ownerKey  string
+	ownerKind PrincipalKind
+	ownerName string
+
 	cancel context.CancelFunc
 	runCtx context.Context // cancelled on shutdown or a DELETE cancel request
 	done   chan struct{}   // closed once the operation reaches a terminal state
@@ -62,6 +69,13 @@ type operationView struct {
 	Metadata    map[string]any      `json:"metadata"`
 	MayCancel   bool                `json:"may_cancel"`
 	Err         string              `json:"err"`
+	Owner       operationOwner      `json:"owner"`
+}
+
+// operationOwner is the owner shown in an operation: its kind and display name.
+type operationOwner struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 // url returns the operation's canonical API URL.
@@ -98,6 +112,7 @@ func (op *Operation) viewLocked() operationView {
 		Metadata:    meta,
 		MayCancel:   op.mayCancel,
 		Err:         op.errMsg,
+		Owner:       operationOwner{Kind: string(op.ownerKind), Name: op.ownerName},
 	}
 }
 
@@ -175,9 +190,9 @@ func newUUID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// create registers a new operation in the given class and publishes its
-// creation event. The operation starts in the Pending state.
-func (r *operations) create(class, description string, resources map[string][]string, mayCancel bool) (*Operation, error) {
+// create registers a new operation owned by owner in the given class and
+// publishes its creation event. The operation starts in the Pending state.
+func (r *operations) create(owner Principal, class, description string, resources map[string][]string, mayCancel bool) (*Operation, error) {
 	id, err := newUUID()
 	if err != nil {
 		return nil, err
@@ -195,6 +210,9 @@ func (r *operations) create(class, description string, resources map[string][]st
 		metadata:    map[string]any{},
 		mayCancel:   mayCancel,
 		done:        make(chan struct{}),
+		ownerKey:    principalKey(owner),
+		ownerKind:   owner.Kind,
+		ownerName:   owner.Name,
 	}
 	r.mu.Lock()
 	r.byID[id] = op
@@ -208,8 +226,8 @@ func (r *operations) create(class, description string, resources map[string][]st
 // request, and the operation so it can report progress. The operation is marked
 // Success when fn returns nil, Failure on error, and Cancelled if the context
 // was cancelled by a cancel request.
-func (r *operations) runTask(description string, resources map[string][]string, mayCancel bool, fn func(ctx context.Context, op *Operation) error) (*Operation, error) {
-	op, err := r.create(operationClassTask, description, resources, mayCancel)
+func (r *operations) runTask(owner Principal, description string, resources map[string][]string, mayCancel bool, fn func(ctx context.Context, op *Operation) error) (*Operation, error) {
+	op, err := r.create(owner, operationClassTask, description, resources, mayCancel)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +260,8 @@ func (r *operations) runTask(description string, resources map[string][]string, 
 // (Success on nil, Cancelled if the context was cancelled, Failure otherwise).
 // A one-time secret is generated and returned so the handler can advertise the
 // connect URL.
-func (r *operations) createWebsocket(description string, resources map[string][]string, onConnect func(ctx context.Context, conn *websocket.Conn) error) (*Operation, error) {
-	op, err := r.create(operationClassWebsocket, description, resources, true)
+func (r *operations) createWebsocket(owner Principal, description string, resources map[string][]string, onConnect func(ctx context.Context, conn *websocket.Conn) error) (*Operation, error) {
+	op, err := r.create(owner, operationClassWebsocket, description, resources, true)
 	if err != nil {
 		return nil, err
 	}
@@ -315,13 +333,26 @@ func (r *operations) get(id string) *Operation {
 	return r.byID[id]
 }
 
-// list returns a snapshot view of all current operations.
-func (r *operations) list() []operationView {
+// getFor returns the operation with the given id if viewer may see it (its
+// owner or an administrator), or nil. Unknown and foreign operations are
+// indistinguishable, so operation IDs cannot be probed.
+func (r *operations) getFor(viewer Principal, id string) *Operation {
+	op := r.get(id)
+	if op == nil || !canSee(viewer, op.ownerKey) {
+		return nil
+	}
+	return op
+}
+
+// list returns a snapshot view of the current operations viewer may see.
+func (r *operations) list(viewer Principal) []operationView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	views := make([]operationView, 0, len(r.byID))
 	for _, op := range r.byID {
-		views = append(views, op.view())
+		if canSee(viewer, op.ownerKey) {
+			views = append(views, op.view())
+		}
 	}
 	return views
 }
@@ -387,5 +418,6 @@ func (r *operations) publish(op *Operation) {
 		Type:      eventTypeOperation,
 		Timestamp: time.Now(),
 		Metadata:  op.view(),
+		owner:     op.ownerKey,
 	})
 }
