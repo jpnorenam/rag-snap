@@ -128,16 +128,39 @@ func (c *Client) ListKapaSourceGroups(ctx context.Context) (*KapaSourceGroups, e
 // CreateKnowledge creates a knowledge base by name. defaultLabel optionally
 // sets the base's default knowledge label; empty leaves the convention-derived
 // default in place.
-func (c *Client) CreateKnowledge(ctx context.Context, name, defaultLabel string) (*KnowledgeBase, error) {
+func (c *Client) CreateKnowledge(ctx context.Context, name, defaultLabel, team string) (*KnowledgeBase, error) {
 	var kb KnowledgeBase
 	body := map[string]string{"name": name}
 	if defaultLabel != "" {
 		body["default_label"] = defaultLabel
 	}
+	if team != "" {
+		body["team"] = team
+	}
 	if err := c.Sync(ctx, "POST", "/1.0/knowledge", body, &kb); err != nil {
 		return nil, err
 	}
 	return &kb, nil
+}
+
+// Team is a team as listed by the daemon (OpenFGA authorization only).
+type Team struct {
+	Name string `json:"name"`
+}
+
+// ListTeams lists the teams the caller is a member of (all of them for an
+// administrator). The daemon answers 400 when authorization is not configured.
+func (c *Client) ListTeams(ctx context.Context) ([]Team, error) {
+	var teams []Team
+	if err := c.Sync(ctx, "GET", "/1.0/teams", nil, &teams); err != nil {
+		return nil, err
+	}
+	return teams, nil
+}
+
+// SetKnowledgeTeam assigns a knowledge base to a team (administrators only).
+func (c *Client) SetKnowledgeTeam(ctx context.Context, name, team string) error {
+	return c.Sync(ctx, "PUT", "/1.0/knowledge/"+name+"/team", map[string]string{"team": team}, nil)
 }
 
 // GetKnowledge returns a single knowledge base's detail.

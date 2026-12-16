@@ -13,6 +13,7 @@ import (
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/internal/authz"
 	"github.com/jpnorenam/rag-snap/internal/buildinfo"
 	"github.com/jpnorenam/rag-snap/internal/chatstore"
 	"github.com/jpnorenam/rag-snap/internal/webui"
@@ -96,6 +97,12 @@ type Server struct {
 	remoteSt  remoteState
 	remoteSrv *http.Server
 	oidc      *oidcAuth
+	// authz is the OpenFGA client, pinned to the embedded model, when
+	// authorization is enabled and the remote listener started; nil otherwise
+	// (then only administrators reach the API, see admitRemote).
+	authz *authz.Client
+	// authzHTTPClient overrides the client used to reach OpenFGA (tests).
+	authzHTTPClient *http.Client
 	// oidcHTTPClient overrides the client used to reach the IdP (tests).
 	oidcHTTPClient *http.Client
 	// egressClient is the guarded client for fetches by remote principals,
@@ -353,107 +360,131 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 // registerAPI registers the /1.0/... handlers on mux. It is called from
 // routes() (unix socket), loopbackRoutes() (loopback listener) and
 // remoteRoutes() (remote listener) so the transports always expose an identical
-// API surface and can never drift. Instance-wide surfaces (the Drive connection
-// and the config) use requireAdmin, which only ever restricts OIDC principals:
-// local principals are always administrators.
-func (s *Server) registerAPI(mux *http.ServeMux) {
+// API surface and can never drift.
+//
+// Every route is registered through apiRoutes.handle with its authorization
+// rule (see authorization.go and the rest-api-authorization spec): the rule
+// only ever restricts OIDC principals, since local principals are always
+// administrators. It returns the rules, which TestEveryRouteHasARule checks
+// against what was registered.
+func (s *Server) registerAPI(mux routeMux) map[string]rule {
+	a := &apiRoutes{s: s, mux: mux}
 	// Server info.
-	mux.HandleFunc("GET /1.0", s.requireAuth(s.handleServerInfo))
-	mux.HandleFunc("GET /1.0/{$}", s.requireAuth(s.handleServerInfo))
+	a.handle("GET /1.0", authenticated(), s.handleServerInfo)
+	a.handle("GET /1.0/{$}", authenticated(), s.handleServerInfo)
 
 	// Operations & events.
-	mux.HandleFunc("GET /1.0/operations", s.requireAuth(s.handleOperationsList))
-	mux.HandleFunc("GET /1.0/operations/{id}", s.requireAuth(s.handleOperationGet))
-	mux.HandleFunc("DELETE /1.0/operations/{id}", s.requireAuth(s.handleOperationDelete))
-	mux.HandleFunc("GET /1.0/operations/{id}/wait", s.requireAuth(s.handleOperationWait))
-	mux.HandleFunc("GET /1.0/operations/{id}/websocket", s.requireAuth(s.handleChatConnect))
-	mux.HandleFunc("GET /1.0/events", s.requireAuth(s.handleEvents))
+	a.handle("GET /1.0/operations", authenticated(), s.handleOperationsList)
+	a.handle("GET /1.0/operations/{id}", authenticated(), s.handleOperationGet)
+	a.handle("DELETE /1.0/operations/{id}", authenticated(), s.handleOperationDelete)
+	a.handle("GET /1.0/operations/{id}/wait", authenticated(), s.handleOperationWait)
+	a.handle("GET /1.0/operations/{id}/websocket", authenticated(), s.handleChatConnect)
+	a.handle("GET /1.0/events", authenticated(), s.handleEvents)
 
 	// Knowledge bases.
-	mux.HandleFunc("GET /1.0/knowledge", s.requireAuth(s.handleKnowledgeList))
-	mux.HandleFunc("POST /1.0/knowledge", s.requireAuth(s.handleKnowledgeCreate))
-	mux.HandleFunc("POST /1.0/knowledge/import", s.requireAuth(s.handleKnowledgeImport))
-	mux.HandleFunc("GET /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgeGet))
-	mux.HandleFunc("PATCH /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgePatch))
-	mux.HandleFunc("DELETE /1.0/knowledge/{name}", s.requireAuth(s.handleKnowledgeDelete))
-	mux.HandleFunc("POST /1.0/knowledge/{name}/export", s.requireAuth(s.handleKnowledgeExport))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/export/{opId}/archive", s.requireAuth(s.handleKnowledgeExportDownload))
+	a.handle("GET /1.0/knowledge", customRule(), s.handleKnowledgeList)
+	a.handle("POST /1.0/knowledge", customRule(), s.handleKnowledgeCreate)
+	a.handle("POST /1.0/knowledge/import", customRule(), s.handleKnowledgeImport)
+	a.handle("GET /1.0/knowledge/{name}", onKB(authz.RelViewer), s.handleKnowledgeGet)
+	a.handle("PATCH /1.0/knowledge/{name}", onKB(authz.RelEditor), s.handleKnowledgePatch)
+	a.handle("DELETE /1.0/knowledge/{name}", onKB(authz.RelManager), s.handleKnowledgeDelete)
+	a.handle("POST /1.0/knowledge/{name}/export", onKB(authz.RelManager), s.handleKnowledgeExport)
+	a.handle("GET /1.0/knowledge/{name}/export/{opId}/archive", onKB(authz.RelManager), s.handleKnowledgeExportDownload)
+
+	// Knowledge-base grants and team assignment (OpenFGA authorization).
+	a.handle("GET /1.0/knowledge/{name}/grants", onKB(authz.RelViewer), s.handleKnowledgeGrantsList)
+	a.handle("POST /1.0/knowledge/{name}/grants", onKB(authz.RelManager), s.handleKnowledgeGrantAdd)
+	a.handle("DELETE /1.0/knowledge/{name}/grants", onKB(authz.RelManager), s.handleKnowledgeGrantRemove)
+	a.handle("PUT /1.0/knowledge/{name}/team", adminRule(), s.handleKnowledgeTeamAssign)
 
 	// Google Drive import (OAuth lifecycle, resolution, and archive import).
-	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", s.requireAdmin(s.handleGdriveStatus))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", s.requireAdmin(s.handleGdriveConnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAdmin(s.handleGdriveDisconnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAdmin(s.handleGdriveResolve))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAdmin(s.handleGdriveImport))
+	a.handle("GET /1.0/knowledge/gdrive/status", adminRule(), s.handleGdriveStatus)
+	a.handle("POST /1.0/knowledge/gdrive/connect", adminRule(), s.handleGdriveConnect)
+	a.handle("POST /1.0/knowledge/gdrive/disconnect", adminRule(), s.handleGdriveDisconnect)
+	a.handle("POST /1.0/knowledge/gdrive/resolve", adminRule(), s.handleGdriveResolve)
+	a.handle("POST /1.0/knowledge/gdrive/import", adminRule(), s.handleGdriveImport)
 
 	// Sources.
-	mux.HandleFunc("POST /1.0/knowledge/repo-preview", s.requireAuth(s.handleRepoPreview))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesList))
-	mux.HandleFunc("POST /1.0/knowledge/{name}/sources", s.requireAuth(s.handleSourcesIngest))
-	mux.HandleFunc("GET /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceGet))
-	mux.HandleFunc("DELETE /1.0/knowledge/{name}/sources/{id}", s.requireAuth(s.handleSourceDelete))
+	a.handle("POST /1.0/knowledge/repo-preview", authenticated(), s.handleRepoPreview)
+	a.handle("GET /1.0/knowledge/{name}/sources", onKB(authz.RelViewer), s.handleSourcesList)
+	a.handle("POST /1.0/knowledge/{name}/sources", onKB(authz.RelEditor), s.handleSourcesIngest)
+	a.handle("GET /1.0/knowledge/{name}/sources/{id}", onKB(authz.RelViewer), s.handleSourceGet)
+	a.handle("DELETE /1.0/knowledge/{name}/sources/{id}", onKB(authz.RelEditor), s.handleSourceDelete)
 
 	// Search and engine init.
-	mux.HandleFunc("POST /1.0/search", s.requireAuth(s.handleSearch))
-	mux.HandleFunc("POST /1.0/knowledge-engine", s.requireAuth(s.handleEngineInit))
-	mux.HandleFunc("GET /1.0/knowledge-engine/models", s.requireAuth(s.handleEngineModelsList))
-	mux.HandleFunc("DELETE /1.0/knowledge-engine/models/{id}", s.requireAuth(s.handleEngineModelDelete))
+	a.handle("POST /1.0/search", customRule(), s.handleSearch)
+	a.handle("POST /1.0/knowledge-engine", adminRule(), s.handleEngineInit)
+	a.handle("GET /1.0/knowledge-engine/models", adminRule(), s.handleEngineModelsList)
+	a.handle("DELETE /1.0/knowledge-engine/models/{id}", adminRule(), s.handleEngineModelDelete)
 
 	// kapa.ai (a peer retrieval source, not a local knowledge base, so it is not
 	// nested under /1.0/knowledge/{name} where a literal segment would shadow a
 	// knowledge base of that name).
-	mux.HandleFunc("GET /1.0/kapa/source-groups", s.requireAuth(s.handleKapaSourceGroups))
+	a.handle("GET /1.0/kapa/source-groups", authenticated(), s.handleKapaSourceGroups)
 
 	// Chat (interactive websocket session).
-	mux.HandleFunc("POST /1.0/chat", s.requireAuth(s.handleChatStart))
+	a.handle("POST /1.0/chat", customRule(), s.handleChatStart)
 
 	// Saved chats (local history: list/search, get, delete).
-	mux.HandleFunc("GET /1.0/chats", s.requireAuth(s.handleChatsList))
-	mux.HandleFunc("GET /1.0/chats/{id}", s.requireAuth(s.handleChatGet))
-	mux.HandleFunc("DELETE /1.0/chats/{id}", s.requireAuth(s.handleChatDelete))
+	a.handle("GET /1.0/chats", authenticated(), s.handleChatsList)
+	a.handle("GET /1.0/chats/{id}", authenticated(), s.handleChatGet)
+	a.handle("DELETE /1.0/chats/{id}", authenticated(), s.handleChatDelete)
 
 	// Batch answering (prepared manifest, async operation).
-	mux.HandleFunc("POST /1.0/answer/batch", s.requireAuth(s.handleAnswerBatch))
+	a.handle("POST /1.0/answer/batch", customRule(), s.handleAnswerBatch)
 	// Building a manifest from a document (Tika extraction + optional LLM
 	// refinement, async operation). Does not persist or run the manifest.
-	mux.HandleFunc("POST /1.0/answer/build", s.requireAuth(s.handleAnswerBuild))
+	a.handle("POST /1.0/answer/build", onInstance(authz.RelRFPAnswerer), s.handleAnswerBuild)
 	// Column-scoped extraction for spreadsheet/CSV builds: extract questions
 	// from a chosen column of tables staged by POST /1.0/answer/build.
-	mux.HandleFunc("POST /1.0/answer/build/extract", s.requireAuth(s.handleAnswerBuildExtract))
+	a.handle("POST /1.0/answer/build/extract", onInstance(authz.RelRFPAnswerer), s.handleAnswerBuildExtract)
 
 	// RFP analysis: triage an uploaded document set, then generate a complete
 	// manifest from the staged conveyance. Two passes for the same reason the build
 	// path has two — the interview between them is conditioned on what triage found.
-	mux.HandleFunc("POST /1.0/answer/analyze", s.requireAuth(s.handleAnswerAnalyze))
-	mux.HandleFunc("POST /1.0/answer/analyze/generate", s.requireAuth(s.handleAnswerAnalyzeGenerate))
-	mux.HandleFunc("POST /1.0/answer/analyze/sheets", s.requireAuth(s.handleAnswerAnalyzeSheets))
+	a.handle("POST /1.0/answer/analyze", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyze)
+	a.handle("POST /1.0/answer/analyze/generate", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyzeGenerate)
+	a.handle("POST /1.0/answer/analyze/sheets", onInstance(authz.RelRFPAnswerer), s.handleAnswerAnalyzeSheets)
 
 	// Check a manifest without running it. Synchronous: no model call, no run.
-	mux.HandleFunc("POST /1.0/answer/check", s.requireAuth(s.handleAnswerCheck))
+	a.handle("POST /1.0/answer/check", onInstance(authz.RelRFPAnswerer), s.handleAnswerCheck)
 
 	// Prompt slots (daemon-owned; seed chat sessions and batch runs). The
 	// slot-level endpoints keep their pre-variants semantics; the nested variant
 	// endpoints add named variants and version history on the generation slots.
-	mux.HandleFunc("GET /1.0/prompts", s.requireAuth(s.handlePromptsList))
-	mux.HandleFunc("GET /1.0/prompts/{name}", s.requireAuth(s.handlePromptGet))
-	mux.HandleFunc("PUT /1.0/prompts/{name}", s.requireAuth(s.handlePromptUpdate))
-	mux.HandleFunc("DELETE /1.0/prompts/{name}", s.requireAuth(s.handlePromptReset))
-	mux.HandleFunc("PATCH /1.0/prompts/{slot}", s.requireAuth(s.handleSlotActivate))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants", s.requireAuth(s.handleVariantsList))
-	mux.HandleFunc("POST /1.0/prompts/{slot}/variants", s.requireAuth(s.handleVariantCreate))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantGet))
-	mux.HandleFunc("PUT /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantUpdate))
-	mux.HandleFunc("DELETE /1.0/prompts/{slot}/variants/{name}", s.requireAuth(s.handleVariantDelete))
-	mux.HandleFunc("GET /1.0/prompts/{slot}/variants/{name}/versions", s.requireAuth(s.handleVariantVersions))
-	mux.HandleFunc("POST /1.0/prompts/{slot}/variants/{name}/restore", s.requireAuth(s.handleVariantRestore))
+	a.handle("GET /1.0/prompts", authenticated(), s.handlePromptsList)
+	a.handle("GET /1.0/prompts/{name}", authenticated(), s.handlePromptGet)
+	a.handle("PUT /1.0/prompts/{name}", onInstance(authz.RelPromptEditor), s.handlePromptUpdate)
+	a.handle("DELETE /1.0/prompts/{name}", onInstance(authz.RelPromptEditor), s.handlePromptReset)
+	a.handle("PATCH /1.0/prompts/{slot}", onInstance(authz.RelPromptEditor), s.handleSlotActivate)
+	a.handle("GET /1.0/prompts/{slot}/variants", authenticated(), s.handleVariantsList)
+	a.handle("POST /1.0/prompts/{slot}/variants", onInstance(authz.RelPromptEditor), s.handleVariantCreate)
+	a.handle("GET /1.0/prompts/{slot}/variants/{name}", authenticated(), s.handleVariantGet)
+	a.handle("PUT /1.0/prompts/{slot}/variants/{name}", onInstance(authz.RelPromptEditor), s.handleVariantUpdate)
+	a.handle("DELETE /1.0/prompts/{slot}/variants/{name}", onInstance(authz.RelPromptEditor), s.handleVariantDelete)
+	a.handle("GET /1.0/prompts/{slot}/variants/{name}/versions", authenticated(), s.handleVariantVersions)
+	a.handle("POST /1.0/prompts/{slot}/variants/{name}/restore", onInstance(authz.RelPromptEditor), s.handleVariantRestore)
 
 	// Service status (live probes of the three backends plus the daemon itself).
-	mux.HandleFunc("GET /1.0/status", s.requireAuth(s.handleStatus))
+	a.handle("GET /1.0/status", authenticated(), s.handleStatus)
 
 	// Configuration (snapctl-backed; writes land in the user layer).
-	mux.HandleFunc("GET /1.0/config", s.requireAdmin(s.handleConfigList))
-	mux.HandleFunc("PUT /1.0/config/{key}", s.requireAdmin(s.handleConfigSet))
-	mux.HandleFunc("DELETE /1.0/config/{key}", s.requireAdmin(s.handleConfigUnset))
+	a.handle("GET /1.0/config", adminRule(), s.handleConfigList)
+	a.handle("PUT /1.0/config/{key}", adminRule(), s.handleConfigSet)
+	a.handle("DELETE /1.0/config/{key}", adminRule(), s.handleConfigUnset)
+
+	// Teams and instance roles (OpenFGA authorization; 400 when it is off).
+	a.handle("GET /1.0/teams", customRule(), s.handleTeamsList)
+	a.handle("POST /1.0/teams", customRule(), s.handleTeamCreate)
+	a.handle("GET /1.0/teams/{team}", onTeam(authz.RelMember), s.handleTeamGet)
+	a.handle("DELETE /1.0/teams/{team}", onTeam(authz.RelMaintainer), s.handleTeamDelete)
+	a.handle("GET /1.0/teams/{team}/grants", onTeam(authz.RelMember), s.handleTeamGrantsList)
+	a.handle("POST /1.0/teams/{team}/grants", onTeam(authz.RelMaintainer), s.handleTeamGrantAdd)
+	a.handle("DELETE /1.0/teams/{team}/grants", onTeam(authz.RelMaintainer), s.handleTeamGrantRemove)
+	a.handle("GET /1.0/grants", adminRule(), s.handleInstanceGrantsList)
+	a.handle("POST /1.0/grants", adminRule(), s.handleInstanceGrantAdd)
+	a.handle("DELETE /1.0/grants", adminRule(), s.handleInstanceGrantRemove)
+	return a.rules
 }
 
 // swagger:route GET / server apiRoot
@@ -484,20 +515,31 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 // ("dev" outside a snap) and "commit" the source commit the daemon was built
 // from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
 // "identity" describes the caller: method (peercred, token, oidc), kind (local,
-// oidc), admin, and for OIDC principals name, subject and groups. The localhost
-// token appears in config.loopback for local callers only.
+// oidc), admin, for OIDC principals name, subject and groups, and capabilities
+// (admin, team_creator, rfp_answerer, prompt_editor; all true for
+// administrators). The localhost token appears in config.loopback for local
+// callers only. The "teams" extension is advertised when OpenFGA authorization
+// is enabled.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
+//	  503: errorResponse
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	p := principalOf(r)
+	identity := identityOf(p)
+	caps, err := s.capabilitiesOf(r.Context(), p)
+	if err != nil {
+		respondAuthzError(w, err)
+		return
+	}
+	identity.Capabilities = &caps
 	info := map[string]any{
 		"version":        buildinfo.Version(),
 		"api_version":    apiVersion,
 		"api_extensions": s.extensions(),
 		"auth":           s.authState(r),
-		"identity":       identityOf(p),
+		"identity":       identity,
 		"backends":       s.backends.snapshot(),
 		"config":         s.configSummary(p),
 	}
@@ -515,7 +557,7 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 // unavailable rather than offering it and failing at submit time, so advertising it
 // unconditionally would defeat the point of advertising it at all.
 func (s *Server) extensions() []string {
-	out := make([]string, len(apiExtensions), len(apiExtensions)+2)
+	out := make([]string, len(apiExtensions), len(apiExtensions)+3)
 	copy(out, apiExtensions)
 	if ok, _ := s.analysisAvailable(); ok {
 		out = append(out, "answer_analyze")
@@ -523,6 +565,10 @@ func (s *Server) extensions() []string {
 	// Advertised on the same terms: only when batch runs will actually be judged.
 	if ok, _ := s.judgeAvailable(); ok {
 		out = append(out, "answer_judge")
+	}
+	// Teams, grants and per-base access exist only with OpenFGA authorization.
+	if s.authzEnabled() {
+		out = append(out, "teams")
 	}
 	return out
 }
@@ -550,6 +596,9 @@ type identityView struct {
 	Name    string   `json:"name,omitempty"`
 	Subject string   `json:"subject,omitempty"`
 	Groups  []string `json:"groups,omitempty"`
+	// Capabilities are the caller's instance roles (all true for
+	// administrators), so the UI can hide what the caller cannot do.
+	Capabilities *capabilitiesView `json:"capabilities,omitempty"`
 }
 
 func identityOf(p Principal) identityView {

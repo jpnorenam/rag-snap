@@ -11,11 +11,11 @@ When authorization is enabled, every `/1.0` route SHALL be authorized for non-ad
 | `POST /1.0/knowledge`, `POST /1.0/knowledge/import` | `maintainer` on the requested team |
 | `GET /1.0/knowledge/{name}`, `GET …/sources`, `GET …/sources/{id}` | `viewer` |
 | `POST …/sources`, `DELETE …/sources/{id}`, `PATCH /1.0/knowledge/{name}` | `editor` |
-| `DELETE /1.0/knowledge/{name}`, `POST …/export` | `manager` |
+| `DELETE /1.0/knowledge/{name}`, `POST …/export`, `GET …/export/{opId}/archive` | `manager` |
 | `POST /1.0/knowledge/repo-preview` | authenticated (egress restrictions apply) |
 | `POST /1.0/search`, `POST /1.0/chat` and each chat question | `viewer` on every requested knowledge base |
-| `POST /1.0/answer/batch`, `POST /1.0/answer/build` | `rfp_answerer`, and `viewer` on every knowledge base the manifest routes to |
-| `POST /1.0/answer/build/extract`, `/1.0/answer/analyze*`, `POST /1.0/answer/check` | `rfp_answerer` |
+| `POST /1.0/answer/batch` | `rfp_answerer`, and `viewer` on every knowledge base in the manifest's `knowledge_bases` |
+| `POST /1.0/answer/build`, `POST /1.0/answer/build/extract`, `/1.0/answer/analyze*`, `POST /1.0/answer/check` | `rfp_answerer` (the analysis catalogue and the check list only bases the caller can view) |
 | `PUT`/`DELETE`/`PATCH /1.0/prompts*`, `POST …/variants*` | `prompt_editor` |
 | `/1.0/knowledge-engine*`, `PUT`/`DELETE /1.0/config/*`, `GET /1.0/config`, `/1.0/knowledge/gdrive/*`, `/1.0/grants*`, `PUT /1.0/knowledge/{name}/team` | admin |
 | `/1.0/teams*`, `/1.0/knowledge/{name}/grants*` | as defined by `rest-api-teams` |
@@ -48,10 +48,17 @@ For a non-admin principal, a knowledge base on which the principal has no `viewe
 
 When the principal is a `viewer` but lacks the relation the route requires, the API SHALL answer `403` with a message naming the missing relation.
 
+Hidden bases SHALL also be left out of every other listing that names knowledge bases: the analysis catalogue (so analysis neither reveals nor routes to them) and the reference check of `POST /1.0/answer/check`, which reports them as missing. Source IDs are global, so a source SHALL be served or deleted only through the knowledge base that contains it; through any other base it SHALL return `404`.
+
 #### Scenario: Listing is filtered
 
 - **WHEN** a non-admin principal lists knowledge bases and can view two of five
 - **THEN** the response lists exactly those two
+
+#### Scenario: A source is reachable only through its own base
+
+- **WHEN** a principal who is an `editor` of `docs` deletes `/1.0/knowledge/docs/sources/<id>` for a source of `finance`
+- **THEN** the API answers `404` and the source is unchanged
 
 #### Scenario: Hidden base returns not found
 
@@ -60,7 +67,7 @@ When the principal is a `viewer` but lacks the relation the route requires, the 
 
 ### Requirement: Multi-resource requests are checked before any work starts
 
-For search, each chat question, and answer batch/build requests, the daemon SHALL resolve the full set of targeted knowledge bases (for answer requests, by evaluating the manifest's domain routing) and check all of them in one batch before doing any work or creating an operation. If any targeted knowledge base is not viewable, the request SHALL fail with `404` naming that base. The daemon SHALL NOT silently drop inaccessible bases from the request.
+For search, each chat question, and answer batch requests, the daemon SHALL resolve the full set of targeted knowledge bases (for an answer batch, the manifest's `knowledge_bases`: domain routing selects context, never bases) and check all of them in one batch before doing any work or creating an operation. If any targeted knowledge base is not viewable, the request SHALL fail with `404` naming that base. The daemon SHALL NOT silently drop inaccessible bases from the request.
 
 #### Scenario: Batch routed to an inaccessible base is refused upfront
 
@@ -94,4 +101,4 @@ For administrators, all flags SHALL be `true`. These flags SHALL be informationa
 #### Scenario: Capabilities reflect instance roles
 
 - **WHEN** a principal granted `rfp_answerer` through their team requests `GET /1.0`
-- **THEN** `auth.capabilities.rfp_answerer` is `true` and `auth.capabilities.prompt_editor` is `false`
+- **THEN** `identity.capabilities.rfp_answerer` is `true` and `identity.capabilities.prompt_editor` is `false`

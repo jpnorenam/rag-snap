@@ -178,6 +178,17 @@ The UI hides or disables controls from these flags and never infers permissions 
 
 All of it follows the `ui-conventions` skill.
 
+### D11. Notes from implementation
+- **SDK and model build.** `github.com/openfga/go-sdk` is pinned to v0.7.5, the last release supporting Go 1.24. The OpenFGA language package has no stable release for Go 1.24, so `model.fga` is compiled to `model.json` with the `fga` CLI (`make authz-model`), and CI runs `make authz-check` (the `.fga.yaml` model tests, and a check that `model.json` is current).
+- **Model reuse.** Sync reuses the newest of the store's recent models (first page) that equals the embedded one, so a restart, or a rollback to a version whose model is still recent, writes nothing.
+- **Domain routing names no bases.** Manifest domains select prompt context only, so an answer batch targets exactly `knowledge_bases`; `answer/build` produces a manifest and touches no base.
+- **More places that name bases.** The analysis catalogue and the manifest check list only viewable bases, and source routes check that the source belongs to the base in the path (source IDs are global).
+- **Case.** Knowledge-base object IDs are lowercased, as the index names are.
+- **Import.** A name is required whenever a team is involved, since the reservation is written before the archive is read; a failed import releases it.
+- **Status.** `GET /1.0/status` reports `authorization` (`disabled` or `openfga`) and the pinned `authorization_model` on the remote listener; the `teams` API extension is advertised only when OpenFGA is enabled.
+- **Open questions settled with the proposed answers:** moving a base between teams is admin-only (`PUT /1.0/knowledge/{name}/team`), and export (and its archive download) needs `manager`.
+- **UI placement.** The UI has no Settings page and no tab pattern, so the instance roles panel and the "Unassigned knowledge bases" view live on the Teams page (administrators only), and a base's access is an "Access" section under its sources rather than a tab. The Teams nav entry appears only when the daemon advertises the `teams` extension. Controls follow `access` and `capabilities`: ingest, batch, label edit and forget need `editor`; export and delete need `manager`; prompt changes need `prompt_editor` (prompts stay readable); the Answer page's build and run cards stay visible but disabled without `rfp_answerer`, with the reason given.
+
 ## Risks / Trade-offs
 
 - **[A single OpenSearch account bypasses ragd]** → Documented. The charm restricts OpenSearch network access to ragd.

@@ -232,8 +232,8 @@ func TestChatsIsolatedPerPrincipal(t *testing.T) {
 	}
 }
 
-func TestAdminOnlyRejectsNonAdmins(t *testing.T) {
-	h := adminOnly(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+func TestAdminRuleRejectsNonAdmins(t *testing.T) {
+	h := (&Server{}).authorize(adminRule(), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	for p, want := range map[*Principal]int{&alice: http.StatusForbidden, &remoteRoot: http.StatusTeapot, &local: http.StatusTeapot} {
 		w := httptest.NewRecorder()
 		h(w, as(*p, http.MethodGet, "/1.0/config", nil))

@@ -12,6 +12,7 @@ import (
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/knowledge"
 	"github.com/jpnorenam/rag-snap/cmd/cli/common"
 	"github.com/jpnorenam/rag-snap/cmd/cli/config"
+	"github.com/jpnorenam/rag-snap/internal/authz"
 	"github.com/jpnorenam/rag-snap/pkg/paths"
 )
 
@@ -258,6 +259,11 @@ type RemoteConfig struct {
 
 	// ClientSecret is OIDC_CLIENT_SECRET, read from the environment.
 	ClientSecret string
+
+	// Authz is the optional OpenFGA backend (auth.openfga.*). When it is
+	// enabled every authenticated principal is admitted and authorized per
+	// route; when it is not, only administrators are admitted.
+	Authz authz.Config
 }
 
 // ResolveRemoteConfig reads the api.remote.* and auth.* keys plus the client
@@ -281,6 +287,11 @@ func ResolveRemoteConfig(ctx *common.Context) RemoteConfig {
 		GroupsFilter: get(confOIDCGroupsFilter),
 		AdminGroups:  splitList(get(confAuthAdminGroups)),
 		ClientSecret: os.Getenv(envOIDCClientSecret),
+		Authz: authz.Config{
+			APIURL:  strings.TrimRight(get(authz.ConfAPIURL), "/"),
+			StoreID: get(authz.ConfStoreID),
+			Token:   os.Getenv(authz.EnvAPIToken),
+		},
 	}
 	if cfg.Address == "" {
 		cfg.Address = defaultRemoteAddress
@@ -317,6 +328,9 @@ func (c RemoteConfig) Validate() error {
 	}
 	if len(c.AdminGroups) == 0 {
 		problems = append(problems, confAuthAdminGroups+" must list at least one group")
+	}
+	if err := c.Authz.Validate(); err != nil {
+		problems = append(problems, err.Error())
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("remote listener not started: %s", strings.Join(problems, "; "))

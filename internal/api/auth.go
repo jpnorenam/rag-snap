@@ -314,24 +314,6 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// requireAdmin is requireAuth for routes an OIDC principal may use only as an
-// administrator (instance-wide surfaces such as the Drive connection and the
-// config). Local principals are always administrators.
-func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
-	return s.requireAuth(adminOnly(next))
-}
-
-// adminOnly answers 403 unless the request's principal is an administrator.
-func adminOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !principalOf(r).Admin {
-			respondError(w, http.StatusForbidden, "this endpoint is restricted to administrators")
-			return
-		}
-		next(w, r)
-	}
-}
-
 // safeMethod reports whether a method is read-only (exempt from the Origin check
 // and from the audit log).
 func safeMethod(m string) bool {

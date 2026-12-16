@@ -2530,3 +2530,50 @@ $sidebar-accent: #e95420; // Ubuntu orange
   flex-wrap: wrap;
   margin-top: 1.5rem;
 }
+
+// --- teams ---
+// Access sections (a base's grants, a team's roles, instance roles) stack under
+// the page's header with a rule between them.
+.access {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--vf-color-border-default);
+}
+
+.access__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.access__subheading {
+  margin-top: 1.5rem;
+  font-size: 0.875rem;
+  font-weight: 550;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vf-color-text-muted);
+}
+
+// The raw grant subject, after its human description, for copying into the CLI.
+.access__subject {
+  margin-left: 0.25rem;
+  font-family: unquote(vanilla-framework.$font-monospace);
+}
+
+.team-detail__bases {
+  padding-left: 1.25rem;
+}
+
+// An answer entry card the caller's roles do not allow stays visible, disabled.
+.answer-entry[disabled] {
+  cursor: not-allowed;
+  color: var(--vf-color-text-muted);
+
+  &:hover {
+    border-color: var(--vf-color-border-default);
+  }
+}

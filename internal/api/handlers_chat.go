@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -118,7 +119,12 @@ func (s *Server) handleChatStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resumed = &saved
+	} else if !s.requireViewable(w, r, req.Bases) {
+		// A requested base the caller cannot view fails the request (404 naming
+		// it), exactly as if it did not exist.
+		return
 	}
+	caller := principalOf(r)
 
 	baseURL := s.clients.openAIURL()
 	if baseURL == "" {
@@ -169,6 +175,15 @@ func (s *Server) handleChatStart(w http.ResponseWriter, r *http.Request) {
 	var droppedBases []string
 	if resumed != nil {
 		initialBases, droppedBases = filterExistingBases(r.Context(), knowledgeClient, resumed.Bases)
+		// A saved base the caller can no longer view is dropped like a deleted
+		// one, without revealing that it still exists.
+		var hidden []string
+		initialBases, hidden, err = s.viewableBases(r.Context(), caller, initialBases)
+		if err != nil {
+			respondAuthzError(w, err)
+			return
+		}
+		droppedBases = append(droppedBases, hidden...)
 	}
 
 	live, err := chat.NewLiveSession(s.clients.chatBackend(), model, knowledgeClient, s.kapa, embeddingModelID, initialBases, systemPrompt, temperature, s.ctx.Verbose)
@@ -201,7 +216,9 @@ func (s *Server) handleChatStart(w http.ResponseWriter, r *http.Request) {
 		"Chat session",
 		map[string][]string{"knowledge": {"/1.0/knowledge"}},
 		func(ctx context.Context, conn *websocket.Conn) error {
-			return s.runChatSession(ctx, conn, live, store)
+			return s.runChatSession(ctx, conn, live, store, func(ctx context.Context, bases []string) (string, error) {
+				return s.unviewableBase(ctx, caller, bases)
+			})
 		},
 	)
 	if err != nil {
@@ -284,8 +301,11 @@ func (s *Server) handleChatConnect(w http.ResponseWriter, r *http.Request) {
 // active-KB changes. It returns when the client disconnects, an idle timeout
 // elapses, or ctx is cancelled. The daemon owns the LiveSession for the
 // connection's lifetime, so history and active bases persist across turns.
-// Saves go to store, the starting principal's own chat store.
-func (s *Server) runChatSession(ctx context.Context, conn *websocket.Conn, live *chat.LiveSession, store *chatstore.Store) error {
+// Saves go to store, the starting principal's own chat store. hidden returns
+// the first of the given bases the starting principal cannot view: it is
+// re-checked at each question and on each change of active bases, so a revoked
+// grant applies within one turn.
+func (s *Server) runChatSession(ctx context.Context, conn *websocket.Conn, live *chat.LiveSession, store *chatstore.Store, hidden func(context.Context, []string) (string, error)) error {
 	defer conn.Close(websocket.StatusNormalClosure, "session closed")
 
 	for {
@@ -313,6 +333,10 @@ func (s *Server) runChatSession(ctx context.Context, conn *websocket.Conn, live 
 				_ = writeChat(ctx, conn, chatServerMessage{Type: "error", Error: "empty prompt"})
 				continue
 			}
+			if errMsg := hiddenBaseError(ctx, hidden, live.ActiveBases()); errMsg != "" {
+				_ = writeChat(ctx, conn, chatServerMessage{Type: "error", Error: errMsg})
+				continue
+			}
 			emit := func(kind chat.TokenKind, content string) error {
 				return writeChat(ctx, conn, chatServerMessage{Type: string(kind), Content: content})
 			}
@@ -328,6 +352,13 @@ func (s *Server) runChatSession(ctx context.Context, conn *websocket.Conn, live 
 			}
 
 		case "set-active-kbs":
+			if errMsg := hiddenBaseError(ctx, hidden, msg.Bases); errMsg != "" {
+				// Not applied: the acknowledgement carries the unchanged set.
+				if err := writeChat(ctx, conn, chatServerMessage{Type: "active-kbs", Bases: live.ActiveBases(), Error: errMsg}); err != nil {
+					return nil
+				}
+				continue
+			}
 			live.SetActiveBases(msg.Bases)
 			if err := writeChat(ctx, conn, chatServerMessage{Type: "active-kbs", Bases: live.ActiveBases()}); err != nil {
 				return nil
@@ -375,6 +406,23 @@ func (s *Server) runChatSession(ctx context.Context, conn *websocket.Conn, live 
 			_ = writeChat(ctx, conn, chatServerMessage{Type: "error", Error: fmt.Sprintf("unknown control message type %q", msg.Type)})
 		}
 	}
+}
+
+// hiddenBaseError returns the error to report when one of bases is hidden from
+// the session's principal (or the check fails), and "" when all are viewable.
+func hiddenBaseError(ctx context.Context, hidden func(context.Context, []string) (string, error), bases []string) string {
+	if hidden == nil {
+		return ""
+	}
+	name, err := hidden(ctx, bases)
+	if err != nil {
+		log.Printf("authz: chat session check: %v", err)
+		return "the authorization service is unavailable; try again later"
+	}
+	if name != "" {
+		return "knowledge base not found: " + name
+	}
+	return ""
 }
 
 // writeChat sends a server frame with a bounded write deadline so a stuck

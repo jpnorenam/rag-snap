@@ -149,8 +149,9 @@ export async function patchSync<T>(path: string, body?: unknown): Promise<T> {
 }
 
 // deleteSync issues a DELETE expecting a sync response and returns its metadata.
-export async function deleteSync<T>(path: string): Promise<T> {
-  const env = await request<T>("DELETE", path);
+// body is sent as JSON when given (grant revocations name the grant in it).
+export async function deleteSync<T>(path: string, body?: unknown): Promise<T> {
+  const env = await request<T>("DELETE", path, body);
   return env.metadata as T;
 }
 

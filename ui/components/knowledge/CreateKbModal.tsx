@@ -3,7 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api/envelope";
 import { createKnowledge } from "@/lib/api/knowledge";
+import { useAccess } from "@/lib/useAccess";
 import { useModalDialog } from "@/lib/useModalDialog";
+import TeamSelect from "@/components/common/TeamSelect";
 
 interface Props {
   onCreated: (name: string) => void;
@@ -31,6 +33,11 @@ export default function CreateKbModal({ onCreated, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [labelError, setLabelError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const access = useAccess();
+  const [team, setTeam] = useState("");
+  const [teamError, setTeamError] = useState<string | null>(null);
+  const [teamAvailable, setTeamAvailable] = useState(true);
+  const admin = access.capabilities.admin;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -41,6 +48,11 @@ export default function CreateKbModal({ onCreated, onClose }: Props) {
     const trimmedLabel = label.trim();
     setError(null);
     setLabelError(null);
+    setTeamError(null);
+    if (access.teams && !admin && !team) {
+      setTeamError("Choose the team that will own the knowledge base.");
+      return;
+    }
     if (!NAME_PATTERN.test(trimmed)) {
       setError("Use lowercase letters, digits, and hyphens; start with a letter or digit.");
       return;
@@ -53,7 +65,7 @@ export default function CreateKbModal({ onCreated, onClose }: Props) {
     }
     setBusy(true);
     try {
-      await createKnowledge(trimmed, trimmedLabel || undefined);
+      await createKnowledge(trimmed, trimmedLabel || undefined, access.teams ? team : undefined);
       onCreated(trimmed);
     } catch (e) {
       // Keep the modal open with the entered values intact.
@@ -120,11 +132,25 @@ export default function CreateKbModal({ onCreated, onClose }: Props) {
             )}
           </div>
 
+          {access.teams && (
+            <TeamSelect
+              value={team}
+              onChange={setTeam}
+              admin={admin}
+              error={teamError}
+              onAvailable={setTeamAvailable}
+            />
+          )}
+
           <footer className="p-modal__footer">
             <button type="button" className="p-button u-no-margin--bottom" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="p-button--positive u-no-margin--bottom" disabled={busy}>
+            <button
+              type="submit"
+              className="p-button--positive u-no-margin--bottom"
+              disabled={busy || !teamAvailable}
+            >
               {busy ? "Creating…" : "Create"}
             </button>
           </footer>

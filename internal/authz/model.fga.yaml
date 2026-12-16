@@ -1,0 +1,140 @@
+# Model tests for model.fga, run with the fga CLI:
+#   docker run --rm -v "$PWD/internal/authz:/m:ro" openfga/cli:v0.9.0 model test --tests /m/model.fga.yaml
+# ragd sends group membership as contextual tuples; the fga test format has no
+# per-check contextual tuples, so membership goes in each test's own tuples.
+name: rag-cli authorization model
+model_file: ./model.fga
+
+tuples:
+  # Teams exist on the instance.
+  - {user: "instance:default", relation: instance, object: "team:docs"}
+  - {user: "instance:default", relation: instance, object: "team:support"}
+  # docs: alice maintains, the rag-docs group curates, bob is a member.
+  - {user: "user:alice", relation: maintainer, object: "team:docs"}
+  - {user: "idp_group:rag-docs#member", relation: curator, object: "team:docs"}
+  - {user: "user:bob", relation: member, object: "team:docs"}
+  # support: sam is a member.
+  - {user: "user:sam", relation: member, object: "team:support"}
+  # Knowledge bases owned by teams.
+  - {user: "team:docs", relation: team, object: "knowledge_base:ubuntu-docs"}
+  - {user: "team:docs", relation: team, object: "knowledge_base:internal"}
+  - {user: "team:support", relation: team, object: "knowledge_base:support-kb"}
+  # Per-KB grants.
+  - {user: "user:erin", relation: editor, object: "knowledge_base:ubuntu-docs"}
+  - {user: "team:support#member", relation: viewer, object: "knowledge_base:ubuntu-docs"}
+  - {user: "team:docs#member", relation: editor, object: "knowledge_base:support-kb"}
+  - {user: "user:*", relation: viewer, object: "knowledge_base:public-faq"}
+  - {user: "idp_group:finance#member", relation: viewer, object: "knowledge_base:pricing"}
+  # Instance roles.
+  - {user: "user:carol", relation: team_creator, object: "instance:default"}
+  - {user: "team:support#member", relation: rfp_answerer, object: "instance:default"}
+  - {user: "idp_group:prompt-team#member", relation: prompt_editor, object: "instance:default"}
+
+tests:
+  - name: team roles cascade maintainer > curator > member
+    check:
+      - user: user:alice
+        object: team:docs
+        assertions: {maintainer: true, curator: true, member: true}
+      - user: user:bob
+        object: team:docs
+        assertions: {maintainer: false, curator: false, member: true}
+      - user: user:sam
+        object: team:docs
+        assertions: {maintainer: false, curator: false, member: false}
+
+  - name: a group grant applies to the group's members
+    tuples:
+      - {user: "user:dan", relation: member, object: "idp_group:rag-docs"}
+    check:
+      - user: user:dan
+        object: team:docs
+        assertions: {maintainer: false, curator: true, member: true}
+      - user: user:ed
+        object: team:docs
+        assertions: {curator: false, member: false}
+
+  - name: team roles map onto the team's knowledge bases
+    tuples:
+      - {user: "user:dan", relation: member, object: "idp_group:rag-docs"}
+    check:
+      - user: user:alice
+        object: knowledge_base:ubuntu-docs
+        assertions: {manager: true, editor: true, viewer: true}
+      - user: user:dan
+        object: knowledge_base:ubuntu-docs
+        assertions: {manager: false, editor: true, viewer: true}
+      - user: user:bob
+        object: knowledge_base:ubuntu-docs
+        assertions: {manager: false, editor: false, viewer: true}
+
+  - name: per-KB editor (knowledge-editor) is scoped to one base
+    check:
+      - user: user:erin
+        object: knowledge_base:ubuntu-docs
+        assertions: {manager: false, editor: true, viewer: true}
+      - user: user:erin
+        object: knowledge_base:internal
+        assertions: {editor: false, viewer: false}
+
+  - name: cross-team grants
+    check:
+      - user: user:sam
+        object: knowledge_base:ubuntu-docs
+        assertions: {editor: false, viewer: true}
+      - user: user:sam
+        object: knowledge_base:internal
+        assertions: {viewer: false}
+      - user: user:bob
+        object: knowledge_base:support-kb
+        assertions: {manager: false, editor: true, viewer: true}
+
+  - name: wildcard viewer and group viewer
+    tuples:
+      - {user: "user:fay", relation: member, object: "idp_group:finance"}
+    check:
+      - user: user:anyone
+        object: knowledge_base:public-faq
+        assertions: {viewer: true, editor: false}
+      - user: user:fay
+        object: knowledge_base:pricing
+        assertions: {viewer: true, editor: false}
+      - user: user:ed
+        object: knowledge_base:pricing
+        assertions: {viewer: false}
+
+  - name: a base with no team is visible to no one
+    check:
+      - user: user:alice
+        object: knowledge_base:orphan
+        assertions: {manager: false, editor: false, viewer: false}
+
+  - name: instance roles
+    tuples:
+      - {user: "user:gus", relation: member, object: "idp_group:prompt-team"}
+    check:
+      - user: user:carol
+        object: instance:default
+        assertions: {team_creator: true, rfp_answerer: false, prompt_editor: false}
+      - user: user:sam
+        object: instance:default
+        assertions: {team_creator: false, rfp_answerer: true, prompt_editor: false}
+      - user: user:gus
+        object: instance:default
+        assertions: {prompt_editor: true, rfp_answerer: false}
+
+  - name: listing
+    list_objects:
+      - user: user:bob
+        type: knowledge_base
+        assertions:
+          viewer: [knowledge_base:ubuntu-docs, knowledge_base:internal, knowledge_base:support-kb, knowledge_base:public-faq]
+          editor: [knowledge_base:support-kb]
+      - user: user:sam
+        type: knowledge_base
+        assertions:
+          viewer: [knowledge_base:ubuntu-docs, knowledge_base:support-kb, knowledge_base:public-faq]
+      - user: user:bob
+        type: team
+        assertions:
+          member: [team:docs]

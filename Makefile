@@ -95,6 +95,32 @@ spec-check:
 	echo "$(SPEC_FILE) is in sync."
 
 # ------------------------------------------------------------------------------
+#  Authorization model
+#
+# internal/authz/model.fga is the source; ragd embeds model.json, compiled from
+# it with the fga CLI (run through Docker, pinned). authz-check runs the model
+# tests and fails when model.json is stale.
+
+FGA_CLI   := docker run --rm -v "$(CURDIR)/internal/authz:/m:ro" openfga/cli:v0.9.0
+AUTHZ_DIR := internal/authz
+
+.PHONY: authz-model
+authz-model:
+	$(FGA_CLI) model transform --file /m/model.fga | jq . > $(AUTHZ_DIR)/model.json
+
+.PHONY: authz-check
+authz-check:
+	$(FGA_CLI) model test --tests /m/model.fga.yaml
+	@tmp=$$(mktemp); \
+	$(FGA_CLI) model transform --file /m/model.fga | jq . > $$tmp; \
+	if ! diff -u $(AUTHZ_DIR)/model.json $$tmp; then \
+		echo "ERROR: $(AUTHZ_DIR)/model.json is stale. Run 'make authz-model' and commit the result."; \
+		rm -f $$tmp; exit 1; \
+	fi; \
+	rm -f $$tmp; \
+	echo "$(AUTHZ_DIR)/model.json is in sync."
+
+# ------------------------------------------------------------------------------
 #  Lint
 
 .PHONY: lint

@@ -23,6 +23,9 @@ import {
   type SourceMetadata,
 } from "@/lib/api/knowledge";
 import { useOperations } from "@/lib/useOperations";
+import { useAccess } from "@/lib/useAccess";
+import { canEdit, canManage } from "@/lib/access";
+import AccessPanel from "@/components/knowledge/AccessPanel";
 import { useCompletedOps } from "@/lib/useCompletedOps";
 
 interface Props {
@@ -53,6 +56,10 @@ export default function KbDetail({ name, notify }: Props) {
   const [forgetting, setForgetting] = useState(false);
 
   const exportOps = useRef<Set<string>>(new Set());
+  const access = useAccess();
+  // Controls follow the caller's access to this base; the daemon enforces it.
+  const editable = canEdit(detail?.access);
+  const manageable = canManage(detail?.access);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -177,33 +184,48 @@ export default function KbDetail({ name, notify }: Props) {
               <span className="p-chip u-no-margin--bottom">
                 <span className="p-chip__value">{detail.default_label}</span>
               </span>
-              <button
-                type="button"
-                className="p-button--base u-no-margin--bottom kb-detail__label-edit"
-                onClick={() => setShowEditLabel(true)}
-              >
-                Edit
-              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="p-button--base u-no-margin--bottom kb-detail__label-edit"
+                  onClick={() => setShowEditLabel(true)}
+                >
+                  Edit
+                </button>
+              )}
             </div>
           ) : null}
-          <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
-            <code>rag-cli.rag k ingest {name} &lt;id&gt; --file &lt;path&gt;</code>
-          </p>
+          {editable && (
+            <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
+              <code>rag-cli.rag k ingest {name} &lt;id&gt; --file &lt;path&gt;</code>
+            </p>
+          )}
+          {detail && !editable && (
+            <p className="kb-detail__hint u-text--muted p-text--small u-no-margin--bottom">
+              You can search and chat with this base. Ask a manager for the editor role to ingest.
+            </p>
+          )}
         </div>
         <div className="kb__actions">
-          <button
-            type="button"
-            className="p-button--positive u-no-margin--bottom"
-            onClick={() => setShowIngest(true)}
-          >
-            Ingest document
-          </button>
-          <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
-            Batch ingest
-          </button>
-          <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
-            Export
-          </button>
+          {editable && (
+            <>
+              <button
+                type="button"
+                className="p-button--positive u-no-margin--bottom"
+                onClick={() => setShowIngest(true)}
+              >
+                Ingest document
+              </button>
+              <button type="button" className="p-button u-no-margin--bottom" onClick={() => setShowBatch(true)}>
+                Batch ingest
+              </button>
+            </>
+          )}
+          {manageable && (
+            <button type="button" className="p-button u-no-margin--bottom" onClick={() => void onExport()}>
+              Export
+            </button>
+          )}
         </div>
       </div>
 
@@ -230,10 +252,14 @@ export default function KbDetail({ name, notify }: Props) {
       {sources && sources.length === 0 && !loadError && (
         <EmptyState
           headline="No sources ingested yet."
-          guidance="Ingest a document by upload or URL to start building this base."
-          command={`rag-cli.rag k ingest ${name} <id> --file <path>`}
+          guidance={
+            editable
+              ? "Ingest a document by upload or URL to start building this base."
+              : "Nothing has been ingested into this base yet. Its editors can add documents."
+          }
+          command={editable ? `rag-cli.rag k ingest ${name} <id> --file <path>` : undefined}
           action={
-            <button
+            editable && <button
               type="button"
               className="p-button--positive u-no-margin--bottom"
               onClick={() => setShowIngest(true)}
@@ -284,13 +310,15 @@ export default function KbDetail({ name, notify }: Props) {
                       >
                         Metadata
                       </button>
-                      <button
-                        type="button"
-                        className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
-                        onClick={() => setForgetTarget(src)}
-                      >
-                        Forget
-                      </button>
+                      {editable && (
+                        <button
+                          type="button"
+                          className="p-button--base kb-action kb-action--danger u-no-margin--bottom"
+                          onClick={() => setForgetTarget(src)}
+                        >
+                          Forget
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -299,6 +327,8 @@ export default function KbDetail({ name, notify }: Props) {
           </table>
         </div>
       )}
+
+      {access.teams && detail && <AccessPanel name={name} canManage={manageable} notify={notify} />}
 
       {showIngest && (
         <IngestModal

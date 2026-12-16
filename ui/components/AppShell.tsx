@@ -5,7 +5,7 @@ import Sidebar from "@/components/Sidebar";
 import OperationsProvider from "@/components/common/OperationsProvider";
 import { useDarkMode } from "@/lib/useDarkMode";
 import { captureTokenFromUrl } from "@/lib/api/token";
-import { getServerInfo } from "@/lib/api/server";
+import { getServerInfo, teamsEnabled } from "@/lib/api/server";
 import { formatBuild } from "@/lib/buildInfo";
 
 // BUILD_RETRY_MS is the backoff for a failed build read; after the last one the
@@ -24,6 +24,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // The running build ("v0.0.9 · cd3ac8925556") for the sidebar footer; empty
   // until GET /1.0 answers (the footer just omits it meanwhile).
   const [build, setBuild] = useState("");
+  // teams shows the Teams section once GET /1.0 advertises the extension.
+  const [teams, setTeams] = useState(false);
 
   // Capture a fragment token (if the launch flow used one) before any API call,
   // then read the build. A failed read (ragd still starting, auth not yet
@@ -44,6 +46,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           attempt = 0;
           lastRead = Date.now();
           setBuild(formatBuild(info.version, info.commit));
+          setTeams(teamsEnabled(info));
         })
         .catch(() => {
           if (cancelled || attempt >= BUILD_RETRY_MS.length) return;
@@ -65,7 +68,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <OperationsProvider>
       <div className="app-shell">
-        <Sidebar darkMode={darkMode} onToggleDark={toggleDark} build={build} />
+        <Sidebar darkMode={darkMode} onToggleDark={toggleDark} build={build} teams={teams} />
         <div className="app-content">{children}</div>
       </div>
     </OperationsProvider>

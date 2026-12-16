@@ -1,3 +1,4 @@
+import { captureTokenFromUrl } from "./token";
 import { getSync } from "./envelope";
 
 // ServerInfo is the metadata returned by GET /1.0 (and the subset of GET /
@@ -26,23 +27,47 @@ export interface Identity {
   name?: string;
   subject?: string;
   groups?: string[];
+  // capabilities are the caller's instance roles, all true for administrators.
+  capabilities?: Capabilities;
 }
 
-let identityPromise: Promise<Identity | null> | null = null;
+// Capabilities mirrors identity.capabilities in GET /1.0.
+export interface Capabilities {
+  admin: boolean;
+  team_creator: boolean;
+  rfp_answerer: boolean;
+  prompt_editor: boolean;
+}
 
-// getIdentity returns the caller's identity, fetched once per page load (it
-// cannot change without a new sign-in, which reloads the page). null when the
-// daemon does not report one.
-export function getIdentity(): Promise<Identity | null> {
-  if (!identityPromise) {
-    identityPromise = getServerInfo()
-      .then((info) => info.identity ?? null)
-      .catch((e) => {
-        identityPromise = null;
-        throw e;
-      });
+let infoPromise: Promise<ServerInfo> | null = null;
+
+// getServerInfoCached returns GET /1.0, fetched once per page load: the
+// caller's identity and capabilities cannot change without a new sign-in,
+// which reloads the page.
+export function getServerInfoCached(): Promise<ServerInfo> {
+  if (!infoPromise) {
+    // Child components can ask before AppShell's mount effect runs: capture a
+    // launch-flow fragment token first (idempotent).
+    captureTokenFromUrl();
+    infoPromise = getServerInfo().catch((e) => {
+      infoPromise = null;
+      throw e;
+    });
   }
-  return identityPromise;
+  return infoPromise;
+}
+
+// getIdentity returns the caller's identity (cached; see getServerInfoCached).
+// null when the daemon does not report one.
+export async function getIdentity(): Promise<Identity | null> {
+  const info = await getServerInfoCached();
+  return info.identity ?? null;
+}
+
+// teamsEnabled reports whether the daemon has OpenFGA authorization, and so
+// teams, grants and per-base access (the "teams" API extension).
+export function teamsEnabled(info: ServerInfo): boolean {
+  return info.api_extensions.includes("teams");
 }
 
 // getApiRoot fetches GET / (discovery; reachable untrusted). Used to confirm

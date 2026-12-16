@@ -92,7 +92,7 @@ The API SHALL provide endpoints to export a knowledge base and to import one. Bo
 **Import:**
 - Import SHALL accept a previously exported archive as an uploaded file (`multipart/form-data`), in addition to the existing daemon-local directory form.
 - An uploaded archive SHALL be staged and unpacked server-side before import.
-- When authorization is enabled, import SHALL follow the same `team` rules as knowledge-base creation, and the target name SHALL be reserved before the operation starts.
+- When authorization is enabled, import SHALL follow the same `team` rules as knowledge-base creation, and the target name SHALL be reserved before the operation starts (so a `name` SHALL be required whenever a team is involved). A reservation whose import fails SHALL be released. Replacing an existing base (`force`) SHALL require `manager` on it and SHALL keep its team; naming a different team SHALL be refused with `409`.
 
 The interactive Google Drive authentication flow is a CLI-client concern and is NOT part of this API capability.
 

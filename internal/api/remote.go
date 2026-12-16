@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/jpnorenam/rag-snap/internal/authz"
 	"github.com/jpnorenam/rag-snap/internal/webui"
 )
 
@@ -61,6 +62,10 @@ type remoteListenerStatus struct {
 	// OIDC is "ready" once discovery succeeded, otherwise the last discovery
 	// error (remote requests are answered 503 until then).
 	OIDC string `json:"oidc,omitempty"`
+	// Authorization is "disabled" (admins only), or "openfga" with the pinned
+	// model in AuthorizationModel.
+	Authorization      string `json:"authorization,omitempty"`
+	AuthorizationModel string `json:"authorization_model,omitempty"`
 }
 
 // remoteStatus reports the remote listener, or nil when it is not enabled (so a
@@ -79,6 +84,12 @@ func (s *Server) remoteStatus() *remoteListenerStatus {
 	s.remoteSt.mu.Unlock()
 	if st.Running && s.oidc != nil {
 		st.OIDC = s.oidc.state()
+	}
+	if st.Running {
+		st.Authorization = "disabled"
+		if s.authz != nil {
+			st.Authorization, st.AuthorizationModel = "openfga", s.authz.ModelID()
+		}
 	}
 	return st
 }
@@ -99,6 +110,16 @@ func (s *Server) startRemote(ctx context.Context) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("remote listener not started: %w", err)
 	}
+	// Authorization fails closed: a model that cannot be read or written keeps
+	// the listener down rather than silently falling back to admin-only.
+	var az *authz.Client
+	if s.remote.Authz.Enabled() {
+		az, err = authz.New(ctx, s.remote.Authz, s.authzHTTPClient)
+		if err != nil {
+			return nil, fmt.Errorf("remote listener not started: authorization: %w", err)
+		}
+		log.Printf("authorization enabled: OpenFGA store %s, model %s", s.remote.Authz.StoreID, az.ModelID())
+	}
 
 	handler, err := s.remoteRoutes()
 	if err != nil {
@@ -112,6 +133,7 @@ func (s *Server) startRemote(ctx context.Context) (net.Listener, error) {
 	}
 
 	s.oidc = auth
+	s.authz = az
 	// Discovery runs in the background with retry, so an IdP outage never stops
 	// the daemon; remote requests get 503 until it succeeds.
 	go auth.discoverLoop(ctx)
@@ -146,14 +168,17 @@ func (s *Server) remoteRoutes() (http.Handler, error) {
 // admitRemote applies the remote-only admission rules to an authenticated OIDC
 // principal: the Origin check for cookie-authenticated state-changing requests
 // and websocket upgrades (CSRF and cross-site websocket hijacking), then
-// admin-only admission until an authorization backend admits others.
+// admin-only admission unless an authorization backend is configured.
 func (s *Server) admitRemote(r *http.Request, p Principal) error {
 	if p.viaCookie && (!safeMethod(r.Method) || isWebsocketUpgrade(r)) {
 		if origin := r.Header.Get("Origin"); origin == "" || origin != s.remote.origin() {
 			return denied("cross-origin request refused: the Origin header must match " + s.remote.origin())
 		}
 	}
-	if !p.Admin {
+	// Without an authorization backend only administrators are admitted. With
+	// one, every authenticated principal is admitted and each route enforces its
+	// own rule (see authorize).
+	if !p.Admin && !s.authzEnabled() {
 		return denied(fmt.Sprintf("account %q is not authorized for this instance", p.Name))
 	}
 	return nil

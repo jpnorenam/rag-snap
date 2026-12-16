@@ -17,6 +17,7 @@ import (
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/chat"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/processing"
 	"github.com/jpnorenam/rag-snap/cmd/cli/basic/rfp"
+	"github.com/jpnorenam/rag-snap/internal/authz"
 )
 
 // analysisAvailable reports whether the daemon can actually run analysis, and why not
@@ -68,8 +69,9 @@ func (s *Server) batchJudge() (judge *chat.BatchJudge, reason string) {
 }
 
 // analysisClient builds the analysis client and the live catalogue, the two things every
-// analysis request needs.
-func (s *Server) analysisClient() (*analysis.Client, *analysis.Catalogue, error) {
+// analysis request needs. The catalogue lists only the knowledge bases p can view, so
+// analysis never reveals, or routes questions to, a base hidden from the caller.
+func (s *Server) analysisClient(ctx context.Context, p Principal) (*analysis.Client, *analysis.Catalogue, error) {
 	settings, err := analysis.LoadSettings(s.ctx.Config)
 	if err != nil {
 		return nil, nil, err
@@ -84,11 +86,38 @@ func (s *Server) analysisClient() (*analysis.Client, *analysis.Catalogue, error)
 	}
 	// Kapa retrieval is not wired into the daemon, so the catalogue offers no source
 	// groups here and a generated manifest selects none.
-	cat, err := analysis.LoadCatalogue(context.Background(), knowledgeClient, nil)
+	cat, err := analysis.LoadCatalogue(ctx, knowledgeClient, nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := s.filterCatalogue(ctx, p, cat); err != nil {
+		return nil, nil, err
+	}
 	return client, cat, nil
+}
+
+// filterCatalogue drops from cat the knowledge bases p cannot view.
+// Administrators and an instance without OpenFGA keep the full catalogue.
+func (s *Server) filterCatalogue(ctx context.Context, p Principal, cat *analysis.Catalogue) error {
+	if p.Admin || !s.authzEnabled() {
+		return nil
+	}
+	ids, err := s.authz.ListObjects(ctx, authzPrincipal(p), authz.RelViewer, authz.TypeKnowledgeBase)
+	if err != nil {
+		return err
+	}
+	visible := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		visible[id] = true
+	}
+	kept := cat.KnowledgeBases[:0]
+	for _, kb := range cat.KnowledgeBases {
+		if visible[kb.Name] {
+			kept = append(kept, kb)
+		}
+	}
+	cat.KnowledgeBases = kept
+	return nil
 }
 
 // swagger:route POST /1.0/answer/analyze answer answerAnalyze
@@ -179,7 +208,12 @@ func (s *Server) handleAnswerAnalyze(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	client, catalogue, err := s.analysisClient()
+	client, catalogue, err := s.analysisClient(r.Context(), principalOf(r))
+	if errors.Is(err, authz.ErrUnavailable) {
+		cleanupAll()
+		respondAuthzError(w, err)
+		return
+	}
 	if err != nil {
 		cleanupAll()
 		respondError(w, http.StatusBadRequest, err.Error())
@@ -468,7 +502,12 @@ func (s *Server) handleAnswerAnalyzeGenerate(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	client, _, err := s.analysisClient()
+	caller := principalOf(r)
+	client, _, err := s.analysisClient(r.Context(), caller)
+	if errors.Is(err, authz.ErrUnavailable) {
+		respondAuthzError(w, err)
+		return
+	}
 	if err != nil {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
@@ -494,7 +533,7 @@ func (s *Server) handleAnswerAnalyzeGenerate(w http.ResponseWriter, r *http.Requ
 			// left resident for the remainder of the TTL.
 			s.analyses.consume(token)
 
-			result := chat.CheckManifest(manifest, s.checkRefs())
+			result := chat.CheckManifest(manifest, s.checkRefs(ctx, caller))
 			op.UpdateMetadata(generationMetadata(manifest, result, client.Model(), interview, entry.triage, accepted))
 			return nil
 		},
@@ -536,19 +575,23 @@ func (s *Server) handleAnswerCheck(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "manifest contains no questions")
 		return
 	}
-	respondSync(w, chat.CheckManifest(manifest, s.checkRefs()))
+	respondSync(w, chat.CheckManifest(manifest, s.checkRefs(r.Context(), principalOf(r))))
 }
 
 // checkRefs builds the existing-target lists the check resolves against, returning nil
-// when the knowledge store cannot be reached so the reference checks are reported as not
-// performed rather than as passing.
-func (s *Server) checkRefs() *chat.CheckRefs {
+// when the knowledge store (or, for a non-admin, the authorization service) cannot be
+// reached so the reference checks are reported as not performed rather than as passing.
+// A base p cannot view is reported as missing, exactly like one that does not exist.
+func (s *Server) checkRefs(ctx context.Context, p Principal) *chat.CheckRefs {
 	knowledgeClient, err := s.clients.openSearchClient()
 	if err != nil {
 		return nil
 	}
-	cat, err := analysis.LoadCatalogue(context.Background(), knowledgeClient, nil)
+	cat, err := analysis.LoadCatalogue(ctx, knowledgeClient, nil)
 	if err != nil {
+		return nil
+	}
+	if err := s.filterCatalogue(ctx, p, cat); err != nil {
 		return nil
 	}
 	refs := &chat.CheckRefs{}

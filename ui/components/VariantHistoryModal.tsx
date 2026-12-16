@@ -12,6 +12,8 @@ interface Props {
   // Called after a successful restore so the parent can refresh its view.
   onRestored: (version: number) => void;
   onClose: () => void;
+  // readOnly hides Restore (the caller lacks prompt_editor).
+  readOnly?: boolean;
 }
 
 // PREVIEW_CHARS bounds each version's inline preview.
@@ -20,7 +22,7 @@ const PREVIEW_CHARS = 140;
 // VariantHistoryModal lists a variant's version history newest-first and lets the
 // user restore an earlier version (which the daemon appends as a new head). It is
 // a focus-trapped p-modal mirroring ConfirmModal's dialog structure.
-export default function VariantHistoryModal({ slot, name, onRestored, onClose }: Props) {
+export default function VariantHistoryModal({ slot, name, onRestored, onClose, readOnly = false }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -160,7 +162,7 @@ export default function VariantHistoryModal({ slot, name, onRestored, onClose }:
                       </pre>
                     </div>
                   </details>
-                  {!isHead && (
+                  {!isHead && !readOnly && (
                     <button
                       type="button"
                       className="p-button u-no-margin--bottom"

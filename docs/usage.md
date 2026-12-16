@@ -152,7 +152,9 @@ The listener serves plain HTTP. TLS is terminated by the ingress in front of it.
 | `auth.oidc.scopes` | `openid email profile offline_access` | Scopes requested at login. `offline_access` provides the refresh token sessions need. |
 | `auth.oidc.groups.claim` | `groups` | Claim holding the user's groups (a string array or a single string). |
 | `auth.oidc.groups.filter` | — | Keep only groups starting with this prefix, for example `rag-`. Use it when users belong to many groups: the session cookie must stay under 4 KB. |
-| `auth.admin.groups` | — | Comma-separated groups whose members are administrators. In this release only administrators are admitted remotely. |
+| `auth.admin.groups` | — | Comma-separated groups whose members are administrators. Without OpenFGA (below), only administrators are admitted remotely. |
+| `auth.openfga.api.url` | — | OpenFGA API URL. Setting it enables per-team authorization: see [Teams and permissions](#teams-and-permissions). |
+| `auth.openfga.store.id` | — | OpenFGA store ID. Required with `auth.openfga.api.url`. |
 
 Secrets come from the environment, never from the file:
 
@@ -160,6 +162,7 @@ Secrets come from the environment, never from the file:
 - `RAG_SESSION_KEY` (optional): 32 random bytes, base64, used to encrypt session cookies. When
   unset, `ragd` generates one under `$RAG_STATE_DIR/ragd/session.key`. Set it from a secret so
   sessions survive a pod being rescheduled onto fresh storage.
+- `OPENFGA_API_TOKEN` (required with `auth.openfga.api.url`): the OpenFGA API token.
 
 **Fails closed.** With `api.remote.enabled=true`, `ragd` starts the remote listener only if
 `api.remote.url` is `https://`, the issuer, client ID, client secret and at least one admin group
@@ -199,6 +202,92 @@ Allow an internal source, such as a self-hosted Gitea, with `api.remote.egress.a
 **Shared backend accounts.** `ragd` still reaches OpenSearch, the inference server and Tika with
 one service account each, so `ragd` is the only place access is enforced. Keep those services
 reachable from `ragd` only, and restrict the remote port to the ingress with a NetworkPolicy.
+
+### Teams and permissions
+
+With `auth.openfga.api.url`, `auth.openfga.store.id` and `OPENFGA_API_TOKEN` set, every
+authenticated remote user is admitted, and each request is checked against an
+[OpenFGA](https://openfga.dev) store. Knowledge bases belong to teams, and teams curate their own
+bases. The OpenFGA server is external; in the charmed deployment it comes from the `openfga`
+relation.
+
+| OIDC | OpenFGA | Remote users admitted |
+|---|---|---|
+| off | — | none (local use only) |
+| on | off | administrators only |
+| on | on | everyone, each request authorized |
+
+**Roles.**
+
+| Role | Grants |
+|---|---|
+| team `maintainer` | manage the team and its grants; create, delete and export the team's bases; manage their grants |
+| team `curator` | ingest into and forget sources from every base of the team, and set labels |
+| team `member` | search and chat with every base of the team |
+| base `editor` | the *knowledge-editor* role on one base: ingest, forget sources, set labels |
+| base `viewer` | search, chat and list sources on one base |
+| instance `rfp_answerer` | run answer batches and analysis (on bases the user can view) |
+| instance `prompt_editor` | edit prompt templates and variants |
+| instance `team_creator` | create teams (the creator becomes the maintainer) |
+
+A base the user cannot view is treated as nonexistent: it is left out of listings and every
+route for it answers `404`. A base they can view but lack the role for answers `403`, naming the
+role. A search, chat question or answer batch naming a hidden base fails as a whole, naming it,
+rather than silently returning partial results.
+
+**Subjects.** Grants name a subject:
+
+| Subject | Means |
+|---|---|
+| `group:<name>` | members of an IdP group (from the token's groups claim) |
+| `user:<sub>` | one OIDC subject |
+| `team:<team>` | every member of a team (base `editor`/`viewer` and `rfp_answerer` only) |
+| `*` | every authenticated user (base `viewer` only) |
+
+Group membership is never copied into OpenFGA: it is read from the token on every request.
+
+**Administrators** (members of `auth.admin.groups`, and every local caller: the socket, the
+loopback UI and charm actions) bypass OpenFGA entirely. They are not modeled in the store, so
+they cannot be scoped down: keep `auth.admin.groups` small. They are the only ones who see bases
+with no team, edit the config, use Google Drive, initialize the knowledge engine and grant
+instance roles.
+
+**Revocation.** A grant revoked through the API applies at the next request, and in a chat
+session at the next question. A group removed at the IdP applies at the next token or session
+refresh (see the revocation window above).
+
+**Adopting existing bases.** Bases created before OpenFGA was enabled have no team: only
+administrators see them (`"team": null`). Assign each to a team:
+
+```bash
+curl --unix-socket "$SOCK" -X PUT http://ragd/1.0/knowledge/legacy-docs/team -d '{"team":"docs"}'
+```
+
+**Getting started.**
+
+```bash
+# As an administrator: create a team with its maintainers, and let a group create teams.
+curl … -X POST /1.0/teams -d '{"name":"docs","maintainers":["group:rag-docs-leads"]}'
+curl … -X POST /1.0/grants -d '{"relation":"team_creator","subject":"group:rag-leads"}'
+# As a maintainer of docs: let a group curate, and one person edit a single base.
+curl … -X POST /1.0/teams/docs/grants -d '{"relation":"curator","subject":"group:rag-docs"}'
+curl … -X POST /1.0/knowledge/ubuntu-docs/grants -d '{"relation":"editor","subject":"user:<sub>"}'
+```
+
+Responses tell clients what the caller can do: `identity.capabilities` in `GET /1.0`, `team` and
+`access` (`view`, `edit`, `manage`) on each base, and `access` (`maintain`, `curate`) on each team.
+These are hints for hiding controls; every rule is enforced on the server. The `teams` API
+extension is advertised only while OpenFGA is enabled.
+
+**Fails closed.** An incomplete OpenFGA configuration, or a model that cannot be written at
+startup, keeps the remote listener down, with the reason in `GET /1.0/status`. `ragd` writes its
+own authorization model to the store and pins every check to it. If OpenFGA becomes unreachable,
+non-admin requests get `503`, never a fallback; administrators and local callers keep working,
+except for changes that must write to OpenFGA (creating a base, team and grant changes).
+
+**Partial failures.** If a base's grants cannot be removed when it is deleted, the leftover grants
+reserve its name: creating a base with that name answers `409` until an administrator deletes the
+name again, which removes them.
 
 ## Knowledge base management
 
@@ -381,12 +470,13 @@ wiki-rag                                           wiki-rag                     
 Create a new, empty knowledge base index.
 
 ```
-rag-cli.rag knowledge create <knowledge_base_name> [--label <label>]
+rag-cli.rag knowledge create <knowledge_base_name> [--label <label>] [--team <team>]
 ```
 
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--label` | `-l` | _(convention)_ | Default knowledge label for sources ingested into this base |
+| `--team` | | — | Team that owns the new base. Requires `ragd` with OpenFGA authorization ([Teams and permissions](#teams-and-permissions)); otherwise it fails with "authorization is not configured" |
 
 The name must be a short identifier (letters, numbers, hyphens). It is used as a suffix for the
 underlying OpenSearch index name.
@@ -900,6 +990,7 @@ rag-cli.rag knowledge import [knowledge_base_name] (--input <path> | --url <gdri
 | `--url` | `-u` | one of two | Google Drive folder or file URL to import from |
 | `--all` | | No | Import all archives from a Drive folder without interactive selection |
 | `--force` | | No | Overwrite even if the target index already contains documents |
+| `--team` | | No | Team that owns the imported base. Needs `--input`, an explicit `[knowledge_base_name]`, and `ragd` with OpenFGA authorization; the team is checked before the import and assigned after it |
 
 `--input` and `--url` are mutually exclusive.
 

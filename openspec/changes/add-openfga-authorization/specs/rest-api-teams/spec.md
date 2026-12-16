@@ -101,7 +101,7 @@ The API SHALL provide `GET`, `POST` and `DELETE` on `/1.0/grants` for the instan
 
 ### Requirement: Knowledge bases can be assigned to a team
 
-The API SHALL provide `PUT /1.0/knowledge/{name}/team` with body `{team}`, restricted to administrators. It SHALL set the knowledge base's owning team, replacing any previous assignment. It SHALL be usable on knowledge bases that have no team, for example bases created before authorization was enabled.
+The API SHALL provide `PUT /1.0/knowledge/{name}/team` with body `{team}`, restricted to administrators. Knowledge-base names are compared case-insensitively, as the backing index name is lowercase. It SHALL set the knowledge base's owning team, replacing any previous assignment. It SHALL be usable on knowledge bases that have no team, for example bases created before authorization was enabled.
 
 #### Scenario: Adopt a pre-existing knowledge base
 
