@@ -243,7 +243,7 @@ func (s *Server) handleAnswerBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total := len(manifest.Questions)
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		fmt.Sprintf("Answering a batch of %d question(s)", total),
 		resources, true,
 		func(ctx context.Context, op *Operation) error {

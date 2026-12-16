@@ -1,6 +1,6 @@
 "use client";
 
-import type { ServiceName, ServiceStatus } from "@/lib/api/status";
+import type { RemoteListener, ServiceName, ServiceStatus } from "@/lib/api/status";
 
 interface Props {
   name: ServiceName;
@@ -86,6 +86,7 @@ export default function ServiceCard({ name, title, role, hint, status }: Props) 
           {status.listeners?.loopback && (
             <DetailLine label="Loopback" value={status.listeners.loopback} />
           )}
+          {status.listeners?.remote && <RemoteDetail remote={status.listeners.remote} />}
         </>
       )}
     </li>
@@ -145,6 +146,28 @@ function OpenSearchDetail({ status }: { status: ServiceStatus }) {
 }
 
 // DetailLine is one label/value pair in a card's detail area.
+// RemoteDetail reports the remote (OIDC) listener: where it serves, or in words
+// why it is not running, and whether the identity provider is reachable.
+function RemoteDetail({ remote }: { remote: RemoteListener }) {
+  if (!remote.running) {
+    return (
+      <DetailLine label="Remote" value={`not running: ${remote.error ?? "unknown reason"}`} />
+    );
+  }
+  const where = remote.url ? `${remote.url} (${remote.address ?? ""})` : (remote.address ?? "");
+  return (
+    <>
+      <DetailLine label="Remote" value={where} />
+      {remote.oidc && (
+        <DetailLine
+          label="Identity provider"
+          value={remote.oidc === "ready" ? "ready" : `unavailable: ${remote.oidc}`}
+        />
+      )}
+    </>
+  );
+}
+
 function DetailLine({ label, value }: { label: string; value: string }) {
   return (
     <p className="status-card__line p-text--small">

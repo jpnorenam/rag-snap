@@ -11,8 +11,38 @@ export interface ServerInfo {
   api_version: string;
   api_extensions: string[];
   auth: string;
+  // identity describes the caller (GET /1.0 only).
+  identity?: Identity;
   backends?: Record<string, unknown>;
   config?: Record<string, unknown>;
+}
+
+// Identity is who the caller is: a local caller (unix socket or loopback
+// token) or an OIDC principal signed in on the remote listener.
+export interface Identity {
+  method: "peercred" | "token" | "oidc";
+  kind: "local" | "oidc";
+  admin: boolean;
+  name?: string;
+  subject?: string;
+  groups?: string[];
+}
+
+let identityPromise: Promise<Identity | null> | null = null;
+
+// getIdentity returns the caller's identity, fetched once per page load (it
+// cannot change without a new sign-in, which reloads the page). null when the
+// daemon does not report one.
+export function getIdentity(): Promise<Identity | null> {
+  if (!identityPromise) {
+    identityPromise = getServerInfo()
+      .then((info) => info.identity ?? null)
+      .catch((e) => {
+        identityPromise = null;
+        throw e;
+      });
+  }
+  return identityPromise;
 }
 
 // getApiRoot fetches GET / (discovery; reachable untrusted). Used to confirm

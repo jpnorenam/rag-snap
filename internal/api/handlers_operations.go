@@ -15,13 +15,16 @@ import (
 //
 // List operations.
 //
-// Returns a snapshot of all current operations.
+// Returns a snapshot of the current operations the caller may see: all of them
+// for administrators (every local caller), only their own for other principals.
+// Each operation carries owner {kind, name}. An operation the caller may not see
+// answers 404 on every per-operation route, like an unknown one.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
-func (s *Server) handleOperationsList(w http.ResponseWriter, _ *http.Request) {
-	respondSync(w, s.ops.list())
+func (s *Server) handleOperationsList(w http.ResponseWriter, r *http.Request) {
+	respondSync(w, s.ops.list(principalOf(r)))
 }
 
 // swagger:route GET /1.0/operations/{id} operations operationGet
@@ -32,7 +35,7 @@ func (s *Server) handleOperationsList(w http.ResponseWriter, _ *http.Request) {
 //	  200: syncResponse
 //	  404: errorResponse
 func (s *Server) handleOperationGet(w http.ResponseWriter, r *http.Request) {
-	op := s.ops.get(r.PathValue("id"))
+	op := s.ops.getFor(principalOf(r), r.PathValue("id"))
 	if op == nil {
 		respondError(w, http.StatusNotFound, "operation not found")
 		return
@@ -52,7 +55,7 @@ func (s *Server) handleOperationGet(w http.ResponseWriter, r *http.Request) {
 //	  400: errorResponse
 //	  404: errorResponse
 func (s *Server) handleOperationDelete(w http.ResponseWriter, r *http.Request) {
-	op := s.ops.get(r.PathValue("id"))
+	op := s.ops.getFor(principalOf(r), r.PathValue("id"))
 	if op == nil {
 		respondError(w, http.StatusNotFound, "operation not found")
 		return
@@ -77,7 +80,7 @@ func (s *Server) handleOperationDelete(w http.ResponseWriter, r *http.Request) {
 //	  400: errorResponse
 //	  404: errorResponse
 func (s *Server) handleOperationWait(w http.ResponseWriter, r *http.Request) {
-	op := s.ops.get(r.PathValue("id"))
+	op := s.ops.getFor(principalOf(r), r.PathValue("id"))
 	if op == nil {
 		respondError(w, http.StatusNotFound, "operation not found")
 		return
@@ -102,13 +105,14 @@ func (s *Server) handleOperationWait(w http.ResponseWriter, r *http.Request) {
 //
 // Upgrades to a websocket and streams typed events. The type query filters the
 // event types (e.g. "operation,logging"). Clients should subscribe before
-// launching an operation to avoid a poll race.
+// launching an operation to avoid a poll race. Non-administrators receive
+// events only for operations they own, and no logging events.
 //
 //	Responses:
 //	  101: syncResponse
 //	  403: errorResponse
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, s.wsAcceptOptions(r))
 	if err != nil {
 		return // Accept already wrote the error to the client.
 	}
@@ -123,7 +127,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sub, unsubscribe := s.events.subscribe(types)
+	sub, unsubscribe := s.events.subscribe(principalOf(r), types)
 	defer unsubscribe()
 
 	ctx := r.Context()

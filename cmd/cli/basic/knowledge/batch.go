@@ -161,7 +161,7 @@ func processGitHubRepoJob(ctx context.Context, client *OpenSearchClient, tikaURL
 	}
 
 	token := os.Getenv("GITHUB_TOKEN")
-	entries, truncated, err := processing.ListGitHubRepoFiles(owner, repo, job.Branch, job.Path, job.Extensions, token)
+	entries, truncated, err := processing.ListGitHubRepoFiles(ctx, owner, repo, job.Branch, job.Path, job.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
@@ -173,7 +173,7 @@ func processGitHubRepoJob(ctx context.Context, client *OpenSearchClient, tikaURL
 
 	for i, entry := range entries {
 		fmt.Printf("  [%d/%d] %s\n", i+1, len(entries), entry.Path)
-		tempPath, cleanup, err := processing.FetchRepoFile(entry.RawURL, entry.Path, token)
+		tempPath, cleanup, err := processing.FetchRepoFile(ctx, entry.RawURL, entry.Path, token)
 		if err != nil {
 			fmt.Printf("  skip %s: %v\n", entry.Path, err)
 			continue
@@ -194,7 +194,7 @@ func processGiteaRepoJob(ctx context.Context, client *OpenSearchClient, tikaURL 
 	}
 
 	token := os.Getenv("GITEA_TOKEN")
-	entries, truncated, err := processing.ListGiteaRepoFiles(baseURL, owner, repo, job.Branch, job.Path, job.Extensions, token)
+	entries, truncated, err := processing.ListGiteaRepoFiles(ctx, baseURL, owner, repo, job.Branch, job.Path, job.Extensions, token)
 	if err != nil {
 		return fmt.Errorf("listing repository files: %w", err)
 	}
@@ -206,7 +206,7 @@ func processGiteaRepoJob(ctx context.Context, client *OpenSearchClient, tikaURL 
 
 	for i, entry := range entries {
 		fmt.Printf("  [%d/%d] %s\n", i+1, len(entries), entry.Path)
-		tempPath, cleanup, err := processing.FetchRepoFile(entry.RawURL, entry.Path, token)
+		tempPath, cleanup, err := processing.FetchRepoFile(ctx, entry.RawURL, entry.Path, token)
 		if err != nil {
 			fmt.Printf("  skip %s: %v\n", entry.Path, err)
 			continue

@@ -16,6 +16,9 @@ type event struct {
 	Type      string    `json:"type"`
 	Timestamp time.Time `json:"timestamp"`
 	Metadata  any       `json:"metadata"`
+
+	// owner is the owning principal's key for operation events (never sent).
+	owner string
 }
 
 // eventsHub fans out events to all connected subscribers. Each subscriber has a
@@ -30,20 +33,23 @@ type eventsHub struct {
 type subscriber struct {
 	ch    chan event
 	types map[string]bool // nil/empty means all types
+	// viewer is the subscribing principal: administrators receive every event,
+	// others only events for operations they own and no logging events.
+	viewer Principal
 }
 
 func newEventsHub() *eventsHub {
 	return &eventsHub{subs: map[*subscriber]struct{}{}}
 }
 
-// subscribe registers a subscriber for the given event types (empty = all) and
-// returns it along with an unsubscribe function.
-func (h *eventsHub) subscribe(types []string) (sub *subscriber, unsubscribe func()) {
+// subscribe registers a subscriber for viewer and the given event types (empty =
+// all) and returns it along with an unsubscribe function.
+func (h *eventsHub) subscribe(viewer Principal, types []string) (sub *subscriber, unsubscribe func()) {
 	set := map[string]bool{}
 	for _, t := range types {
 		set[t] = true
 	}
-	sub = &subscriber{ch: make(chan event, 64), types: set}
+	sub = &subscriber{ch: make(chan event, 64), types: set, viewer: viewer}
 	h.mu.Lock()
 	h.subs[sub] = struct{}{}
 	h.mu.Unlock()
@@ -54,12 +60,17 @@ func (h *eventsHub) subscribe(types []string) (sub *subscriber, unsubscribe func
 	}
 }
 
-// wants reports whether the subscriber wants events of the given type.
-func (s *subscriber) wants(eventType string) bool {
+// wants reports whether the subscriber wants, and may receive, the event.
+func (s *subscriber) wants(e event) bool {
+	if !s.viewer.Admin {
+		if e.Type != eventTypeOperation || !canSee(s.viewer, e.owner) {
+			return false
+		}
+	}
 	if len(s.types) == 0 {
 		return true
 	}
-	return s.types[eventType]
+	return s.types[e.Type]
 }
 
 // broadcast delivers an event to every interested subscriber, dropping it for
@@ -68,7 +79,7 @@ func (h *eventsHub) broadcast(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for sub := range h.subs {
-		if !sub.wants(e.Type) {
+		if !sub.wants(e) {
 			continue
 		}
 		select {

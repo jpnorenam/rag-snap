@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -25,6 +26,9 @@ const (
 	transportUnix transportKind = iota
 	// transportLoopback is the loopback TCP transport (bearer-token auth).
 	transportLoopback
+	// transportRemote is the remote listener (OIDC bearer token or session
+	// cookie). It never accepts peercred or the localhost token.
+	transportRemote
 )
 
 // transportContextKey is the context key under which a connection's transport
@@ -120,6 +124,8 @@ func connContext(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, credContextKey{}, cc.cred)
 	case *loopbackConn:
 		return context.WithValue(ctx, transportContextKey{}, transportLoopback)
+	case *remoteConn:
+		return context.WithValue(ctx, transportContextKey{}, transportRemote)
 	default:
 		return ctx
 	}
@@ -133,62 +139,88 @@ func credFromRequest(r *http.Request) (peerCred, bool) {
 	return cred, ok
 }
 
-// authResult is the outcome of authenticating a connection.
-type authResult struct {
-	trusted bool
-	// reason is a human-readable denial message when trusted is false.
+// authError is an authentication or admission failure, carrying the HTTP status
+// to answer with and, for a missing remote credential, the "login_required"
+// reason the UI keys its sign-in redirect on.
+type authError struct {
+	status int
 	reason string
+	msg    string
 }
 
-// authenticate decides whether a request's peer is trusted. It is the single
-// auth seam, transport-aware: a loopback request is authenticated by the
-// localhost bearer token; a unix-socket request is authenticated by SO_PEERCRED
-// (root or a member of the configured access group).
-func (s *Server) authenticate(r *http.Request) authResult {
-	if transportFromRequest(r) == transportLoopback {
+func (e *authError) Error() string { return e.msg }
+
+// errLoginRequired is the reason sent with a 401 for an unauthenticated remote
+// request, so the UI knows to start the OIDC login.
+const errLoginRequired = "login_required"
+
+func denied(msg string) error { return &authError{status: http.StatusForbidden, msg: msg} }
+
+func unauthenticated(msg string) error {
+	return &authError{status: http.StatusUnauthorized, msg: msg}
+}
+
+// authenticate resolves a request to a principal. It is the single auth seam,
+// transport-aware:
+//   - a unix-socket request is authenticated by SO_PEERCRED (root or a member of
+//     the configured access group) and becomes a local principal;
+//   - a loopback request is authenticated by the localhost bearer token and
+//     becomes a local principal;
+//   - a remote request is authenticated by OIDC (bearer JWT or session cookie)
+//     and becomes an OIDC principal. w, when non-nil, lets a session refresh
+//     reissue the cookie.
+//
+// Credentials of one transport are never accepted on another: the remote
+// listener ignores the localhost token and its cookie, and the local transports
+// never look at OIDC credentials.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (Principal, error) {
+	switch transportFromRequest(r) {
+	case transportLoopback:
 		return s.authenticateToken(r)
+	case transportRemote:
+		return s.authenticateRemote(w, r)
 	}
 	cred, ok := credFromRequest(r)
 	if !ok {
 		// No peer credentials available. This only happens off the unix
 		// socket (e.g. tests dialing a loopback). Treat as untrusted.
-		return authResult{reason: "peer credentials unavailable"}
+		return Principal{}, denied("peer credentials unavailable")
 	}
 	if cred.err != nil {
-		return authResult{reason: fmt.Sprintf("could not read peer credentials: %v", cred.err)}
+		return Principal{}, denied(fmt.Sprintf("could not read peer credentials: %v", cred.err))
 	}
 	if cred.uid == 0 {
-		return authResult{trusted: true}
+		return localPrincipal(authMethodPeercred), nil
 	}
 	member, err := userInGroup(cred.uid, s.socket.Group)
 	if err != nil {
-		return authResult{reason: fmt.Sprintf("could not resolve group membership: %v", err)}
+		return Principal{}, denied(fmt.Sprintf("could not resolve group membership: %v", err))
 	}
 	if member {
-		return authResult{trusted: true}
+		return localPrincipal(authMethodPeercred), nil
 	}
-	return authResult{reason: fmt.Sprintf("permission denied: user must be a member of the %q group", s.socket.Group)}
+	return Principal{}, denied(fmt.Sprintf("permission denied: user must be a member of the %q group", s.socket.Group))
 }
 
 // authenticateToken authenticates a loopback request by the localhost bearer
 // token, presented as an "Authorization: Bearer <token>" header or the
 // rag_ui_token cookie (the cookie path lets a browser websocket upgrade, which
 // cannot set headers, carry the token). Comparison is constant-time.
-func (s *Server) authenticateToken(r *http.Request) authResult {
+func (s *Server) authenticateToken(r *http.Request) (Principal, error) {
 	if s.token == "" {
-		return authResult{reason: "localhost token is not configured"}
+		return Principal{}, denied("localhost token is not configured")
 	}
 	presented := bearerToken(r)
 	if presented == "" {
 		presented = uiTokenFromCookie(r)
 	}
 	if presented == "" {
-		return authResult{reason: "missing localhost token"}
+		return Principal{}, denied("missing localhost token")
 	}
 	if subtle.ConstantTimeCompare([]byte(presented), []byte(s.token)) == 1 {
-		return authResult{trusted: true}
+		return localPrincipal(authMethodToken), nil
 	}
-	return authResult{reason: "invalid localhost token"}
+	return Principal{}, denied("invalid localhost token")
 }
 
 // bearerToken extracts the token from an "Authorization: Bearer <token>" header,
@@ -242,14 +274,66 @@ func userInGroup(uid uint32, group string) (bool, error) {
 	return false, nil
 }
 
-// requireAuth wraps a handler so a request is served only if its peer is
-// trusted; otherwise it responds 403 with an actionable message.
+// respondAuthError writes the error response for a failed authenticate.
+func respondAuthError(w http.ResponseWriter, err error) {
+	var ae *authError
+	if errors.As(err, &ae) {
+		respondErrorReason(w, ae.status, ae.reason, ae.msg)
+		return
+	}
+	respondError(w, http.StatusForbidden, err.Error())
+}
+
+// requireAuth wraps a handler so a request is served only if it resolves to an
+// admitted principal, which is then stored in the request context (read it with
+// principalFrom). Local principals are always admitted. Remote principals must
+// pass the Origin check when they come from the session cookie, and must be
+// administrators (until an authorization backend admits others). Mutating
+// remote requests are audit-logged.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if res := s.authenticate(r); !res.trusted {
-			respondError(w, http.StatusForbidden, res.reason)
+		p, err := s.authenticate(w, r)
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		if p.Kind == PrincipalOIDC {
+			if err := s.admitRemote(r, p); err != nil {
+				respondAuthError(w, err)
+				return
+			}
+		}
+		r = r.WithContext(withPrincipal(r.Context(), p))
+		if p.Kind == PrincipalOIDC && !safeMethod(r.Method) {
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next(rec, r)
+			auditLog(r, p, rec.status)
 			return
 		}
 		next(w, r)
 	}
+}
+
+// requireAdmin is requireAuth for routes an OIDC principal may use only as an
+// administrator (instance-wide surfaces such as the Drive connection and the
+// config). Local principals are always administrators.
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(adminOnly(next))
+}
+
+// adminOnly answers 403 unless the request's principal is an administrator.
+func adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !principalOf(r).Admin {
+			respondError(w, http.StatusForbidden, "this endpoint is restricted to administrators")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// safeMethod reports whether a method is read-only (exempt from the Origin check
+// and from the audit log).
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead
 }

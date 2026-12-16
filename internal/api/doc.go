@@ -11,8 +11,12 @@
 // answering over a local unix socket. Every JSON response uses a uniform
 // sync/async/error envelope; long-running work is modeled as operations with a
 // companion events websocket. Local access is authenticated by socket peer
-// credentials (root or a member of the configured group); there is no
-// per-route authorization.
+// credentials (root or a member of the configured group) or, on the opt-in
+// loopback listener, by the localhost token; local callers are administrators.
+// The opt-in remote listener authenticates OIDC bearer JWTs and browser
+// sessions (/oidc/*), admits only members of auth.admin.groups, and scopes
+// operations, events and saved chats to their owner. Unauthenticated remote
+// requests get a 401 with error_reason "login_required".
 //
 //	Version: 1.0
 //	BasePath: /
@@ -49,6 +53,14 @@ type asyncResponseWrapper struct {
 type errorResponseWrapper struct {
 	// in: body
 	Body errorResponse
+}
+
+// A redirect. The target is in the Location header.
+//
+// swagger:response redirectResponse
+type redirectResponseWrapper struct {
+	// The redirect target.
+	Location string
 }
 
 // swagger:parameters knowledgeGet knowledgeDelete knowledgeExport sourcesList sourcesIngest sourceGet sourceDelete

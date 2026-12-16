@@ -20,7 +20,7 @@ import (
 //	  403: errorResponse
 //	  500: errorResponse
 func (s *Server) handleChatsList(w http.ResponseWriter, r *http.Request) {
-	summaries, err := s.chats.List(r.URL.Query().Get("search"))
+	summaries, err := s.chatStore(principalOf(r)).List(r.URL.Query().Get("search"))
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "listing saved chats: "+err.Error())
 		return
@@ -40,7 +40,7 @@ func (s *Server) handleChatsList(w http.ResponseWriter, r *http.Request) {
 //	  404: errorResponse
 //	  500: errorResponse
 func (s *Server) handleChatGet(w http.ResponseWriter, r *http.Request) {
-	chat, err := s.chats.Get(r.PathValue("id"))
+	chat, err := s.chatStore(principalOf(r)).Get(r.PathValue("id"))
 	if err != nil {
 		respondChatStoreError(w, err)
 		return
@@ -61,7 +61,7 @@ func (s *Server) handleChatGet(w http.ResponseWriter, r *http.Request) {
 //	  404: errorResponse
 //	  500: errorResponse
 func (s *Server) handleChatDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.chats.Delete(r.PathValue("id")); err != nil {
+	if err := s.chatStore(principalOf(r)).Delete(r.PathValue("id")); err != nil {
 		respondChatStoreError(w, err)
 		return
 	}

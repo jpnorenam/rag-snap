@@ -188,7 +188,7 @@ func (s *Server) handleAnswerAnalyze(w http.ResponseWriter, r *http.Request) {
 
 	tikaURL := s.clients.tikaURL()
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		fmt.Sprintf("Analyzing %q", name),
 		nil, true,
 		func(ctx context.Context, op *Operation) error {
@@ -475,7 +475,7 @@ func (s *Server) handleAnswerAnalyzeGenerate(w http.ResponseWriter, r *http.Requ
 	}
 
 	token := req.AnalysisToken
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Generating manifest",
 		nil, true,
 		func(ctx context.Context, op *Operation) error {

@@ -62,14 +62,14 @@ func (s *Server) recordModelID(op *Operation, confKey, metaKey, id string) {
 //	  202: asyncResponse
 //	  403: errorResponse
 //	  500: errorResponse
-func (s *Server) handleEngineInit(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleEngineInit(w http.ResponseWriter, r *http.Request) {
 	client, err := s.clients.openSearchClient()
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Initializing knowledge engine",
 		map[string][]string{"knowledge": {"/1.0/knowledge"}}, false,
 		func(ctx context.Context, op *Operation) error {
@@ -206,6 +206,11 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.OutputDir != "" && refuseRemotePath(w, r, "output_dir",
+		"omit it to get a downloadable archive") {
+		return
+	}
+
 	client, err := s.clients.openSearchClient()
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -214,7 +219,7 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 
 	// A daemon-local caller may pass output_dir; a browser client omits it and
 	// gets a compressed archive staged where the download handler can stream it.
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Exporting knowledge base "+name,
 		map[string][]string{"knowledge": {"/1.0/knowledge/" + name}}, false,
 		func(ctx context.Context, op *Operation) error {
@@ -261,7 +266,7 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 //	  404: errorResponse
 func (s *Server) handleKnowledgeExportDownload(w http.ResponseWriter, r *http.Request) {
 	opID := r.PathValue("opId")
-	op := s.ops.get(opID)
+	op := s.ops.getFor(principalOf(r), opID)
 	if op == nil {
 		respondError(w, http.StatusNotFound, "export operation not found: "+opID)
 		return
@@ -336,6 +341,10 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "input_dir is required")
 			return
 		}
+		if refuseRemotePath(w, r, "input_dir",
+			"upload the exported archive as multipart/form-data instead") {
+			return
+		}
 		name, inputPath, force = req.Name, req.InputDir, req.Force
 	}
 
@@ -349,7 +358,7 @@ func (s *Server) handleKnowledgeImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opts := knowledge.ImportOptions{InputDir: inputPath, Force: force}
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Importing knowledge base",
 		map[string][]string{"knowledge": {"/1.0/knowledge"}}, false,
 		func(ctx context.Context, _ *Operation) error {
@@ -398,4 +407,15 @@ func stageImportUpload(r *http.Request) (path, name string, force bool, cleanup 
 
 	staged := tmp.Name()
 	return staged, name, force, func() { _ = os.Remove(staged) }, nil
+}
+
+// refuseRemotePath answers 403 and returns true when an OIDC principal (even an
+// administrator) names a path on the daemon's filesystem: remote callers have
+// no business with the daemon's files and must use the upload/download forms.
+func refuseRemotePath(w http.ResponseWriter, r *http.Request, field, hint string) bool {
+	if principalOf(r).Kind != PrincipalOIDC {
+		return false
+	}
+	respondError(w, http.StatusForbidden, field+" names a daemon-local path, which remote callers may not use: "+hint)
+	return true
 }

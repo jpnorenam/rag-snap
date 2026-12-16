@@ -18,7 +18,7 @@ func TestOperationTaskLifecycle(t *testing.T) {
 	reg := newOperations(context.Background(), newEventsHub())
 
 	release := make(chan struct{})
-	op, err := reg.runTask("test op", nil, true, func(_ context.Context, op *Operation) error {
+	op, err := reg.runTask(localPrincipal(authMethodPeercred), "test op", nil, true, func(_ context.Context, op *Operation) error {
 		op.UpdateMetadata(map[string]any{"step": 1})
 		<-release
 		return nil
@@ -47,7 +47,7 @@ func TestOperationCancel(t *testing.T) {
 	reg := newOperations(context.Background(), newEventsHub())
 
 	started := make(chan struct{})
-	op, err := reg.runTask("cancellable", nil, true, func(ctx context.Context, _ *Operation) error {
+	op, err := reg.runTask(localPrincipal(authMethodPeercred), "cancellable", nil, true, func(ctx context.Context, _ *Operation) error {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()
@@ -71,7 +71,7 @@ func TestOperationCancel(t *testing.T) {
 func TestOperationCancelNonCancellable(t *testing.T) {
 	reg := newOperations(context.Background(), newEventsHub())
 	release := make(chan struct{})
-	op, _ := reg.runTask("uncancellable", nil, false, func(_ context.Context, _ *Operation) error {
+	op, _ := reg.runTask(localPrincipal(authMethodPeercred), "uncancellable", nil, false, func(_ context.Context, _ *Operation) error {
 		<-release
 		return nil
 	})
@@ -105,7 +105,7 @@ func TestEventsWebsocketStreamsOperations(t *testing.T) {
 	// subscribed websocket.
 	release := make(chan struct{})
 	defer close(release)
-	if _, err := srv.ops.runTask("evt", nil, false, func(_ context.Context, _ *Operation) error {
+	if _, err := srv.ops.runTask(localPrincipal(authMethodPeercred), "evt", nil, false, func(_ context.Context, _ *Operation) error {
 		<-release
 		return nil
 	}); err != nil {

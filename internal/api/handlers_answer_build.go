@@ -122,7 +122,7 @@ func (s *Server) handleAnswerBuild(w http.ResponseWriter, r *http.Request) {
 	model := s.clients.chatModelID()
 	tabular := format == "xlsx" || format == "csv"
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		fmt.Sprintf("Extracting questions from %q", header.Filename),
 		nil, true,
 		func(ctx context.Context, op *Operation) error {
@@ -245,7 +245,7 @@ func (s *Server) handleAnswerBuildExtract(w http.ResponseWriter, r *http.Request
 	colIdx := req.ColumnIndex
 	colLabel := columnLabel(table, colIdx)
 
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		fmt.Sprintf("Extracting questions from column %q", colLabel),
 		nil, true,
 		func(ctx context.Context, op *Operation) error {

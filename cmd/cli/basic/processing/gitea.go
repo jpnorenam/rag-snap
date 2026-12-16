@@ -41,22 +41,22 @@ func GiteaRepoNamespace(baseURL, owner, repo string) string {
 // extensions and optional path prefix, plus whether the upstream tree listing
 // was truncated. It resolves the branch to a commit SHA then fetches the full
 // recursive tree in a single API call.
-func ListGiteaRepoFiles(baseURL, owner, repo, branch, pathFilter string, extensions []string, token string) ([]RepoEntry, bool, error) {
+func ListGiteaRepoFiles(ctx context.Context, baseURL, owner, repo, branch, pathFilter string, extensions []string, token string) ([]RepoEntry, bool, error) {
 	if branch == "" {
 		var err error
-		branch, err = giteaDefaultBranch(baseURL, owner, repo, token)
+		branch, err = giteaDefaultBranch(ctx, baseURL, owner, repo, token)
 		if err != nil {
 			return nil, false, fmt.Errorf("fetching default branch: %w", err)
 		}
 	}
 
-	commitSHA, err := giteaBranchCommit(baseURL, owner, repo, branch, token)
+	commitSHA, err := giteaBranchCommit(ctx, baseURL, owner, repo, branch, token)
 	if err != nil {
 		return nil, false, fmt.Errorf("resolving branch to commit: %w", err)
 	}
 
 	treeURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/git/trees/%s?recursive=true", baseURL, owner, repo, commitSHA)
-	body, err := giteaGET(treeURL, token)
+	body, err := giteaGET(ctx, treeURL, token)
 	if err != nil {
 		return nil, false, fmt.Errorf("fetching repository tree: %w", err)
 	}
@@ -101,9 +101,9 @@ func ListGiteaRepoFiles(baseURL, owner, repo, branch, pathFilter string, extensi
 }
 
 // giteaDefaultBranch returns the default branch of a Gitea repository.
-func giteaDefaultBranch(baseURL, owner, repo, token string) (string, error) {
+func giteaDefaultBranch(ctx context.Context, baseURL, owner, repo, token string) (string, error) {
 	apiURL := fmt.Sprintf("%s/api/v1/repos/%s/%s", baseURL, owner, repo)
-	body, err := giteaGET(apiURL, token)
+	body, err := giteaGET(ctx, apiURL, token)
 	if err != nil {
 		return "", err
 	}
@@ -122,9 +122,9 @@ func giteaDefaultBranch(baseURL, owner, repo, token string) (string, error) {
 }
 
 // giteaBranchCommit returns the commit SHA at the tip of a Gitea branch.
-func giteaBranchCommit(baseURL, owner, repo, branch, token string) (string, error) {
+func giteaBranchCommit(ctx context.Context, baseURL, owner, repo, branch, token string) (string, error) {
 	apiURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/branches/%s", baseURL, owner, repo, url.PathEscape(branch))
-	body, err := giteaGET(apiURL, token)
+	body, err := giteaGET(ctx, apiURL, token)
 	if err != nil {
 		return "", err
 	}
@@ -145,8 +145,8 @@ func giteaBranchCommit(baseURL, owner, repo, branch, token string) (string, erro
 }
 
 // giteaGET performs an authenticated GET request to a Gitea instance.
-func giteaGET(rawURL, token string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody) //nolint:gosec // URL is constructed from validated user input
+func giteaGET(ctx context.Context, rawURL, token string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody) //nolint:gosec // URL is constructed from validated user input
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -155,7 +155,7 @@ func giteaGET(rawURL, token string) (io.ReadCloser, error) {
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := HTTPClient(ctx, http.DefaultClient).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}

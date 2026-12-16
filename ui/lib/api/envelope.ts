@@ -11,6 +11,9 @@ export interface ApiEnvelope<T = unknown> {
   warnings?: string[] | null;
   error_code?: number;
   error?: string;
+  // error_reason is a machine-readable cause, e.g. "login_required" on a 401
+  // from the remote (OIDC) listener.
+  error_reason?: string;
   operation?: string;
   metadata?: T;
 }
@@ -19,11 +22,33 @@ export interface ApiEnvelope<T = unknown> {
 // HTTP failure), carrying the status code and message for display.
 export class ApiError extends Error {
   code: number;
-  constructor(message: string, code: number) {
+  reason?: string;
+  constructor(message: string, code: number, reason?: string) {
     super(message);
     this.name = "ApiError";
     this.code = code;
+    this.reason = reason;
   }
+}
+
+// LOGIN_REQUIRED is the error_reason of a 401 from the remote listener: the
+// browser has no (valid) session and must sign in through the IdP.
+export const LOGIN_REQUIRED = "login_required";
+
+// redirectToLogin sends the browser to the OIDC login, asking to come back to
+// the current page. next is always a relative path (the daemon refuses others).
+export function redirectToLogin(): void {
+  const next = `${window.location.pathname}${window.location.search}`;
+  window.location.assign(`${ROOT_PATH}/oidc/login?next=${encodeURIComponent(next)}`);
+}
+
+// raiseEnvelopeError throws the ApiError for an error envelope, first starting
+// the sign-in when the daemon says a login is required.
+function raiseEnvelopeError(env: ApiEnvelope<unknown>, status: number): never {
+  if (status === 401 && env.error_reason === LOGIN_REQUIRED) {
+    redirectToLogin();
+  }
+  throw new ApiError(env.error ?? `request failed`, env.error_code ?? status, env.error_reason);
 }
 
 // DAEMON_UNREACHABLE is the standard copy for a dead daemon (foundation §7).
@@ -84,7 +109,7 @@ async function request<T>(
   }
 
   if (env.type === "error") {
-    throw new ApiError(env.error ?? `request failed`, env.error_code ?? resp.status);
+    raiseEnvelopeError(env, resp.status);
   }
   return env;
 }
@@ -177,7 +202,7 @@ async function requestForm<T>(path: string, form: FormData): Promise<ApiEnvelope
     throw new ApiError(`unexpected non-JSON response (HTTP ${resp.status})`, resp.status);
   }
   if (env.type === "error") {
-    throw new ApiError(env.error ?? `request failed`, env.error_code ?? resp.status);
+    raiseEnvelopeError(env, resp.status);
   }
   return env;
 }

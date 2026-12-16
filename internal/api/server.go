@@ -69,6 +69,8 @@ type Server struct {
 	// chats is the daemon-owned store of saved chat conversations, shared by the
 	// UI and the CLI's remote mode. Sessions save into it and resume from it.
 	chats *chatstore.Store
+	// userChats holds the per-principal chat stores of OIDC principals.
+	userChats userChatStores
 	// builds stages parsed spreadsheet/CSV tables between the two answer-build
 	// passes (inspect → extract) so the document is parsed once, not re-uploaded.
 	builds *buildStore
@@ -87,6 +89,19 @@ type Server struct {
 	// resolved listen address, set when the loopback listener is enabled.
 	loopbackSrv        *http.Server
 	loopbackListenAddr string
+	// remote is the opt-in remote listener's config; remoteSt records whether it
+	// started (and why not), remoteSrv is its HTTP server and oidc its OIDC
+	// state, all set only when it is enabled and valid.
+	remote    RemoteConfig
+	remoteSt  remoteState
+	remoteSrv *http.Server
+	oidc      *oidcAuth
+	// oidcHTTPClient overrides the client used to reach the IdP (tests).
+	oidcHTTPClient *http.Client
+	// egressClient is the guarded client for fetches by remote principals,
+	// built once from api.remote.egress.allow (see egress.go).
+	egressOnce   sync.Once
+	egressClient *http.Client
 	// gdrive holds at most one in-progress Google Drive OAuth flow, guarded by
 	// gdriveMu. See handlers_gdrive.go.
 	gdriveMu sync.Mutex
@@ -103,11 +118,17 @@ type Options struct {
 	Socket SocketConfig
 	// Loopback describes the opt-in loopback TCP listener (disabled by default).
 	Loopback LoopbackConfig
+	// Remote describes the opt-in remote (OIDC) listener (disabled by default).
+	Remote RemoteConfig
 	// BackendURLs maps service name ("opensearch"/"openai"/"tika") to base URL.
 	BackendURLs map[string]string
 	// Kapa is the kapa.ai client resolved by ResolveKapaClient, or nil when
 	// kapa.ai is disabled or not configured.
 	Kapa *knowledge.KapaClient
+
+	// oidcHTTPClient overrides the HTTP client used to reach the identity
+	// provider. Tests only.
+	oidcHTTPClient *http.Client
 }
 
 // New constructs a Server from already-resolved options. It does not bind the
@@ -117,6 +138,7 @@ func New(opts Options) *Server {
 		ctx:      opts.Context,
 		socket:   opts.Socket,
 		loopback: opts.Loopback,
+		remote:   opts.Remote,
 		backends: newBackendState(opts.BackendURLs),
 		clients:  newClientCache(opts.Context, opts.BackendURLs),
 		kapa:     opts.Kapa,
@@ -125,6 +147,8 @@ func New(opts Options) *Server {
 		chats:    newChatStore(),
 		builds:   newBuildStore(),
 		analyses: newAnalysisStore(),
+
+		oidcHTTPClient: opts.oidcHTTPClient,
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s.routes(),
@@ -162,9 +186,24 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 
+	// The remote listener fails closed without failing the daemon: an invalid
+	// configuration or a bind error is logged and reported in GET /1.0/status,
+	// and the local listeners keep serving. A SIGHUP reload re-runs this.
+	var remoteLn net.Listener
+	if s.remote.Enabled {
+		remoteLn, err = s.startRemote(ctx)
+		if err != nil {
+			log.Printf("%v", err)
+			s.remoteSt.set(false, "", err.Error())
+		} else {
+			s.remoteSt.set(true, remoteLn.Addr().String(), "")
+			log.Printf("serving remote API on %s (external URL %s)", remoteLn.Addr(), s.remote.URL)
+		}
+	}
+
 	go s.backends.poll(ctx, 10*time.Second)
 
-	// Shut both HTTP servers down when the context is cancelled.
+	// Shut all HTTP servers down when the context is cancelled.
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -173,7 +212,19 @@ func (s *Server) Serve(ctx context.Context) error {
 		if s.loopbackSrv != nil {
 			_ = s.loopbackSrv.Shutdown(shutCtx)
 		}
+		if s.remoteSrv != nil {
+			_ = s.remoteSrv.Shutdown(shutCtx)
+		}
 	}()
+
+	if remoteLn != nil {
+		go func() {
+			if err := s.remoteSrv.Serve(remoteLn); err != nil && err != http.ErrServerClosed {
+				log.Printf("remote listener stopped: %v", err)
+				s.remoteSt.set(false, "", err.Error())
+			}
+		}()
+	}
 
 	// Serve the loopback listener in the background; the unix socket remains the
 	// primary blocking serve loop.
@@ -299,9 +350,12 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/ui/", http.StatusFound)
 }
 
-// registerAPI registers the /1.0/... handlers on mux. It is called from both
-// routes() (unix socket) and loopbackRoutes() (loopback listener) so the two
-// transports always expose an identical API surface and can never drift.
+// registerAPI registers the /1.0/... handlers on mux. It is called from
+// routes() (unix socket), loopbackRoutes() (loopback listener) and
+// remoteRoutes() (remote listener) so the transports always expose an identical
+// API surface and can never drift. Instance-wide surfaces (the Drive connection
+// and the config) use requireAdmin, which only ever restricts OIDC principals:
+// local principals are always administrators.
 func (s *Server) registerAPI(mux *http.ServeMux) {
 	// Server info.
 	mux.HandleFunc("GET /1.0", s.requireAuth(s.handleServerInfo))
@@ -326,11 +380,11 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /1.0/knowledge/{name}/export/{opId}/archive", s.requireAuth(s.handleKnowledgeExportDownload))
 
 	// Google Drive import (OAuth lifecycle, resolution, and archive import).
-	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", s.requireAuth(s.handleGdriveStatus))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", s.requireAuth(s.handleGdriveConnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAuth(s.handleGdriveDisconnect))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAuth(s.handleGdriveResolve))
-	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAuth(s.handleGdriveImport))
+	mux.HandleFunc("GET /1.0/knowledge/gdrive/status", s.requireAdmin(s.handleGdriveStatus))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/connect", s.requireAdmin(s.handleGdriveConnect))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/disconnect", s.requireAdmin(s.handleGdriveDisconnect))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/resolve", s.requireAdmin(s.handleGdriveResolve))
+	mux.HandleFunc("POST /1.0/knowledge/gdrive/import", s.requireAdmin(s.handleGdriveImport))
 
 	// Sources.
 	mux.HandleFunc("POST /1.0/knowledge/repo-preview", s.requireAuth(s.handleRepoPreview))
@@ -397,9 +451,9 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /1.0/status", s.requireAuth(s.handleStatus))
 
 	// Configuration (snapctl-backed; writes land in the user layer).
-	mux.HandleFunc("GET /1.0/config", s.requireAuth(s.handleConfigList))
-	mux.HandleFunc("PUT /1.0/config/{key}", s.requireAuth(s.handleConfigSet))
-	mux.HandleFunc("DELETE /1.0/config/{key}", s.requireAuth(s.handleConfigUnset))
+	mux.HandleFunc("GET /1.0/config", s.requireAdmin(s.handleConfigList))
+	mux.HandleFunc("PUT /1.0/config/{key}", s.requireAdmin(s.handleConfigSet))
+	mux.HandleFunc("DELETE /1.0/config/{key}", s.requireAdmin(s.handleConfigUnset))
 }
 
 // swagger:route GET / server apiRoot
@@ -429,18 +483,23 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 // backend readiness for diagnostics. "version" is the installed snap version
 // ("dev" outside a snap) and "commit" the source commit the daemon was built
 // from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
+// "identity" describes the caller: method (peercred, token, oidc), kind (local,
+// oidc), admin, and for OIDC principals name, subject and groups. The localhost
+// token appears in config.loopback for local callers only.
 //
 //	Responses:
 //	  200: syncResponse
 //	  403: errorResponse
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
 	info := map[string]any{
 		"version":        buildinfo.Version(),
 		"api_version":    apiVersion,
 		"api_extensions": s.extensions(),
 		"auth":           s.authState(r),
+		"identity":       identityOf(p),
 		"backends":       s.backends.snapshot(),
-		"config":         s.configSummary(),
+		"config":         s.configSummary(p),
 	}
 	if c := buildinfo.Commit(); c != "" {
 		info["commit"] = c
@@ -469,18 +528,46 @@ func (s *Server) extensions() []string {
 }
 
 // authState reports whether the caller is trusted ("trusted") or not
-// ("untrusted"), based on the SO_PEERCRED check for the request's connection.
+// ("untrusted"): whether it authenticates on its transport and, for a remote
+// principal, is admitted. It never refreshes a session.
 func (s *Server) authState(r *http.Request) string {
-	if s.authenticate(r).trusted {
+	p, err := s.authenticate(nil, r)
+	if err == nil && p.Kind == PrincipalOIDC {
+		err = s.admitRemote(r, p)
+	}
+	if err == nil {
 		return "trusted"
 	}
 	return "untrusted"
 }
 
+// identityView is the "identity" object of GET /1.0: who the caller is. It
+// never carries tokens, cookies or the refresh token.
+type identityView struct {
+	Method  string   `json:"method"`
+	Kind    string   `json:"kind"`
+	Admin   bool     `json:"admin"`
+	Name    string   `json:"name,omitempty"`
+	Subject string   `json:"subject,omitempty"`
+	Groups  []string `json:"groups,omitempty"`
+}
+
+func identityOf(p Principal) identityView {
+	v := identityView{Method: p.Method, Kind: string(p.Kind), Admin: p.Admin}
+	if p.Kind == PrincipalOIDC {
+		v.Name, v.Subject, v.Groups = p.Name, p.Subject, p.Groups
+	}
+	return v
+}
+
 // configSummary returns a read-only, secret-free view of the effective config
 // for diagnostics. It exposes backend URLs and the socket group/mode only; no
 // credentials are read or returned (secrets live in env vars, never config).
-func (s *Server) configSummary() map[string]any {
+//
+// The localhost token is included only for local principals: it grants
+// local-principal access, so handing it to a remote principal (even an
+// administrator) would be an escalation.
+func (s *Server) configSummary(p Principal) map[string]any {
 	summary := map[string]any{
 		"backend_urls": s.backends.urls,
 		"socket": map[string]any{
@@ -499,9 +586,11 @@ func (s *Server) configSummary() map[string]any {
 	if s.loopback.Enabled {
 		loopback["address"] = s.loopbackListenAddr
 		loopback["url"] = "http://" + s.loopbackListenAddr
-		loopback["token"] = s.token
-		if path, err := tokenPath(); err == nil {
-			loopback["token_path"] = path
+		if p.Kind == PrincipalLocal {
+			loopback["token"] = s.token
+			if path, err := tokenPath(); err == nil {
+				loopback["token_path"] = path
+			}
 		}
 	}
 	summary["loopback"] = loopback

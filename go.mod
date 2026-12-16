@@ -11,12 +11,15 @@ require (
 	github.com/charmbracelet/huh v0.8.0
 	github.com/chzyer/readline v1.5.1
 	github.com/coder/websocket v1.8.15
+	github.com/coreos/go-oidc/v3 v3.11.0
 	github.com/fatih/color v1.18.0
+	github.com/go-jose/go-jose/v4 v4.0.5
 	github.com/markusmobius/go-trafilatura v1.12.2
 	github.com/openai/openai-go/v3 v3.11.0
 	github.com/opensearch-project/opensearch-go/v4 v4.6.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/net v0.49.0
+	golang.org/x/oauth2 v0.30.0
 	golang.org/x/sys v0.40.0
 	golang.org/x/term v0.39.0
 	google.golang.org/genai v1.73.0

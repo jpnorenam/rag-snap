@@ -131,6 +131,75 @@ value comes from.
 
 Outside a snap, `rag status` leaves out the snap services section.
 
+### Remote access and OIDC
+
+Outside a snap, `ragd` can also serve the API and the browser UI on a **remote listener**, for
+teams sharing one instance through a Kubernetes ingress. Every remote request is tied to an OIDC
+identity. The snap cannot enable it: these keys are not registered as package keys there, so
+`rag set api.remote.enabled=true` is rejected.
+
+The listener serves plain HTTP. TLS is terminated by the ingress in front of it.
+
+| Key (`package` layer) | Default | Meaning |
+|-----------------------|---------|---------|
+| `api.remote.enabled` | `false` | Start the remote listener. |
+| `api.remote.address` | `:8080` | Bind address inside the pod. |
+| `api.remote.url` | — | External `https://` URL, as users reach it through the ingress. It is the only source for redirect URIs and the expected `Origin`; `X-Forwarded-*` headers are ignored. |
+| `api.remote.egress.allow` | — | Comma-separated CIDRs and hostnames remote users may fetch from although they are private (see below). |
+| `auth.oidc.issuer` | — | OIDC issuer URL (discovery runs against it). |
+| `auth.oidc.client.id` | — | OAuth client ID. |
+| `auth.oidc.audience` | the client ID | Audience bearer access tokens must carry. |
+| `auth.oidc.scopes` | `openid email profile offline_access` | Scopes requested at login. `offline_access` provides the refresh token sessions need. |
+| `auth.oidc.groups.claim` | `groups` | Claim holding the user's groups (a string array or a single string). |
+| `auth.oidc.groups.filter` | — | Keep only groups starting with this prefix, for example `rag-`. Use it when users belong to many groups: the session cookie must stay under 4 KB. |
+| `auth.admin.groups` | — | Comma-separated groups whose members are administrators. In this release only administrators are admitted remotely. |
+
+Secrets come from the environment, never from the file:
+
+- `OIDC_CLIENT_SECRET` (required): the OAuth client secret.
+- `RAG_SESSION_KEY` (optional): 32 random bytes, base64, used to encrypt session cookies. When
+  unset, `ragd` generates one under `$RAG_STATE_DIR/ragd/session.key`. Set it from a secret so
+  sessions survive a pod being rescheduled onto fresh storage.
+
+**Fails closed.** With `api.remote.enabled=true`, `ragd` starts the remote listener only if
+`api.remote.url` is `https://`, the issuer, client ID, client secret and at least one admin group
+are set. Otherwise it logs why, reports it under `ragd.listeners.remote` in `GET /1.0/status`
+(and on the UI's Status page), and keeps serving the socket and loopback listeners. Until OIDC discovery
+succeeds, remote requests get `503`; discovery is retried in the background.
+
+**OAuth client registration.** Register a confidential client with:
+
+- redirect URI `<api.remote.url>/oidc/callback`;
+- post-logout redirect URI `<api.remote.url>/oidc/login?logged_out=1`;
+- **JWT access tokens** (for Ory Hydra, `access_token_strategy: jwt`). `ragd` verifies bearer
+  tokens locally and rejects opaque ones with a message saying so.
+
+**Signing in.** Browsers are sent to the IdP on their first API call and come back with an
+encrypted, `HttpOnly`, `Secure` session cookie valid for at most 8 hours. *Sign out* ends the
+session (and the IdP session, when the IdP has an end-session endpoint) and returns to the IdP
+login form. API clients send `Authorization: Bearer <JWT access token>` instead; the localhost
+token is never accepted remotely.
+
+**Revocation window.** Removing someone from a group at the IdP takes effect at their next
+request more than 10 minutes after their session was last refreshed, or when their bearer token
+expires (IdP policy).
+
+**What remote users see.** Operations, the events stream and saved chats are scoped to their
+owner: users see their own, administrators see every operation (but not other users' chats).
+Google Drive and the config endpoints are restricted to administrators. Remote users cannot name
+daemon-local paths (`input_dir` on import, `output_dir` on export); they upload and download
+archives instead. Every mutating remote request is logged with the user's issuer and subject.
+
+**Egress guard.** URL, GitHub and Gitea ingest and repository preview started by remote users
+refuse to connect to loopback, private (RFC 1918, `fc00::/7`), shared (RFC 6598), link-local
+(including `169.254.169.254`), unspecified and multicast addresses, on every redirect hop.
+Allow an internal source, such as a self-hosted Gitea, with `api.remote.egress.allow`, for example
+`gitea.internal,10.20.0.0/16`. Remote-triggered fetches do not use `HTTP(S)_PROXY`.
+
+**Shared backend accounts.** `ragd` still reaches OpenSearch, the inference server and Tika with
+one service account each, so `ragd` is the only place access is enforced. Keep those services
+reachable from `ragd` only, and restrict the remote port to the ingress with a NetworkPolicy.
+
 ## Knowledge base management
 
 The `knowledge` command (alias `k`) manages the OpenSearch-backed knowledge bases used for

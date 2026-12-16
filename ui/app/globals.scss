@@ -215,6 +215,32 @@ $sidebar-accent: #e95420; // Ubuntu orange
   margin-left: auto;
 }
 
+// --- user menu (remote listener, OIDC) ---
+.app-user {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.app-user__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 12rem;
+  color: var(--vf-color-text-muted);
+}
+
+.app-user__signout {
+  margin: 0;
+}
+
+@media (max-width: 620px) {
+  .app-user__name {
+    max-width: 6rem;
+  }
+}
+
 .app-main {
   flex: 1 1 auto;
   max-width: 64rem;

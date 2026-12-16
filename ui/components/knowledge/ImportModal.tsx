@@ -1,11 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import FileDropzone from "@/components/knowledge/FileDropzone";
 import GdriveImport from "@/components/knowledge/GdriveImport";
 import { errorMessage } from "@/lib/api/envelope";
 import type { OperationView } from "@/lib/api/operations";
 import { importKnowledge } from "@/lib/api/knowledge";
+import { getIdentity } from "@/lib/api/server";
 import { useModalDialog } from "@/lib/useModalDialog";
 
 interface Props {
@@ -24,6 +25,21 @@ export default function ImportModal({ onStarted, onClose }: Props) {
   const forceId = useId();
   const { dialogRef, onKeyDown } = useModalDialog(onClose);
   const [source, setSource] = useState<Source>("file");
+  // The Drive connection is shared by the whole instance, so the daemon serves
+  // it only to administrators when the caller is an OIDC principal. Local
+  // callers are always administrators.
+  const [driveAllowed, setDriveAllowed] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    getIdentity()
+      .then((id) => {
+        if (!cancelled && id) setDriveAllowed(id.admin);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [archive, setArchive] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [force, setForce] = useState(false);
@@ -79,11 +95,22 @@ export default function ImportModal({ onStarted, onClose }: Props) {
                 className="p-radio__input"
                 name="import-source"
                 checked={source === "gdrive"}
+                disabled={!driveAllowed}
                 onChange={() => setSource("gdrive")}
               />
               <span className="p-radio__label">From Google Drive</span>
             </label>
           </div>
+          {!driveAllowed && (
+            <div className="p-notification--information">
+              <div className="p-notification__content">
+                <p className="p-notification__message">
+                  Google Drive import is available to administrators only, because the Drive
+                  connection is shared by the whole instance. Import from a file instead.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {source === "file" ? (

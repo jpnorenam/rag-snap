@@ -28,7 +28,7 @@ func newRecorderServer(t *testing.T, cfg storage.Config) (*Server, *Operation) {
 	t.Helper()
 	srv := &Server{ctx: &common.Context{Config: cfg}}
 	reg := newOperations(context.Background(), newEventsHub())
-	op, err := reg.create(operationClassTask, "test init", nil, false)
+	op, err := reg.create(localPrincipal(authMethodPeercred), operationClassTask, "test init", nil, false)
 	if err != nil {
 		t.Fatalf("creating operation: %v", err)
 	}

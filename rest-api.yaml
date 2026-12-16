@@ -185,6 +185,12 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: ErrorCode
+            error_reason:
+                description: |-
+                    ErrorReason is a machine-readable cause for errors a client must react to
+                    specifically, such as "login_required" on a remote 401. Omitted otherwise.
+                type: string
+                x-go-name: ErrorReason
             type:
                 type: string
                 x-go-name: Type
@@ -365,8 +371,12 @@ info:
         answering over a local unix socket. Every JSON response uses a uniform
         sync/async/error envelope; long-running work is modeled as operations with a
         companion events websocket. Local access is authenticated by socket peer
-        credentials (root or a member of the configured group); there is no
-        per-route authorization.
+        credentials (root or a member of the configured group) or, on the opt-in
+        loopback listener, by the localhost token; local callers are administrators.
+        The opt-in remote listener authenticates OIDC bearer JWTs and browser
+        sessions (/oidc/*), admits only members of auth.admin.groups, and scopes
+        operations, events and saved chats to their owner. Unauthenticated remote
+        requests get a 401 with error_reason "login_required".
     title: implements the ragd local REST API.
     version: "1.0"
 paths:
@@ -390,6 +400,9 @@ paths:
                 backend readiness for diagnostics. "version" is the installed snap version
                 ("dev" outside a snap) and "commit" the source commit the daemon was built
                 from (a "-dirty" suffix marks uncommitted changes; omitted when unknown).
+                "identity" describes the caller: method (peercred, token, oidc), kind (local,
+                oidc), admin, and for OIDC principals name, subject and groups. The localhost
+                token appears in config.loopback for local callers only.
             operationId: serverInfo
             responses:
                 "200":
@@ -780,7 +793,8 @@ paths:
             description: |-
                 Upgrades to a websocket and streams typed events. The type query filters the
                 event types (e.g. "operation,logging"). Clients should subscribe before
-                launching an operation to avoid a poll race.
+                launching an operation to avoid a poll race. Non-administrators receive
+                events only for operations they own, and no logging events.
             operationId: events
             parameters:
                 - description: Comma-separated event types to subscribe to (e.g. "operation,logging").
@@ -1276,7 +1290,11 @@ paths:
                 - knowledge
     /1.0/operations:
         get:
-            description: Returns a snapshot of all current operations.
+            description: |-
+                Returns a snapshot of the current operations the caller may see: all of them
+                for administrators (every local caller), only their own for other principals.
+                Each operation carries owner {kind, name}. An operation the caller may not see
+                answers 404 on every per-operation route, like an unknown one.
             operationId: operationsList
             responses:
                 "200":
@@ -1662,6 +1680,57 @@ paths:
             summary: Report service health and models.
             tags:
                 - status
+    /oidc/callback:
+        get:
+            description: |-
+                Validates state against the flow cookie, exchanges the code (with the PKCE
+                verifier and the client secret), verifies the ID token and its nonce, reads
+                groups from the ID token (userinfo as fallback), sets the encrypted session
+                cookie and redirects to the flow's next path. Remote listener only.
+            operationId: oidcCallback
+            responses:
+                "302":
+                    $ref: '#/responses/redirectResponse'
+                "400":
+                    $ref: '#/responses/errorResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Complete the browser login.
+            tags:
+                - oidc
+    /oidc/login:
+        get:
+            description: |-
+                Redirects to the identity provider with an authorization-code request using
+                PKCE (S256), state and nonce. An optional relative "next" path is where the
+                callback lands; anything else lands on /ui/. With logged_out=1 the request
+                carries prompt=login, so an active IdP session cannot sign the user straight
+                back in after a logout. Remote listener only.
+            operationId: oidcLogin
+            responses:
+                "302":
+                    $ref: '#/responses/redirectResponse'
+                "503":
+                    $ref: '#/responses/errorResponse'
+            summary: Start the browser login.
+            tags:
+                - oidc
+    /oidc/logout:
+        post:
+            description: |-
+                Clears the session cookie and sends the browser back to the login page
+                (/oidc/login?logged_out=1), through the identity provider's end-session
+                endpoint when it advertises one. Meant to be submitted as a form from the UI
+                (a navigation), so the 303 can leave the origin. Remote listener only.
+            operationId: oidcLogout
+            responses:
+                "303":
+                    $ref: '#/responses/redirectResponse'
+                "403":
+                    $ref: '#/responses/errorResponse'
+            summary: Sign out.
+            tags:
+                - oidc
 produces:
     - application/json
 responses:
@@ -1677,6 +1746,12 @@ responses:
         description: An error response. error_code mirrors the HTTP status.
         schema:
             $ref: '#/definitions/errorResponse'
+    redirectResponse:
+        description: A redirect. The target is in the Location header.
+        headers:
+            Location:
+                description: The redirect target.
+                type: string
     syncResponse:
         description: A successful, immediately-completed response.
         schema:

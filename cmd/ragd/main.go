@@ -59,11 +59,13 @@ func serveOnce(ctx context.Context, hup <-chan os.Signal, appCtx *common.Context
 	}
 	socket := api.ResolveSocketConfig(appCtx)
 	loopback := api.ResolveLoopbackConfig(appCtx)
+	remote := api.ResolveRemoteConfig(appCtx)
 
 	srv := api.New(api.Options{
 		Context:     appCtx,
 		Socket:      socket,
 		Loopback:    loopback,
+		Remote:      remote,
 		BackendURLs: backendURLs,
 		Kapa:        api.ResolveKapaClient(appCtx),
 	})

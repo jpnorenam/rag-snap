@@ -190,7 +190,7 @@ func (s *Server) handleKnowledgePatch(w http.ResponseWriter, r *http.Request) {
 
 	// Backfill rewrites bulk data via _update_by_query, so it runs as an
 	// operation like ingest and export do.
-	op, err := s.ops.runTask(
+	op, err := s.ops.runTask(principalOf(r),
 		"Backfilling label for knowledge base "+name,
 		map[string][]string{"knowledge": {"/1.0/knowledge/" + name}}, false,
 		func(ctx context.Context, op *Operation) error {
