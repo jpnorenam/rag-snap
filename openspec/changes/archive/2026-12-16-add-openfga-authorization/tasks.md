@@ -53,5 +53,5 @@
 - [x] 7.2 Add a "Teams and permissions" section to `docs/usage.md`: the role table, subject syntax, the admin bypass, the revocation window, adopting existing KBs, and the shared OpenSearch account caveat.
 - [x] 7.3 Add an OpenFGA service to the rock's compose example, and document the `openfga` relation inputs for the charm in `../charmed-rag-snap-rock`.
 - [x] 7.4 Run `make all`.
-- [ ] 7.5 Build and install the snap, and verify that local behaviour is unchanged and that `--team` returns "authorization is not configured".
-- [ ] 7.6 In the rock with compose (IdP + OpenFGA), run an end-to-end check with two non-admin users in different teams: listing isolation, per-KB editor, cross-team viewer, an answer batch refused for an unviewable routed KB, revocation through IdP group removal, and an OpenFGA outage returning `503`.
+- [x] 7.5 Build and install the snap, and verify that local behaviour is unchanged and that `--team` returns "authorization is not configured".
+- [x] 7.6 In the rock with compose (IdP + OpenFGA), run an end-to-end check with two non-admin users in different teams: listing isolation, per-KB editor, cross-team viewer, an answer batch refused for an unviewable routed KB, revocation through IdP group removal, and an OpenFGA outage returning `503`.
