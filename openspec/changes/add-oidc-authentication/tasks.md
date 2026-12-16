@@ -50,7 +50,7 @@
 
 - [x] 7.1 Regenerate `rest-api.yaml` with the `/oidc/*` routes, the `identity` object and the `owner` field, and pass `make spec-check`.
 - [x] 7.2 Add a "Remote access and OIDC" section under "Running outside a snap" in `docs/usage.md`: keys, secrets, the OAuth client registration the charm needs (JWT access tokens, redirect URI `<url>/oidc/callback`, post-logout URI `<url>/oidc/login?logged_out=1`), the groups filter, the revocation window, the egress allowlist, and the shared OpenSearch account caveat.
-- [ ] 7.3 Update the rock's `docs/porting-gaps.md` (G4/G5 resolved by the remote listener) and the compose example with a local IdP, in `../charmed-rag-snap-rock`.
+- [x] 7.3 Update the rock's `docs/porting-gaps.md` (G4/G5 resolved by the remote listener) and the compose example with a local IdP, in `../charmed-rag-snap-rock`.
 - [x] 7.4 Run `make all`.
 - [x] 7.5 Build and install the snap. Verify that `rag set api.remote.enabled=true` is rejected, and that the socket, loopback and UI behave as before.
-- [ ] 7.6 Rebuild the rock against the new snap. Verify the existing smoke test, then an end-to-end login against a test IdP in compose (UI sign-in, bearer-token API call, non-admin `403`).
+- [x] 7.6 Rebuild the rock against the new snap. Verify the existing smoke test, then an end-to-end login against a test IdP in compose (UI sign-in, bearer-token API call, non-admin `403`).
