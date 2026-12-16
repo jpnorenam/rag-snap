@@ -7,9 +7,7 @@ Expose Google Drive import over the daemon API so the browser UI reaches parity 
 REST, resolving a Drive folder or file URL into the discovered `.tar.gz` archives, and importing
 selected archives as tracked operations. It touches OpenSearch (the import target) and Google's
 OAuth/Drive HTTP APIs; it does not touch the inference server or Tika.
-
 ## Requirements
-
 ### Requirement: Report Google Drive connection status
 
 The daemon SHALL expose `GET /1.0/knowledge/gdrive/status` (authenticated) returning whether Drive import is `configured` (both `gdrive.client.id` and `gdrive.client.secret` are set), whether a valid token is `connected`, whether an OAuth flow is `pending`, and, when available, the connected `account` and any last-flow `error`. The response SHALL NOT include the access token, refresh token, or any OAuth URL containing a secret.
@@ -109,3 +107,18 @@ The daemon SHALL expose `POST /1.0/knowledge/gdrive/import` (authenticated) acce
 
 - **WHEN** a per-archive import operation finishes, whether it succeeds or fails
 - **THEN** the daemon removes the downloaded temporary archive
+
+### Requirement: Drive endpoints are restricted to administrators for remote principals
+
+Because the Google Drive connection is shared by the whole instance, all `/1.0/knowledge/gdrive/*` endpoints SHALL be served only to administrators when the caller is an OIDC principal. A non-admin OIDC principal SHALL receive `403`. Local principals SHALL be unaffected.
+
+#### Scenario: Non-admin cannot import from Drive
+
+- **WHEN** a non-admin OIDC principal calls `POST /1.0/knowledge/gdrive/import`
+- **THEN** the API answers `403` and starts no operation
+
+#### Scenario: Administrator can use Drive
+
+- **WHEN** an OIDC principal in an admin group calls `GET /1.0/knowledge/gdrive/status`
+- **THEN** the connection status is returned
+
